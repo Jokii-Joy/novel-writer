@@ -1198,6 +1198,11 @@ const SEL_EMIT_MS = 120;
     // editor owns the keystrokes because it has focus; the app owns the actions.
     const onNewChapter = typeof p.onNewChapter === 'function' ? p.onNewChapter : null;
     const onToggleAdvice = typeof p.onToggleAdvice === 'function' ? p.onToggleAdvice : null;
+    // R212: 全书搜索归 app 管（它才知道整本书与落库），编辑器只负责把「想要
+    // 全书找这个词」这个意图连同当前的查找词递出去。
+    const onBookSearch = typeof p.onBookSearch === 'function' ? p.onBookSearch : null;
+    /** R212: 从全书搜索跳进来时的那一下（nonce 变一次执行一次）。 */
+    const jumpTo = p.jumpTo && p.jumpTo.nonce != null ? p.jumpTo : null;
     // R41 ①: the heading is now the writer's own input. The app owns the row
     // (its list, its database write and the toast on failure); the editor only
     // parses the keystrokes and reports the new string back.
@@ -4421,6 +4426,13 @@ const SEL_EMIT_MS = 120;
         flushNow();
         return;
       }
+      if (meta && ev.shiftKey && (ev.key === 'f' || ev.key === 'F')) {
+        // R212: Ctrl+Shift+F = 全书搜索。放在 Ctrl+F 前面判断，否则 Shift 会被
+        // 外层那条吞掉，变成「本章查找」。
+        ev.preventDefault();
+        if (onBookSearch) onBookSearch(String(findRef.current.query || ''));
+        return;
+      }
       if (meta && (ev.key === 'f' || ev.key === 'F')) {
         ev.preventDefault();
         openFind(true);
@@ -5028,6 +5040,46 @@ const SEL_EMIT_MS = 120;
       emitSelection();
     }, [chapterId]);
 
+    // R212: 从全书搜索跳进来的那一下。等上面那个开章 effect 把正文灌进来之后
+    // 再执行（它声明在后面，所以先跑），落点是「章内第几个字」——和 R211 给
+    // 阅读页用的坐标是同一套，章换了也不怕。
+    React.useEffect(() => {
+      if (!jumpTo || jumpTo.nonce == null) return;
+      const ta = taRef.current;
+      if (!ta) return;
+      const at = clampNum(numOf(jumpTo.offset, 0), 0, ta.value.length);
+      try {
+        ta.setSelectionRange(at, at);
+      } catch (err) {
+        /* ignore */
+      }
+      scrollOffsetToCenter(at);
+      const q = String(jumpTo.query || '');
+      if (q) {
+        // 打开查找条但**不去抢焦点**：人是从结果列表点过来的，下一件事多半是
+        // 读那一段，光标留在纸面上才对。
+        const f = findRef.current;
+        f.open = true;
+        f.query = q;
+        f.notice = '';
+        f.index = 0;
+        f.matches = [];
+        refreshMatches();
+        const list = findRef.current.matches;
+        if (list.length) {
+          let idx = 0;
+          for (let i = 0; i < list.length; i += 1) {
+            if (list[i].start <= at) idx = i;
+            else break;
+          }
+          selectMatch(idx);
+        }
+        scheduleMeasure(false);
+      }
+      if (typeof ta.focus === 'function') ta.focus();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [jumpTo && jumpTo.nonce, chapterId]);
+
     // Renaming a chapter changes the heading's height (one line -> two), which
     // changes both the typewriter room and the textarea's minimum height. The
     // chapter effect above only runs on id changes, so re-measure here.
@@ -5616,6 +5668,14 @@ const SEL_EMIT_MS = 120;
                 onClick: replaceAll,
                 disabled: !find.query,
               }),
+              // R212: 这一章找不到，多半是在别的章里——把词带过去全书找。
+              onBookSearch
+                ? mkBtn({
+                    children: NW.t('全书'),
+                    title: NW.t('在整本书里找') + ' (Ctrl+Shift+F)',
+                    onClick: () => onBookSearch(String(findRef.current.query || '')),
+                  })
+                : null,
               h('span', { className: 'nw-find-spacer' }),
               mkBtn({
                 children: NW.t('关闭'),

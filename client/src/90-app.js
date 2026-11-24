@@ -1461,6 +1461,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       return Number.isFinite(raw) && raw >= 220 && raw <= 720 ? raw : DEFAULT_WIDTH;
     });
     const [dialog, setDialog] = useState(null);
+    // R212: 全书搜索点了结果之后，要把编辑器送到「第几章、第几个字」。
+    // nonce 每跳一次换一个，编辑器靠它分辨「这是新的一次」。
+    const [jumpTo, setJumpTo] = useState(null);
     const [modalReq, setModalReq] = useState(null);
     const [modelPicker, setModelPicker] = useState(null);
     // R99: the hosts below hold one request at a time. Remembering the live one
@@ -3181,6 +3184,43 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       },
       [activeChapterId, flushEditor, snapshotVersion, pushToast],
     );
+
+    // R212: 全书搜索与「跳到命中处」。跳转要跨章，所以走和开章一样的顺序：
+    // 先把当前章的缓冲存盘，再换章，最后把「章内偏移 + 查找词」交给编辑器落
+    // 光标。搜索框开着的时候编辑器还在原点，所以这边先 flush 一次——否则刚
+    // 敲的字还没进库，搜出来的是旧文本。
+    const openBookSearch = useCallback(
+      (query) => {
+        const pending = flushEditor();
+        Promise.resolve(pending).catch(() => {});
+        setDialog({ kind: 'bookSearch', query: String(query == null ? '' : query) });
+      },
+      [flushEditor],
+    );
+
+    const revealBookHit = useCallback(
+      async (chapterId, offset, query) => {
+        setDialog(null);
+        await selectChapter(chapterId);
+        if (!aliveRef.current) return;
+        setJumpTo({
+          nonce: Date.now(),
+          chapterId: chapterId,
+          offset: Math.max(0, Math.round(Number(offset) || 0)),
+          query: String(query || ''),
+        });
+      },
+      [selectChapter],
+    );
+
+    // 全书替换会写到别的章；只有「正好是打开着的这一章」需要把纸面同步成新
+    // 文本，否则编辑器下一次自动保存会用旧缓冲把它盖回去。
+    const bookChapterRewritten = useCallback((chapterId, text) => {
+      const current = chapterRef.current;
+      if (!current || current.id == null || String(current.id) !== String(chapterId)) return;
+      const api = editorRef.current;
+      if (api && typeof api.setContent === 'function') api.setContent(String(text == null ? '' : text));
+    }, []);
 
     // R103: "继续写" flips the pane back while the editor is still mounting.
     // Ask it to reveal the caret across the next frames — it focuses the
@@ -5516,6 +5556,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       // R22: Alt+N / Alt+A from inside the textarea.
                       onNewChapter: () => createChapter(null),
                       onToggleAdvice: () => setAdviceOpen((v) => !v),
+                      // R212: Ctrl+Shift+F 与查找条上的「全书」都走这里。
+                      onBookSearch: openBookSearch,
+                      jumpTo: jumpTo,
                       onSave: (content) => {
                         const pending = saveChapter(content, chapter.id);
                         pendingSaveRef.current = pending;
@@ -5816,6 +5859,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             onSaveFinal: saveFinalVersion,
             onRefreshFinals: refreshFinalRows,
             onSelectChapter: selectChapter,
+            // R212: 全书搜索的四根线——跳转、把改过的当前章同步进纸面、进度条
+            // （复用 R207 那一条）、以及替换完刷新侧栏的字数。
+            onReveal: revealBookHit,
+            onChapterRewritten: bookChapterRewritten,
+            onProgress: reportProgress,
+            onProgressDone: clearProgress,
+            onAfterReplace: async () => {
+              await refreshNovels();
+              await refreshChapters();
+            },
             onRefreshData: async () => {
               await refreshNovels();
               await refreshChapters();

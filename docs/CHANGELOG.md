@@ -1,5 +1,20 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百一十二轮（R212）**全书搜索：一次找遍所有章，结果按章分组，跳过去接着改；替整本之前先留快照**：
+  - 用户原话：「全做。」——承接那份清单的第 5 件（也是最后一件）：全书搜索，结果列表 + 替换。
+  - **以前只能搜当前这一章**：`refreshMatches()` 扫的是 `ta.value`，也就是纸面上那一章。想找「第一章写过的那句话有没有在第七章重复」，只能一章一章点开、一个个 Ctrl+F。现在查找条上多一颗「全书」按钮，`Ctrl+Shift+F` 也行——它带着查找框里现有的词，打开 `NW.dialogs.BookSearch`。
+  - **开框之前先存盘**：`openBookSearch()` 第一件事是 `flushEditor()`。不 flush 的话，搜的是「上一次自动保存的正文」，刚敲的几百字还没进库，搜不到；更糟的是随后的「全部替换」会拿旧文本覆盖掉它们。
+  - **结果按章分组**：`bookHitsOf()` 把每章命中切出来，只保留有命中的章，每章最多列 6 处（`BOOK_HITS_PER_CHAPTER = 40` 是统计上限，列出来的前 6 条之外给一句「还有 N 处」）。每行是三段拼接的摘要：`snippetOf()` 前后各留 24 字，截断处加 `…`，把换行压成空格——否则一段正文里的换行会把行高撑得参差不齐。命中词单独着色（`--nw-accent` + `--nw-find-bg`）。
+  - **点一下跳过去，光标落在那个词上**：`revealBookHit()` 先 `setDialog(null)`，再 `await selectChapter(chapterId)`——顺序不能反，chapter 换了之后编辑器是 remount 的，先 `setJumpTo` 会被新实例忽略。落点是编辑器里的 `jumpTo` effect：`clampNum` 夹进正文长度、`setSelectionRange`、`scrollOffsetToCenter`，然后**直接**把查找条打开并填好词（`f.open = true; f.query = q`，不走 `openFind`，那样会把焦点从纸面抢走），`refreshMatches()` 之后选中最接近的那一处。`jumpTo` 带 `nonce: Date.now()`，否则同一个词跳两次 effect 不会重跑。
+  - **替整本之前先留快照，顺序不能错**：`replaceAllHits()` 两次点击确认（第一次变成「确认替换全书」），逐章 `NW.db.saveVersion()` → `saveChapterContent()` → 拿 `commonDiff(row.text, next.text)` → `shiftMarksForEdit()` / `shiftRevisionsForEdit()`。快照在前是底线：写正文失败时，至少原件还在版本列表里。标注平移用的是**这一次写入的 diff**（`{head, tail, oldMid, newMid}`，和 `diffEnds` 同形状），先存快照再算 diff 就对不上了。
+  - 三件事都可能失败，所以各自 try/catch、互不阻断：某章平移标注出错，不该让整本替换停在那里。
+  - **正在打开的那一章要同步**：整本替换可能写到用户眼前这一章。`bookChapterRewritten()` 比对 `chapterRef`，是当前章就 `api.setContent(newText)`——不灌回去的话，下一次 1200ms 自动保存会用旧缓冲把它盖掉。
+  - 进度条复用 R207 那一条：`onProgress` → `reportProgress`，`onProgressDone` → `clearProgress`，删书多的用户不会再面对一个不动的窗口。
+  - **探针（真 Chrome 157，静态摆一份与 `BookSearch` 同构的标记）**：`.probe/book-search.html` 量到对话框 560×643、结果列表 514×343（`max-height` 生效、`scrollHeight 383 > clientHeight 341`，**它自己滚**，章节再多也不会把对话框撑高）、9 行各 29px、命中词 `rgb(138,106,58)` + 底色 `rgba(196,83,47,.13)`、章标题 `position:sticky`、超出的章尾显示「还有 2 处」。截图 `.probe/book-search.png`。第一版探针里按钮是透明的——宿主的设计变量（`--dsw-alias-bg-layer-*`）在静态页里不存在，补上才和真机一致。
+  - **回归护栏**：新增 `scripts/verify-book-search.mjs`（15 项）并接进 `build-client` 的 gate——静态查对话框注册、查看器上的「全书」按钮与 `Ctrl+Shift+F` 必须排在 `Ctrl+F` **之前**（否则 Shift 被吞）、`openBookSearch` 里的 `flushEditor()`、`revealBookHit` 里 `await selectChapter(` 早于 `setJumpTo(`、jumpTo effect 的夹取与 `selectMatch`、`saveVersion < saveChapterContent < shiftMarksForEdit < shiftRevisionsForEdit` 的顺序与两次确认、`bookChapterRewritten` 用 `chapterRef` + `setContent`、结果列表限高可滚、进度条接线；再把 `bookHitsOf` / `snippetOf` / `applyHits` / `commonDiff` 四个纯函数从构建产物里抠出来真跑（按章分组与大小写不敏感、每章封顶 40、摘要省略号与换行压缩、单遍替换与越界丢弃、`head+oldMid+tail` 恰为原文长度）。顺序写反在页面上看不出来，所以这几条只能靠断言。
+  - 验收：`node scripts/verify-all.mjs` → **26 个检查全过，8.9s**；`node scripts/build-client.mjs` → **20 道 gate 全绿**，`client/client.js` **1,816,883 B**。
+  - 相关但**未做**的一条（记在这里，免得又忘）：入口只有查找条与 `Ctrl+Shift+F`，侧栏与书籍卡上没有「全书搜索」这一项——要不要加是产品决定，先不加。
+
 - 第二百一十一轮（R211）**读书时能翻目录、能就地把字放大；下次回来还停在那一句话上**：
   - 用户原话：「全做。」——承接那份清单的第 4 件：阅读页补目录、补页内字号，位置不再按页号记。
   - **目录**：以前想换一章只有两条路——回到写作页在侧栏点，或者从书封面一路翻过去。现在顶栏有「目录」，浮层列出全书章节，当前这一章用强调色标出来，点一下就落到那一栏。行来自 `measure()` 量出来的 `layout.starts`（每章从第几栏开始，R183 建的那张表），不是按序号乘出来的——所以栏宽变了、某章在栏中间开头，也对得上。占位标题（「新章节」）退回成章节标题，再退回「未命名章节」；空书有一句「还没有章节」。目录开在工具条右侧（`right:0`），长标题自己收成省略号，页码右缘对齐。

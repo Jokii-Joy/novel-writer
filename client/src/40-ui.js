@@ -56,6 +56,19 @@
 .nw-modal-body{padding:var(--nw-sp-4);overflow:auto;flex:1 1 auto;min-height:0;}
 .nw-modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--nw-sp-1);padding:10px 14px;
   border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);}
+/* R212: 全书搜索的命中列表。每章一条小标题、命中各占一行（一排就是一处），
+   整块限高自己滚，免得把对话框撑到看不见页脚。 */
+.nw-booklist{margin-top:6px;max-height:min(46vh,360px);overflow-y:auto;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--nw-r-control);padding:4px;}
+.nw-bookhit-head{position:sticky;top:0;z-index:1;padding:6px 8px 4px;font-size:11px;font-weight:600;
+  color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-overlay);}
+.nw-bookhit{display:block;width:100%;text-align:left;padding:5px 8px;border:0;border-radius:var(--nw-r-hair);
+  background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.6;cursor:pointer;}
+.nw-bookhit:hover{background:var(--dsw-alias-fill-l1);}
+.nw-bookhit:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:-1px;}
+.nw-bookhit-before{color:var(--dsw-alias-label-secondary);}
+.nw-bookhit-hit{color:var(--nw-accent);font-weight:600;border-radius:2px;background:var(--nw-find-bg);}
+.nw-bookhit-more{padding:2px 8px 6px;font-size:11px;color:var(--dsw-alias-label-secondary);}
 /* R207: without an explicit width this band is shrink-to-fit around
    percentage-width children, which resolves to min-content — the toast then
    collapsed to the width of its longest word ("已导出 12 部作品" wrapped into

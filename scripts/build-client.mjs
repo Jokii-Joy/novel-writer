@@ -228,6 +228,15 @@ if (readNav.status !== 0) {
   process.exit(1);
 }
 
+// R212: 全书搜索。顺序最容易退化——快照必须在写正文之前，换章必须在落光标之前。
+const bookSearch = spawnSync(process.execPath, [join(here, 'verify-book-search.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (bookSearch.status !== 0) {
+  console.error('build-client: 全书搜索 regressed（结果不分章 / 跳转不换章 / 替换没留快照）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

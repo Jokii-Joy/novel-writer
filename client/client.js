@@ -5747,6 +5747,19 @@ window.__ModuleLoader__.load({
 .nw-modal-body{padding:var(--nw-sp-4);overflow:auto;flex:1 1 auto;min-height:0;}
 .nw-modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--nw-sp-1);padding:10px 14px;
   border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);}
+/* R212: 全书搜索的命中列表。每章一条小标题、命中各占一行（一排就是一处），
+   整块限高自己滚，免得把对话框撑到看不见页脚。 */
+.nw-booklist{margin-top:6px;max-height:min(46vh,360px);overflow-y:auto;
+  border:1px solid var(--dsw-alias-border-l1);border-radius:var(--nw-r-control);padding:4px;}
+.nw-bookhit-head{position:sticky;top:0;z-index:1;padding:6px 8px 4px;font-size:11px;font-weight:600;
+  color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-overlay);}
+.nw-bookhit{display:block;width:100%;text-align:left;padding:5px 8px;border:0;border-radius:var(--nw-r-hair);
+  background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.6;cursor:pointer;}
+.nw-bookhit:hover{background:var(--dsw-alias-fill-l1);}
+.nw-bookhit:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:-1px;}
+.nw-bookhit-before{color:var(--dsw-alias-label-secondary);}
+.nw-bookhit-hit{color:var(--nw-accent);font-weight:600;border-radius:2px;background:var(--nw-find-bg);}
+.nw-bookhit-more{padding:2px 8px 6px;font-size:11px;color:var(--dsw-alias-label-secondary);}
 /* R207: without an explicit width this band is shrink-to-fit around
    percentage-width children, which resolves to min-content — the toast then
    collapsed to the width of its longest word ("已导出 12 部作品" wrapped into
@@ -12495,6 +12508,11 @@ const SEL_EMIT_MS = 120;
     // editor owns the keystrokes because it has focus; the app owns the actions.
     const onNewChapter = typeof p.onNewChapter === 'function' ? p.onNewChapter : null;
     const onToggleAdvice = typeof p.onToggleAdvice === 'function' ? p.onToggleAdvice : null;
+    // R212: 全书搜索归 app 管（它才知道整本书与落库），编辑器只负责把「想要
+    // 全书找这个词」这个意图连同当前的查找词递出去。
+    const onBookSearch = typeof p.onBookSearch === 'function' ? p.onBookSearch : null;
+    /** R212: 从全书搜索跳进来时的那一下（nonce 变一次执行一次）。 */
+    const jumpTo = p.jumpTo && p.jumpTo.nonce != null ? p.jumpTo : null;
     // R41 ①: the heading is now the writer's own input. The app owns the row
     // (its list, its database write and the toast on failure); the editor only
     // parses the keystrokes and reports the new string back.
@@ -15718,6 +15736,13 @@ const SEL_EMIT_MS = 120;
         flushNow();
         return;
       }
+      if (meta && ev.shiftKey && (ev.key === 'f' || ev.key === 'F')) {
+        // R212: Ctrl+Shift+F = 全书搜索。放在 Ctrl+F 前面判断，否则 Shift 会被
+        // 外层那条吞掉，变成「本章查找」。
+        ev.preventDefault();
+        if (onBookSearch) onBookSearch(String(findRef.current.query || ''));
+        return;
+      }
       if (meta && (ev.key === 'f' || ev.key === 'F')) {
         ev.preventDefault();
         openFind(true);
@@ -16325,6 +16350,46 @@ const SEL_EMIT_MS = 120;
       emitSelection();
     }, [chapterId]);
 
+    // R212: 从全书搜索跳进来的那一下。等上面那个开章 effect 把正文灌进来之后
+    // 再执行（它声明在后面，所以先跑），落点是「章内第几个字」——和 R211 给
+    // 阅读页用的坐标是同一套，章换了也不怕。
+    React.useEffect(() => {
+      if (!jumpTo || jumpTo.nonce == null) return;
+      const ta = taRef.current;
+      if (!ta) return;
+      const at = clampNum(numOf(jumpTo.offset, 0), 0, ta.value.length);
+      try {
+        ta.setSelectionRange(at, at);
+      } catch (err) {
+        /* ignore */
+      }
+      scrollOffsetToCenter(at);
+      const q = String(jumpTo.query || '');
+      if (q) {
+        // 打开查找条但**不去抢焦点**：人是从结果列表点过来的，下一件事多半是
+        // 读那一段，光标留在纸面上才对。
+        const f = findRef.current;
+        f.open = true;
+        f.query = q;
+        f.notice = '';
+        f.index = 0;
+        f.matches = [];
+        refreshMatches();
+        const list = findRef.current.matches;
+        if (list.length) {
+          let idx = 0;
+          for (let i = 0; i < list.length; i += 1) {
+            if (list[i].start <= at) idx = i;
+            else break;
+          }
+          selectMatch(idx);
+        }
+        scheduleMeasure(false);
+      }
+      if (typeof ta.focus === 'function') ta.focus();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [jumpTo && jumpTo.nonce, chapterId]);
+
     // Renaming a chapter changes the heading's height (one line -> two), which
     // changes both the typewriter room and the textarea's minimum height. The
     // chapter effect above only runs on id changes, so re-measure here.
@@ -16913,6 +16978,14 @@ const SEL_EMIT_MS = 120;
                 onClick: replaceAll,
                 disabled: !find.query,
               }),
+              // R212: 这一章找不到，多半是在别的章里——把词带过去全书找。
+              onBookSearch
+                ? mkBtn({
+                    children: NW.t('全书'),
+                    title: NW.t('在整本书里找') + ' (Ctrl+Shift+F)',
+                    onClick: () => onBookSearch(String(findRef.current.query || '')),
+                  })
+                : null,
               h('span', { className: 'nw-find-spacer' }),
               mkBtn({
                 children: NW.t('关闭'),
@@ -24670,6 +24743,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       return Number.isFinite(raw) && raw >= 220 && raw <= 720 ? raw : DEFAULT_WIDTH;
     });
     const [dialog, setDialog] = useState(null);
+    // R212: 全书搜索点了结果之后，要把编辑器送到「第几章、第几个字」。
+    // nonce 每跳一次换一个，编辑器靠它分辨「这是新的一次」。
+    const [jumpTo, setJumpTo] = useState(null);
     const [modalReq, setModalReq] = useState(null);
     const [modelPicker, setModelPicker] = useState(null);
     // R99: the hosts below hold one request at a time. Remembering the live one
@@ -26390,6 +26466,43 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       },
       [activeChapterId, flushEditor, snapshotVersion, pushToast],
     );
+
+    // R212: 全书搜索与「跳到命中处」。跳转要跨章，所以走和开章一样的顺序：
+    // 先把当前章的缓冲存盘，再换章，最后把「章内偏移 + 查找词」交给编辑器落
+    // 光标。搜索框开着的时候编辑器还在原点，所以这边先 flush 一次——否则刚
+    // 敲的字还没进库，搜出来的是旧文本。
+    const openBookSearch = useCallback(
+      (query) => {
+        const pending = flushEditor();
+        Promise.resolve(pending).catch(() => {});
+        setDialog({ kind: 'bookSearch', query: String(query == null ? '' : query) });
+      },
+      [flushEditor],
+    );
+
+    const revealBookHit = useCallback(
+      async (chapterId, offset, query) => {
+        setDialog(null);
+        await selectChapter(chapterId);
+        if (!aliveRef.current) return;
+        setJumpTo({
+          nonce: Date.now(),
+          chapterId: chapterId,
+          offset: Math.max(0, Math.round(Number(offset) || 0)),
+          query: String(query || ''),
+        });
+      },
+      [selectChapter],
+    );
+
+    // 全书替换会写到别的章；只有「正好是打开着的这一章」需要把纸面同步成新
+    // 文本，否则编辑器下一次自动保存会用旧缓冲把它盖回去。
+    const bookChapterRewritten = useCallback((chapterId, text) => {
+      const current = chapterRef.current;
+      if (!current || current.id == null || String(current.id) !== String(chapterId)) return;
+      const api = editorRef.current;
+      if (api && typeof api.setContent === 'function') api.setContent(String(text == null ? '' : text));
+    }, []);
 
     // R103: "继续写" flips the pane back while the editor is still mounting.
     // Ask it to reveal the caret across the next frames — it focuses the
@@ -28725,6 +28838,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       // R22: Alt+N / Alt+A from inside the textarea.
                       onNewChapter: () => createChapter(null),
                       onToggleAdvice: () => setAdviceOpen((v) => !v),
+                      // R212: Ctrl+Shift+F 与查找条上的「全书」都走这里。
+                      onBookSearch: openBookSearch,
+                      jumpTo: jumpTo,
                       onSave: (content) => {
                         const pending = saveChapter(content, chapter.id);
                         pendingSaveRef.current = pending;
@@ -29025,6 +29141,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             onSaveFinal: saveFinalVersion,
             onRefreshFinals: refreshFinalRows,
             onSelectChapter: selectChapter,
+            // R212: 全书搜索的四根线——跳转、把改过的当前章同步进纸面、进度条
+            // （复用 R207 那一条）、以及替换完刷新侧栏的字数。
+            onReveal: revealBookHit,
+            onChapterRewritten: bookChapterRewritten,
+            onProgress: reportProgress,
+            onProgressDone: clearProgress,
+            onAfterReplace: async () => {
+              await refreshNovels();
+              await refreshChapters();
+            },
             onRefreshData: async () => {
               await refreshNovels();
               await refreshChapters();
@@ -37716,6 +37842,342 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   }
 
   // ============================================================ Versions ====
+  // ============================================================ 全书搜索 ====
+  /**
+   * R212: 全书搜索只要三件事——哪几章命中、命中处前后长什么样、把命中全换掉
+   * 之后这一章会变成什么。三件都是纯函数，对话框只负责渲染与落库，所以它们
+   * 能被 verify-book-search.mjs 直接抠出来跑。
+   */
+  const BOOK_HITS_PER_CHAPTER = 40;
+  const BOOK_SNIPPET_PAD = 24;
+
+  function bookHitsOf(rows, query) {
+    const needle = String(query == null ? '' : query).toLowerCase();
+    const out = [];
+    if (!needle) return out;
+    (Array.isArray(rows) ? rows : []).forEach((row) => {
+      if (!row || row.id == null) return;
+      const text = typeof row.text === 'string' ? row.text : '';
+      if (!text) return;
+      const hay = text.toLowerCase();
+      const hits = [];
+      let from = 0;
+      while (hits.length < BOOK_HITS_PER_CHAPTER) {
+        const at = hay.indexOf(needle, from);
+        if (at < 0) break;
+        hits.push({ start: at, end: at + needle.length });
+        from = at + needle.length;
+      }
+      if (!hits.length) return;
+      out.push({ id: row.id, title: String(row.title || ''), text: text, hits: hits, count: hits.length });
+    });
+    return out;
+  }
+
+  /** The words around one hit, flattened to a single line for the result row. */
+  function snippetOf(text, start, end, pad) {
+    const src = typeof text === 'string' ? text : '';
+    const p = Math.max(0, Math.round(Number(pad == null ? BOOK_SNIPPET_PAD : pad)) || 0);
+    const s = Math.max(0, Math.min(src.length, Math.round(Number(start) || 0)));
+    const e = Math.max(s, Math.min(src.length, Math.round(Number(end) || 0)));
+    const flat = (chunk) => String(chunk).replace(/\s+/g, ' ');
+    return {
+      before: (s > p ? '…' : '') + flat(src.slice(Math.max(0, s - p), s)),
+      hit: flat(src.slice(s, e)),
+      after: flat(src.slice(e, Math.min(src.length, e + p))) + (e + p < src.length ? '…' : ''),
+    };
+  }
+
+  /** Apply one chapter's hits in a single pass (offsets stay consistent). */
+  function applyHits(text, hits, replacement) {
+    const src = typeof text === 'string' ? text : '';
+    const rep = typeof replacement === 'string' ? replacement : '';
+    const list = (Array.isArray(hits) ? hits : [])
+      .filter((hit) => hit && Number(hit.start) >= 0 && Number(hit.end) >= Number(hit.start) && Number(hit.end) <= src.length)
+      .map((hit) => ({ start: Number(hit.start), end: Number(hit.end) }))
+      .sort((a, b) => a.start - b.start);
+    let out = '';
+    let pos = 0;
+    let count = 0;
+    list.forEach((hit) => {
+      if (hit.start < pos) return;
+      out += src.slice(pos, hit.start) + rep;
+      pos = hit.end;
+      count += 1;
+    });
+    out += src.slice(pos);
+    return { text: out, count: count };
+  }
+
+  /**
+   * Same shape as `shiftMarksForEdit` wants: common head, common tail, and the
+   * two middle lengths. It lives here (not in the editor) because the dialog
+   * rewrites chapters the editor never loaded.
+   */
+  function commonDiff(before, after) {
+    const a = typeof before === 'string' ? before : '';
+    const b = typeof after === 'string' ? after : '';
+    const max = Math.min(a.length, b.length);
+    let head = 0;
+    while (head < max && a.charCodeAt(head) === b.charCodeAt(head)) head += 1;
+    const tailMax = max - head;
+    let tail = 0;
+    while (tail < tailMax && a.charCodeAt(a.length - 1 - tail) === b.charCodeAt(b.length - 1 - tail)) {
+      tail += 1;
+    }
+    return { head: head, tail: tail, oldMid: a.length - head - tail, newMid: b.length - head - tail };
+  }
+
+  NW.bookSearchUtils = {
+    bookHitsOf: bookHitsOf,
+    snippetOf: snippetOf,
+    applyHits: applyHits,
+    commonDiff: commonDiff,
+  };
+
+  /**
+   * R212 ⑤: 全书搜索。
+   *
+   * 写作页里的 Ctrl+F 只能看眼前这一章，所以要找「那句台词在哪一章」只能
+   * 一章章翻。这里把整本书的正文读进来（当前这一章用纸面上的实时文本，其余
+   * 走库里 hydrate 过的内容），结果是按章分组的命中列表，点一下跳到那一处。
+   *
+   * 替换是**真的写库**，所以每一步都留后路：先存一份版本快照，再写正文，
+   * 再按同一份 diff 平移这一章的标注与已接收的建议——和在写作页里改字走的是
+   * 同一套动作，区别只是不需要先把那章打开。整件事分两次点击确认。
+   */
+  NW.dialogs.BookSearch = function BookSearch(props) {
+    const p = props || {};
+    const novel = p.novel || null;
+    const novelId = novel && novel.id != null ? novel.id : null;
+    const activeId = p.chapter && p.chapter.id != null ? p.chapter.id : null;
+    const [query, setQuery] = useState(String((p.dialog && p.dialog.query) || ''));
+    const [replace, setReplace] = useState('');
+    const [rows, setRows] = useState(null);
+    const [result, setResult] = useState(null);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [confirming, setConfirming] = useState(false);
+
+    const rowsOfBook = (chapters, liveId, liveText) =>
+      (Array.isArray(chapters) ? chapters : [])
+        .filter((row) => row && row.id != null)
+        .map((row) => ({
+          id: row.id,
+          title: String(row.title || ''),
+          locked: row.locked === true,
+          text: liveId != null && String(row.id) === String(liveId) ? liveText : String(row.content || ''),
+        }));
+
+    const load = () => {
+      if (novelId == null) return Promise.resolve([]);
+      return NW.db.listChapters(novelId).then((chapters) => rowsOfBook(chapters, activeId, textOf(p)));
+    };
+
+    useEffect(() => {
+      let alive = true;
+      setRows(null);
+      load()
+        .then((list) => {
+          if (!alive) return;
+          setRows(list);
+          setResult(list.some((row) => row.text) ? null : []);
+        })
+        .catch((err) => {
+          if (alive) setError(errText(err, '读取全书失败'));
+        });
+      return () => {
+        alive = false;
+      };
+    }, [novelId]);
+
+    const runSearch = () => {
+      if (!rows) return;
+      setNotice('');
+      setConfirming(false);
+      setResult(bookHitsOf(rows, query));
+    };
+
+    const totalHits = result ? result.reduce((sum, row) => sum + row.count, 0) : 0;
+
+    const replaceAllHits = async () => {
+      if (!result || !result.length) return;
+      if (!confirming) {
+        setConfirming(true);
+        return;
+      }
+      setConfirming(false);
+      setBusy('正在替换…');
+      setError('');
+      setNotice('');
+      let chaptersTouched = 0;
+      let totalReplaced = 0;
+      try {
+        for (let i = 0; i < result.length; i += 1) {
+          const row = result[i];
+          const next = applyHits(row.text, row.hits, replace);
+          if (!next.count) continue;
+          if (typeof p.onProgress === 'function') {
+            p.onProgress('正在替换 ' + (i + 1) + ' / ' + result.length + ' 章', i, result.length);
+          }
+          // 快照是尽力而为的：没有快照也不该拦住这次替换。
+          try {
+            await NW.db.saveVersion(row.id, row.text);
+          } catch (err) {
+            /* versions are best effort */
+          }
+          await NW.db.saveChapterContent(row.id, next.text);
+          const diff = commonDiff(row.text, next.text);
+          if (typeof NW.db.shiftMarksForEdit === 'function') {
+            try {
+              await NW.db.shiftMarksForEdit(row.id, diff);
+            } catch (err) {
+              /* 标注是附加物，不该让替换失败 */
+            }
+          }
+          if (typeof NW.db.shiftRevisionsForEdit === 'function') {
+            try {
+              await NW.db.shiftRevisionsForEdit(row.id, diff);
+            } catch (err) {
+              /* 同上 */
+            }
+          }
+          if (typeof p.onChapterRewritten === 'function') p.onChapterRewritten(row.id, next.text);
+          chaptersTouched += 1;
+          totalReplaced += next.count;
+          if (typeof p.onProgress === 'function') {
+            p.onProgress('已替换 ' + chaptersTouched + ' / ' + result.length + ' 章', i + 1, result.length);
+          }
+        }
+        const fresh = await load();
+        setRows(fresh);
+        setResult(bookHitsOf(fresh, query));
+        setNotice('已替换 ' + chaptersTouched + ' 章 · ' + totalReplaced + ' 处');
+        if (typeof p.onToast === 'function') {
+          p.onToast('已替换 ' + chaptersTouched + ' 章 · ' + totalReplaced + ' 处', 'ok');
+        }
+        if (typeof p.onAfterReplace === 'function') await p.onAfterReplace();
+      } catch (err) {
+        setError(errText(err, '替换失败'));
+      } finally {
+        if (typeof p.onProgressDone === 'function') p.onProgressDone();
+        setBusy('');
+      }
+    };
+
+    const body = [];
+    if (rows == null) {
+      body.push(NW.ui.spinner('读取全书…'));
+    } else {
+      body.push(
+        h(
+          'div',
+          { className: 'nw-inline', style: { gap: '8px' } },
+          h('input', {
+            className: 'nw-input',
+            type: 'text',
+            value: query,
+            placeholder: NW.t('查找') + '…',
+            autoFocus: true,
+            spellCheck: false,
+            'aria-label': NW.t('查找'),
+            style: { flex: '1 1 auto' },
+            onChange: (ev) => {
+              setQuery(ev.target.value);
+              setResult(null);
+              setConfirming(false);
+            },
+            onKeyDown: (ev) => {
+              if (ev.key === 'Enter') {
+                ev.preventDefault();
+                runSearch();
+              }
+            },
+          }),
+          NW.ui.btn({ onClick: runSearch, disabled: !String(query).trim(), children: NW.t('搜索') }),
+        ),
+      );
+      body.push(
+        h(
+          'div',
+          { className: 'nw-inline', style: { gap: '8px', marginTop: '8px' } },
+          h('input', {
+            className: 'nw-input',
+            type: 'text',
+            value: replace,
+            placeholder: NW.t('替换为') + '…',
+            spellCheck: false,
+            'aria-label': NW.t('替换为'),
+            style: { flex: '1 1 auto' },
+            onChange: (ev) => {
+              setReplace(ev.target.value);
+              setConfirming(false);
+            },
+          }),
+          NW.ui.btn({
+            kind: confirming ? 'primary' : 'default',
+            onClick: replaceAllHits,
+            disabled: !result || !result.length || !!busy,
+            title: NW.t('整本替换，先存版本再改字'),
+            children: confirming ? NW.t('确认替换全书') : NW.t('全部替换'),
+          }),
+        ),
+      );
+      if (result && result.length) {
+        body.push(
+          h(
+            'div',
+            { className: 'nw-dim', style: { marginTop: '10px' } },
+            result.length + ' 章 · ' + totalHits + ' 处',
+          ),
+        );
+        const list = [];
+        result.forEach((row) => {
+          list.push(
+            h('div', { className: 'nw-bookhit-head', key: 'h' + String(row.id) }, String(row.title || NW.t('未命名章节')) + ' · ' + row.count),
+          );
+          row.hits.slice(0, 6).forEach((hit, i) => {
+            const snip = snippetOf(row.text, hit.start, hit.end);
+            list.push(
+              h(
+                'button',
+                {
+                  key: String(row.id) + ':' + i,
+                  type: 'button',
+                  className: 'nw-bookhit',
+                  onClick: () => {
+                    if (typeof p.onReveal === 'function') p.onReveal(row.id, hit.start, query);
+                  },
+                },
+                h('span', { className: 'nw-bookhit-before' }, snip.before),
+                h('span', { className: 'nw-bookhit-hit' }, snip.hit),
+                h('span', { className: 'nw-bookhit-before' }, snip.after),
+              ),
+            );
+          });
+          if (row.hits.length > 6) {
+            list.push(h('div', { className: 'nw-bookhit-more', key: 'm' + String(row.id) }, '还有 ' + (row.hits.length - 6) + ' 处'));
+          }
+        });
+        body.push(h('div', { className: 'nw-booklist' }, list));
+      } else if (result && !result.length) {
+        body.push(h('div', { className: 'nw-dim', style: { marginTop: '10px' } }, NW.t('全书没有找到这个词。')));
+      }
+    }
+    if (busy) body.push(h('div', { className: 'nw-inline', style: { marginTop: '8px' } }, NW.ui.spinner(busy)));
+    if (notice) body.push(h('div', { className: 'nw-dim', style: { marginTop: '8px' }, role: 'status' }, notice));
+    if (error) body.push(h('div', { className: 'nw-lock-error', role: 'alert' }, error));
+
+    return modal(
+      novel && novel.title ? NW.t('全书搜索') + ' · ' + String(novel.title) : NW.t('全书搜索'),
+      h('div', null, body),
+      h('div', { style: { display: 'flex', gap: '8px' } }, closeBtn(p)),
+      '620px',
+      p.onClose,
+    );
+  };
+
   NW.dialogs.Versions = function Versions(props) {
     const p = props || {};
     const chapterId = (p.dialog && p.dialog.chapterId) || (p.chapter && p.chapter.id);
