@@ -2722,6 +2722,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
     };
 
+    /** R208: 时:分 — 「已恢复 21:03 的草稿」 needs the clock, not the date. */
+    const clockOf = (ms) => {
+      const d = new Date(Number(ms) || Date.now());
+      const pad = (n) => String(n).padStart(2, '0');
+      return pad(d.getHours()) + ':' + pad(d.getMinutes());
+    };
+
     /** Write the ledger at most every couple of seconds — a save is every 1.2s. */
     const persistDailyStats = () => {
       // R96: write on every bump instead of waiting out a 2s debounce. Autosave
@@ -5501,6 +5508,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       },
                       onContent: onEditorContent,
                       onSelectionChange: onSelectionChange,
+                      // R208: opening a chapter with a leftover draft must never
+                      // be silent — that was the bug: an older draft replaced
+                      // newer prose with nobody the wiser. Say which happened.
+                      onDraft: (info) => {
+                        const when = info && info.at ? clockOf(info.at) : '';
+                        if (info && info.status === 'stale') {
+                          pushToast(
+                            when
+                              ? NW.t('磁盘上的正文比草稿新，已按磁盘内容打开（草稿写于 {0}）', when)
+                              : NW.t('磁盘上的正文比草稿新，已按磁盘内容打开'),
+                            'ok',
+                          );
+                          return;
+                        }
+                        pushToast(when ? NW.t('已恢复未保存的草稿（{0}）', when) : NW.t('已恢复未保存的草稿'), 'ok');
+                      },
                       // R73: 选中文字后浮出的小方钮点下去就是这里。开这扇窗口意味着
                       // 要并排看原文和改写，所以整章的修改建议栏先让位。
                       onAdviceSelection: (sel) => {

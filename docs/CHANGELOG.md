@@ -1,5 +1,17 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百零八轮（R208）**两条「数据已经没了」的路堵住：全部替换可撤销，旧草稿不再盖新正文**：
+  - 用户原话：「全做。」——承接上一轮那份清单，这是第 1 件。
+  - **「全部替换」以前救不回来**：`setEditorText` 直接 `ta.value = text`，浏览器**不记录赋值**，撤销栈里根本没有这一步；而 `replaceAll` 紧接着 `flushNow()`，新正文当场落盘。于是点错一次「全部替换」，整章被换掉、还存进了库，Ctrl+Z 一点用也没有。
+  - 修法：新增 `replaceWholeText()`——先 `setSelectionRange(0, ta.value.length)` 全选，再 `document.execCommand('insertText', false, text)`。整章替换在浏览器眼里变成**一次**输入，撤销栈里有了「换之前」的那份。execCommand 缺失（某些 webview）或超大文本被拒时回退到原来的赋值路径，至少行为不比以前差。
+  - 探针实测（`.probe/undo.html`，真 Chrome 157，2,209 字）：老做法 `document.execCommand('undo')` 返回 `false`、文本仍是替换后的；新做法 insert 成功、undo 返回 `true`、文本回到那 2,209 字老版本。这就是「救不回来」和「救得回来」的差别。
+  - **旧草稿会静默盖掉更新的正文**：`nw.draft.<id>` 过去只要「存在且 7 天内」就无条件覆盖。可这行正文可能已经被**同步**、**恢复版本**、或**另一个标签页**改写过了，草稿照样赢，用户看到的是自己刚同步进来的字被一段旧文字换掉。
+  - 修法：草稿里多存一个 `base`——它写这份草稿时所基于的磁盘正文的签名（`textSig` = `长度:FNV-1a 32位`，只为比对，不留正文副本）。开章时 `draftVerdict(draft, diskText, chapter.updatedAt)` 三选一：`none`（没草稿 / 与磁盘一致）、`recover`（签名对得上）、`stale`（这行被改写过 → 草稿作废、按磁盘打开）。R208 之前写入的老草稿没有 `base`，退化成「比该章的 `updatedAt` 新才恢复」。
+  - **不再静默**：恢复与拒收都通过新 prop `onDraft` 告诉外壳，toast 分别是「已恢复未保存的草稿（21:03）」和「磁盘上的正文比草稿新，已按磁盘内容打开（草稿写于 21:03）」——时间由新加的 `clockOf()` 给出。
+  - 两条整章替换路径的记账抽成 `settleFullReplace()`：脏标记、排保存、标注重画、查找命中、尺寸测量只写在一处，`setEditorText` 与 `replaceWholeText` 共用，以后不会再各改一半。
+  - **回归护栏**：新增 `scripts/verify-draft-guard.mjs`（12 项）并接进 `build-client` 的 gate：先读源码契约（replaceAll 不许再直接 `setEditorText(out…)`、必须全选后 execCommand、必须带回退、两条路径都走 settleFullReplace、写草稿带 `base`、读草稿带 `base`、开章处有 `draftVerdict`/`dropDraft`/`onDraft`、app 侧两种文案与 `clockOf`），再把 `textSig` 与 `draftVerdict` 从构建产物里抠出来真跑（签名稳定且可区分、一致时不恢复、对得上才恢复、对不上判 stale、老草稿按 `updatedAt` 比时间）。
+  - 验收：`node scripts/verify-all.mjs` → **22 个检查全过，8.9s**；`node scripts/build-client.mjs` → 16 道 gate 全绿，`client/client.js` **1,761,517 B**。
+
 - 第二百零七轮（R207）**长任务有了进度条：导出、导出全部、导入不再像卡死**：
   - 用户原话：「4把加个进度条。还有其他的吗，你说的这些都是影响不大的。前端？功能？操作逻辑？等这些方面。」
   - **为什么之前「没有」进度条**：导出前面写过 `setBusy('正在导出…')`，但这个字符串只有 `NW.FolioTab` / `NW.FolioDrawer` 拿它当「定稿」被点中的忙态用，导出与导入路径上**没有任何渲染点**。于是点完「导出」，界面就静止在那里；「导出全部」是逐本逐章读的，几十本书能停十几秒，用户完全无法区分「在算」和「卡死」。

@@ -278,10 +278,49 @@ const SEL_EMIT_MS = 120;
         window.localStorage.removeItem(key);
         return null;
       }
-      return { text: parsed.text, at: at };
+      // R208: `base` may be absent on a draft written before the guard existed.
+      return { text: parsed.text, at: at, base: typeof parsed.base === 'string' ? parsed.base : '' };
     } catch (err) {
       return null;
     }
+  }
+
+  /**
+   * R208: a signature of the text a draft was written *on top of*.
+   *
+   * A draft used to be applied whenever it existed and was younger than seven
+   * days, which made it a silent overwrite: 同步、恢复版本、另一个标签页都能把
+   * the row rewrite while the draft still held the older prose, and the next
+   * open replaced the newer text with it. Recording the length and a small hash
+   * of the last saved buffer lets the open path tell 「草稿是这份正文的后代」from
+   * 「草稿已经过期」without keeping a second copy of the manuscript around.
+   */
+  function textSig(text) {
+    const s = typeof text === 'string' ? text : '';
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return s.length + ':' + h.toString(16);
+  }
+
+  /**
+   * R208: what to do with a stored draft against the text that is on disk now.
+   * - `none`    — nothing to recover (no draft, empty, or identical to disk)
+   * - `recover` — the draft continues this exact text; open it
+   * - `stale`   — the row changed after the draft was written; the disk wins
+   *
+   * Drafts written before R208 carry no `base`, so they fall back to the one
+   * fact they do have: whether they are newer than the row's `updatedAt`.
+   */
+  function draftVerdict(draft, diskText, chapterUpdatedAt) {
+    const text = typeof diskText === 'string' ? diskText : '';
+    if (!draft || typeof draft.text !== 'string' || !draft.text) return 'none';
+    if (draft.text === text) return 'none';
+    if (draft.base) return draft.base === textSig(text) ? 'recover' : 'stale';
+    const at = Number(draft.at) || 0;
+    return at >= (Number(chapterUpdatedAt) || 0) ? 'recover' : 'stale';
   }
 
   function dropDraft(chapterId) {
@@ -3009,7 +3048,16 @@ const SEL_EMIT_MS = 120;
         return;
       }
       try {
-        window.localStorage.setItem(draftKeyOf(id), JSON.stringify({ text: ta.value, at: nowMs() }));
+        // R208: `base` is the signature of the text this draft typed on top of,
+        // so reopening can refuse a draft the row has since outgrown.
+        window.localStorage.setItem(
+          draftKeyOf(id),
+          JSON.stringify({
+            text: ta.value,
+            at: nowMs(),
+            base: textSig(lastSavedRef.current == null ? '' : lastSavedRef.current),
+          }),
+        );
       } catch (err) {
         /* quota / private mode: the flush below is still the primary path */
       }
@@ -3121,6 +3169,19 @@ const SEL_EMIT_MS = 120;
       if (!ta) return;
       const text = typeof next === 'string' ? next : '';
       if (ta.value !== text) ta.value = text;
+      settleFullReplace(ta, text, selStart, selEnd);
+    }
+
+    /**
+     * R208: the bookkeeping half of a whole-buffer swap, shared by the plain
+     * assignment above and the undoable `replaceWholeText` below.
+     *
+     * These two paths must never drift apart: the dirty flag drives the 「未保存」
+     * state, `scheduleSave` is what puts the text on disk, and the highlight and
+     * find rebuilds are the only thing keeping annotations and hits attached to
+     * the new offsets.
+     */
+    function settleFullReplace(ta, text, selStart, selEnd) {
       valueRef.current = text;
       const a = clampNum(numOf(selStart, text.length), 0, text.length);
       const b = clampNum(numOf(selEnd, a), a, text.length);
@@ -3143,6 +3204,41 @@ const SEL_EMIT_MS = 120;
       scheduleMeasure(true);
       rebuildHighlights();
       notifyContent();
+    }
+
+    /**
+     * R208: replaces the whole buffer as *one undoable edit*.
+     *
+     * `setEditorText` assigns `ta.value`, and the browser never records an
+     * assignment on the undo stack — so 「全部替换」 was a one-way door: one
+     * stray click rewrote the chapter, `flushNow` saved it, and Ctrl+Z could not
+     * bring the text back. Doing the swap through `execCommand('insertText')` on
+     * a select-all makes it look like a single keystroke, so the native stack
+     * holds a before-image again.
+     */
+    function replaceWholeText(next, selStart, selEnd) {
+      const ta = taRef.current;
+      if (!ta) return;
+      const text = typeof next === 'string' ? next : '';
+      if (ta.value === text) {
+        settleFullReplace(ta, text, selStart, selEnd);
+        return;
+      }
+      let done = false;
+      try {
+        ta.focus();
+        ta.setSelectionRange(0, ta.value.length);
+        done = document.execCommand('insertText', false, text);
+      } catch (err) {
+        done = false;
+      }
+      // execCommand can be missing (some embedded webviews) or refuse a very
+      // large insert; the chapter still has to be replaced then.
+      if (!done || ta.value !== text) {
+        setEditorText(text, selStart, selEnd);
+        return;
+      }
+      settleFullReplace(ta, text, selStart, selEnd);
     }
 
     /**
@@ -4154,7 +4250,8 @@ const SEL_EMIT_MS = 120;
       }
       out += ta.value.slice(pos);
       const caret = clampNum(list[0].start, 0, out.length);
-      setEditorText(out, caret, caret);
+      // R208: through execCommand, so one Ctrl+Z puts the old chapter back.
+      replaceWholeText(out, caret, caret);
       flushNow();
       f.notice = NW.t('已替换 {0} 处', list.length);
       refreshMatches();
@@ -4711,7 +4808,24 @@ const SEL_EMIT_MS = 120;
       // autosave actually writes the recovered buffer instead of skipping it.
       const settings = propsRef.current.settings || {};
       const draft = nextId == null || settings.encryption === true ? null : readDraft(nextId);
-      const body = draft && draft.text && draft.text !== text ? draft.text : text;
+      // R208: the draft only wins when it continues the text that is on disk.
+      // A row rewritten elsewhere (同步、恢复版本、另一个标签页) leaves the old
+      // draft describing prose nobody can see any more — applying it silently
+      // replaced the newer text. `draftVerdict` decides once, and the app is
+      // told either way so the restore (or the refusal) is never silent.
+      const verdict = draftVerdict(draft, text, chapter && chapter.updatedAt);
+      const body = verdict === 'recover' ? draft.text : text;
+      if (draft && verdict === 'stale') dropDraft(nextId);
+      if (draft && verdict !== 'none') {
+        const notifyDraft = propsRef.current.onDraft;
+        if (typeof notifyDraft === 'function') {
+          try {
+            notifyDraft({ status: verdict === 'recover' ? 'recovered' : 'stale', at: draft.at });
+          } catch (err) {
+            /* a broken listener must not stop the chapter from opening */
+          }
+        }
+      }
       valueRef.current = body;
       lastSavedRef.current = nextId == null ? null : text;
       dirtyRef.current = body !== text;

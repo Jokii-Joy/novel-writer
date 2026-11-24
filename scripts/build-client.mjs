@@ -189,6 +189,16 @@ if (progress.status !== 0) {
   process.exit(1);
 }
 
+// R208: two ways to lose prose without touching a single key — 「全部替换」 that
+// no Ctrl+Z can undo, and a stale draft that overwrites newer text on open.
+const draftGuard = spawnSync(process.execPath, [join(here, 'verify-draft-guard.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (draftGuard.status !== 0) {
+  console.error('build-client: 草稿护栏 regressed（全部替换不可撤销 / 旧草稿会盖掉新正文）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and
