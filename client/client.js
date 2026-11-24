@@ -17717,6 +17717,81 @@ const SEL_EMIT_MS = 120;
       transparent 4%, transparent 94%,
       var(--nw-read-cut-shade) 100%);
 }
+/* R213：这本书是有壳的。此前纸直接落在桌面上——一张白纸摊在那里，没有封面、
+   没有书脊、也没有板与纸之间的厚度差，于是「书」读成了一张纸。两块硬壳板垫在
+   纸沓下面：比纸面左右各探出 19px、上下各探出几像素，中缝留 15px 的凹槽（真书
+   摊开时书脊是塌下去的，不是纸对纸），外侧圆角、布面斜纹、板缘一道受光。
+   板子只露出纸沓之外的那一圈，所以这里的宽度/高度都是「纸 + 一圈」。 */
+.nw-read-boards{
+  /* R213：布面硬壳。不是从中性灰里调出来的——真书的封面是有颜色的深布，
+     这里取一块暖褐，再按主题的墨色压深，浅色主题读成旧布面，夜里读成轮廓。 */
+  --nw-read-board:color-mix(in srgb, #6b5b42 58%, var(--nw-read-desk));
+  --nw-read-board-lit:color-mix(in srgb, #fff 11%, var(--nw-read-board));
+  --nw-read-board-dark:color-mix(in srgb, #000 30%, var(--nw-read-board));
+  position:absolute;left:50%;
+  top:calc(var(--nw-read-air, 18px) - 5px);
+  bottom:calc(var(--nw-read-air, 18px) - 36px);
+  width:calc(var(--nw-read-box, 680px) + var(--nw-read-sheet-pad) * 2 + 62px);
+  transform:translateX(-50%);
+  display:flex;gap:15px;
+  border-radius:12px 12px 14px 14px / 9px 9px 11px 11px;
+  pointer-events:none;z-index:0;
+  /* 只有中缝那 15px 会露出底色：书脊塌下去的地方。 */
+  background:color-mix(in srgb, var(--nw-read-board-dark) 82%, #000);
+  /* 板缘的厚度：上沿受光 1px，下沿与纸的接缝压暗，再加桌面的两种落影。 */
+  box-shadow:
+    0 -1px 0 color-mix(in srgb, #fff 16%, transparent),
+    0 1px 0 color-mix(in srgb, #000 46%, transparent),
+    0 12px 18px -10px color-mix(in srgb, #000 46%, transparent),
+    0 30px 50px -26px color-mix(in srgb, #000 36%, transparent);
+}
+.nw-read-boards>i{
+  position:relative;flex:1 1 0;min-width:0;
+  background-color:var(--nw-read-board);
+  background-image:
+    /* 布面：两组极细的斜纹交叉，只在近处读得出来。 */
+    repeating-linear-gradient(112deg,
+      color-mix(in srgb, var(--nw-read-board-lit) 46%, transparent) 0 1.2px,
+      transparent 1.2px 2.8px),
+    repeating-linear-gradient(22deg,
+      color-mix(in srgb, #000 5%, transparent) 0 1.2px,
+      transparent 1.2px 2.8px),
+    /* 灯在左上：板面迎光的一侧亮，离光远的一侧沉。 */
+    linear-gradient(166deg,
+      var(--nw-read-board-lit) 0,
+      transparent 34%),
+    /* 板缘一圈暗边：封面布在边上卷下去，才有厚度。 */
+    radial-gradient(120% 140% at 50% 40%,
+      transparent 62%,
+      color-mix(in srgb, #000 16%, transparent) 100%),
+    linear-gradient(to bottom,
+      transparent 56%,
+      var(--nw-read-board-dark) 100%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, #000 40%, transparent);
+}
+.nw-read-boards>i[data-side="left"]{
+  border-radius:11px 3px 4px 11px / 8px 3px 3px 8px;
+  /* 书脊一侧的板缘（真书叫「沟」）——板在这里折下去，压一道暗。 */
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, #000 40%, transparent),
+    inset -18px 0 22px -18px color-mix(in srgb, #000 58%, transparent);
+}
+.nw-read-boards>i[data-side="right"]{
+  border-radius:3px 11px 11px 4px / 3px 8px 8px 3px;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, #000 40%, transparent),
+    inset 18px 0 22px -18px color-mix(in srgb, #000 58%, transparent);
+}
+/* 夜里板子不能比纸还亮：灯关了，布面只剩轮廓。 */
+.nw-read[data-theme="night"] .nw-read-boards{
+  --nw-read-board:color-mix(in srgb, var(--nw-fg) 12%, var(--nw-read-desk));
+  --nw-read-board-lit:color-mix(in srgb, #fff 6%, var(--nw-read-board));
+  --nw-read-board-dark:color-mix(in srgb, #000 40%, var(--nw-read-board));
+}
 /* The sheet of paper. Width follows the page box (one column, or two columns
    plus the gutter) and is written by measure() as --nw-read-box on the stage. */
 .nw-read-sheet{
@@ -17818,9 +17893,15 @@ const SEL_EMIT_MS = 120;
   width:calc(var(--nw-read-box, 680px) + var(--nw-read-sheet-pad) * 2);
   transform:translateX(-50%);
   /* R156: turn.js 的模型。整张纸是一个刚体平面，只绕书脊走完 180 度；纸的
-     弧度和折线全靠纸面上的渐变画出来，不再用分段关节去拼。正交投影让纸
-     转到哪儿都不变大变小，落点与书页严丝合缝。 */
-  perspective:none;
+     弧度和折线全靠纸面上的渐变画出来，不再用分段关节去拼。
+     R213：这里原来写的是 perspective:none——正交投影让落点严丝合缝，但也让
+     纸在空中时永远是一个等宽的矩形，读起来就是「一张卡片在转」。真纸从桌上
+     掀起来，离你近的那条自由边会变大：整张纸投影成一个梯形，上下两条边在自由
+     边那头张开。2600px 的透视刚好给出这个张开量（纸宽 375px、抬到 55° 时自由
+     边高约 13%），又不至于把字拉歪。落定仍然是精确的：绕书脊转 180° 时整张纸
+     回到 z=0 平面，透视对它不起作用，纸还是与左页严丝合缝。 */
+  perspective:2600px;
+  perspective-origin:50% 50%;
   /* R156: 翻页层裁在书框里——turn.js 同样把纸放在 overflow:hidden 的书框
      内，所以纸永远不会越出书沿。裁剪必须在这一层：.nw-read-leaf 要保留
      preserve-3d，overflow 会把它压平，纸背就不见了。 */
@@ -17906,25 +17987,33 @@ const SEL_EMIT_MS = 120;
    侧，所以镜像规则与 .nw-read-shade 同源（回翻的正面、前翻与单栏的背面
    折线在右，暗边就翻到左边）。 */
 .nw-read-face::after{
-  content:'';position:absolute;top:0;bottom:0;right:0;width:24px;
+  /* R213：自由边是纸被裁开的地方。原来只有一道 1px 的淡影，纸在空中飘着像一片
+     薄塑料。现在画的是厚度：最外 1px 是切口的暗（纸被刀切过），往里 1px 是纸芯
+     受光的那一线白，再往里才收回纸面。三道都只有一两个像素，但正是它们让边缘
+     「有厚度」。 */
+  content:'';position:absolute;top:0;bottom:0;right:0;width:26px;
   pointer-events:none;
   background:linear-gradient(to left,
-    rgba(0,0,0,0.085) 0,
-    rgba(0,0,0,0.085) 1px,
-    rgba(0,0,0,0.032) 2px,
-    rgba(0,0,0,0.012) 10px,
-    rgba(0,0,0,0) 24px);
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
+    color-mix(in srgb, #fff 52%, transparent) 1px,
+    color-mix(in srgb, #fff 52%, transparent) 2px,
+    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    transparent 26px);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"]::after,
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"]::after,
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"]::after{
   right:auto;left:0;
   background:linear-gradient(to right,
-    rgba(0,0,0,0.085) 0,
-    rgba(0,0,0,0.085) 1px,
-    rgba(0,0,0,0.032) 2px,
-    rgba(0,0,0,0.012) 10px,
-    rgba(0,0,0,0) 24px);
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
+    color-mix(in srgb, #fff 52%, transparent) 1px,
+    color-mix(in srgb, #fff 52%, transparent) 2px,
+    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    transparent 26px);
 }
 /* R160：纸不是硬卡纸。用户的原话是「纸要柔体，有弯曲」——真纸翻起来的时候
    自由边先卷一点，那条边从来不是一条直线：纸的厚度、卷起来的亮边、切口压在
@@ -17936,7 +18025,10 @@ const SEL_EMIT_MS = 120;
    scaleX 与 opacity，幅度跟 sin 走——贴平与落定归零，立起来的半程最厚。
    宽度一律不动：改宽度会重排纸里那两栏正文，一帧能卡 200ms。 */
 .nw-read-roll{
-  position:absolute;top:0;bottom:0;right:0;width:40px;
+  /* R213：卷边原来只有 40px、白压白，翻页时几乎看不见；纸在空中是一块平整的
+     亮面，自由边就永远是一条直线。加宽到 56px 并让最外侧那几像素明显过曝
+     （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。 */
+  position:absolute;top:0;bottom:0;right:0;width:56px;
   pointer-events:none;overflow:hidden;
   transform-origin:right center;
 }
@@ -17949,10 +18041,11 @@ const SEL_EMIT_MS = 120;
    再往里是折痕的暗，最后化进纸面。四段都取自主题色，换主题不用改这里。 */
 .nw-read-roll > i[data-seg="1"]{
   background:linear-gradient(to left,
-    color-mix(in srgb, var(--nw-fg) 24%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 34%, var(--nw-read-flip)) 7%,
-    color-mix(in srgb, #fff 56%, var(--nw-read-flip)) 30%,
-    color-mix(in srgb, var(--nw-fg) 10%, var(--nw-read-flip)) 72%,
+    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
+    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
+    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
+    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
+    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
     transparent 100%);
 }
 .nw-read-roll > i[data-seg="2"]{
@@ -17985,10 +18078,11 @@ const SEL_EMIT_MS = 120;
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"],
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"]{
   background:linear-gradient(to right,
-    color-mix(in srgb, var(--nw-fg) 24%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 34%, var(--nw-read-flip)) 7%,
-    color-mix(in srgb, #fff 56%, var(--nw-read-flip)) 30%,
-    color-mix(in srgb, var(--nw-fg) 10%, var(--nw-read-flip)) 72%,
+    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
+    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
+    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
+    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
+    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
     transparent 100%);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i[data-seg="2"],
@@ -18172,20 +18266,39 @@ const SEL_EMIT_MS = 120;
    so "something is leaving this book" does not have to be explained by the leaf
    alone. */
 .nw-read-cast{
+  /* R213：落影分成两层——贴着自由边的那道「接触影」很窄、很实（纸的边缘离下面
+     那张纸最近的地方），外面再摊一层大而软的余影。旧版只有一层 300px 的模糊带，
+     纸抬起来时影子和纸一起被自己盖住，看上去像纸上蒙了一层灰，不像「一页正从
+     上面过去」。位置仍由 poseFlip 每帧写 transform，这里只管形状。 */
   position:absolute;left:50%;
-  top:var(--nw-read-band-top, 54px);bottom:var(--nw-read-band-bottom, 52px);
-  width:300px;transform:translateX(-50%);
+  top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
+  width:360px;transform:translateX(-50%);
   pointer-events:none;z-index:2;opacity:0;contain:paint;
-  /* R160：落影改成贴着自由边走的一道接触影。旧版是一整个书页宽的椭圆，纸抬起来
-     以后影子大半被纸自己盖住，剩下的一点又摊得很薄，读者看不到「一页正从纸上
-     过去」。纸越高，影越窄越深——尺寸由 poseFlip 每帧写，只有 transform。 */
-  background-image:linear-gradient(to right,
+  transform-origin:center;will-change:transform,opacity;
+}
+.nw-read-cast::before,
+.nw-read-cast::after{
+  content:'';position:absolute;pointer-events:none;
+}
+/* 接触影：自由边正下方，最实的一线。 */
+.nw-read-cast::before{
+  top:0;bottom:0;left:50%;width:150px;transform:translateX(-50%);
+  background:linear-gradient(to right,
     transparent 0,
-    color-mix(in srgb, var(--nw-fg) 8%, transparent) 26%,
-    color-mix(in srgb, var(--nw-fg) 19%, transparent) 58%,
-    color-mix(in srgb, var(--nw-fg) 7%, transparent) 88%,
+    color-mix(in srgb, var(--nw-fg) 14%, transparent) 26%,
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 50%,
+    color-mix(in srgb, var(--nw-fg) 14%, transparent) 74%,
     transparent 100%);
-  filter:blur(10px);transform-origin:center;will-change:transform,opacity;
+  filter:blur(4px);
+}
+/* 余影：纸抬得越高，投在下面的那一大片越往外摊。 */
+.nw-read-cast::after{
+  top:-6%;bottom:-6%;left:50%;width:520px;transform:translateX(-50%);
+  background:radial-gradient(52% 46% at 50% 50%,
+    color-mix(in srgb, var(--nw-fg) 16%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 7%, transparent) 46%,
+    transparent 78%);
+  filter:blur(18px);
 }
 /* One paged copy of the manuscript, used only by the leaf and the cover. It has
    to break its columns exactly like .nw-read-flow or the leaf would not line up
@@ -18836,6 +18949,9 @@ const SEL_EMIT_MS = 120;
     const poseGeomRef = React.useRef(null);
     const rafRef = React.useRef(0);
     const coverRef = React.useRef(null);
+    /* R213：书脊的暗度要跟着纸的抬升走——纸贴平时缝只是一道浅影，纸立起来时
+       缝两侧都在受压，暗一档才像真的书脊。每帧写 opacity，不碰布局。 */
+    const spineRef = React.useRef(null);
     const coverCopyRef = React.useRef(null);
     const flipAnimRef = React.useRef(null);
     const coverAnimRef = React.useRef(null);
@@ -19072,10 +19188,13 @@ const SEL_EMIT_MS = 120;
       const g = poseGeomRef.current;
       const side = g && g.dir ? g.dir : 1;
       const leafW = g && g.leafW ? g.leafW : 500;
+      // R213：纸仍然只绕书脊转。R159 试过抬起与前后推，落页会差半个像素；
+      // 立体感交给透视、落影与自由边的厚度，不靠位移。
       leaf.style.transform = 'rotateY(' + angleDeg.toFixed(2) + 'deg)';
       // R160：纸面的弧度（.nw-read-face::before 的透明度）。贴平与落定时 0，
       // 立起来的半程最明显。
       leaf.style.setProperty('--nw-bend', swing.toFixed(3));
+      if (spineRef.current) spineRef.current.style.opacity = (0.72 + 0.28 * swing).toFixed(3);
       // turn.js 的 gradientSize：纸越侧过去，折线旁的明暗带越宽；贴平或落定
       // 时 sin=0，带子消失。R159：宽度不用改——两道渐变条铺满整面，用
       // scaleX 压出来。改宽度会重排纸里的正文（两列排版），那是翻页中途卡
@@ -19131,9 +19250,12 @@ const SEL_EMIT_MS = 120;
         const base = angleDeg * Math.PI / 180;
         // 自由边的投影位置（相对书脊）：纸立起来，边就往书脊收；影跟着它走。
         const edgeX = Math.cos(base) * side * leafW;
-        // 纸越侧过去，影子越散、越浅；贴平或落定时 sin=0，影子收干净。
-        const smear = 0.42 + 0.58 * swing;
-        cast.style.opacity = (0.55 * swing).toFixed(3);
+        // R213：纸只要离开纸面就挡光，所以影子的出现比 sin 早一截——用 sin^0.7
+        // 抬低角度的那一段（18° 时是 .44，按原来的 sin 只有 .31，几乎看不见），
+        // 两头仍然归零：贴平与落定不留影。纸越侧过去，影越散、越淡。
+        const shade = Math.pow(Math.max(0, swing), 0.7);
+        const smear = 0.55 + 0.45 * swing;
+        cast.style.opacity = (0.78 * shade).toFixed(3);
         cast.style.transform = 'translateX(-50%) translateX(' + edgeX.toFixed(2)
           + 'px) scaleX(' + (side * smear).toFixed(3) + ')';
       }
@@ -21710,6 +21832,9 @@ const SEL_EMIT_MS = 120;
         { className: 'nw-read-stage', ref: stageRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp },
         // R143：纸下面那一摞。它比纸宽 4px、往下多露 9px，露出来的那条缝才是
         // 「厚度」；纸面、翻页、正文都不碰它，没有它纸就是浮在桌上的一张。
+        h('div', { className: 'nw-read-boards', 'aria-hidden': 'true' },
+          h('i', { 'data-side': 'left' }),
+          h('i', { 'data-side': 'right' })),
         h('div', { className: 'nw-read-block', 'aria-hidden': 'true' }),
         // 纸：桌面上的那一张，压在多栏流下面。折痕只在真正对开时才画。
         h('div', {
@@ -21719,7 +21844,8 @@ const SEL_EMIT_MS = 120;
         }),
         // R154：中缝是真实的一层。画在纸上时它永远被正文盖住——纸在 0、正文在 1。
         spread
-          ? h('div', { className: 'nw-read-spine', 'aria-hidden': 'true' })
+          ? h('div', { className: 'nw-read-spine',
+            ref: spineRef, 'aria-hidden': 'true' })
           : null,
         // R139：栏与栏之间不再画线（书里栏间就是空白）。中缝的暗影由纸面
         // .nw-read-sheet 的 ::after 负责，所以这个装饰层整个撤掉了。

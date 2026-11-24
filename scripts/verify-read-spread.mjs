@@ -367,9 +367,12 @@ for (const c of cases) {
   must(/const armColsRef = React\.useRef\(0\);/, '缺 armColsRef');
   must(/const edgeX = Math\.cos\(base\) \* side \* leafW;/, '落影没有跟着自由边移动');
   must(/translateX\(' \+ edgeX\.toFixed\(2\)/, '落影没有摆到自由边的投影上');
-  must(/cast\.style\.opacity = \(0\.55 \* swing\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
-  must(/\.nw-read-cast\{[\s\S]*?linear-gradient\(to right,/, '落影必须是横跨书页的一道带');
-  must(/\.nw-read-cast\{[\s\S]*?filter:blur\(/, '落影必须有柔边（blur），不能是硬边');
+  // R213：影从一层 300px 模糊带拆成两层（接触影 + 余影），曲线也换了——
+  // 低角度就该看见影，所以用 pow(swing, 0.7) 而不是线性的 swing。
+  must(/const shade = Math\.pow\(Math\.max\(0, swing\), 0\.7\);/, '影的强度没有随抬升变化');
+  must(/cast\.style\.opacity = \(0\.78 \* shade\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
+  must(/\.nw-read-cast::before\{[\s\S]*?background:linear-gradient\(to right,/, '落影必须有一层贴着自由边的接触影');
+  must(/\.nw-read-cast::after\{[\s\S]*?filter:blur\(/, '落影必须有柔边（blur），不能是硬边');
   must(/\.nw-read-cast\{[^}]*z-index:2/, '落影被 cover 挡住');
   must(/const turnCurve = \(t\) =>/, '缺手感曲线');
   must(/1 - Math\.pow\(1 - Math\.min\(1, t\), 1\.8\)/, '翻页曲线不是 1-(1-t)^1.8');

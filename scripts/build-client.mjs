@@ -237,6 +237,16 @@ if (bookSearch.status !== 0) {
   process.exit(1);
 }
 
+// R213: 阅读页要读成一本摊在桌上的书。这三样各自都能让翻页退化成「卡片在转」：
+// 正交投影、没有厚度的自由边、落在纸下方的影比纸本身还软。
+const readBook = spawnSync(process.execPath, [join(here, 'verify-read-book.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (readBook.status !== 0) {
+  console.error('build-client: 阅读页的书体 regressed（纸又变成一块白板 / 翻页又成了卡片在转）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and
