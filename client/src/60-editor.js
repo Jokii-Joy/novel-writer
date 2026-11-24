@@ -816,19 +816,23 @@ const SEL_EMIT_MS = 120;
    R203：卡片有两种落点——点页边签时按**签框**算（markCardSpotAt），卡右缘离签
    MARK_CARD_GAP，垂直以签为中心；点正文时仍按点击处算。两种都夹在纸面之内。
    R204：批注横过来排——正文在左、接受/拒绝在右；正文再长也不撑高卡片，超出
-   70px（约四行）就在自己的框里滚，滚动条藏掉。 */
+   70px（约四行）就在自己的框里滚，滚动条藏掉。
+   R205：272px 摊在正文上还是太宽（一屏里它压掉近半行字），收到 240px；删除线/
+   下划线的小卡也走同一条横排——左边是被划掉的那几个字，右边才是按钮。 */
 .nw-mark-view{
   position:absolute;z-index:var(--nw-z-panel);
-  width:min(272px,calc(100% - 24px));
+  width:min(240px,calc(100% - 24px));
   display:flex;flex-direction:row;align-items:flex-start;gap:8px;
   padding:6px;border-radius:var(--nw-r-control);
   border:1px solid var(--nw-line);background:var(--nw-panel);box-shadow:var(--nw-shadow-2);
   font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);line-height:1.45;
 }
-/* R53g：卡片上不再有引文（那句字就在正文里亮着），这条规则留着的唯一作用是
-   提醒别再把 quote 加回来；实际已无人使用，删掉。
+/* R53g：R53g 当时把引文从卡片上撤掉，理由是「那句字就在正文里亮着」；R205 起
+   这个理由对删除线/下划线不再成立——被划掉的字在正文里只是一条横线，卡里得
+   有那几个字，才知道按「接受」会删掉什么。所以这一段现在同时装着两种字：
+   批注卡里是意见，线卡里是被划掉/被划的那一段。
    R204：这一段现在也兼着「可滚动但不许撑大卡片」——max-height 定死四行，
-   滚轮在这里滚的是批注本身，滚到底才轮到纸面。 */
+   滚轮在这里滚的是卡片自己的字，滚到底才轮到纸面。 */
 .nw-mark-view-note{
   flex:1 1 auto;min-width:0;
   color:var(--nw-fg);white-space:pre-wrap;overflow-wrap:break-word;
@@ -844,9 +848,12 @@ const SEL_EMIT_MS = 120;
 .nw-mark-view-note[data-empty="1"]{color:var(--nw-soft);}
 /* R53f：下划线 / 删除线点开只有「删除」，所以卡片不能再用 200px 的批注版宽度——
    一个 22px 高的按钮摊在 200px 里，右边空出一大片，看着像没加载完。收成贴着按钮
-   的宽度，两个角跟按钮同圆角，像从那条线上长出来的一枚小标签。 */
+   的宽度，两个角跟按钮同圆角，像从那条线上长出来的一枚小标签。
+   R205：卡里现在先摆被划掉的那几个字，所以宽度不再只由按钮决定——按内容收放，
+   上限跟批注卡一样（240px），超了就在框里滚；gap 从 0 回到 8px，字和按钮之间
+   需要一条呼吸的缝，不然 8px 的按钮描边会贴着引文。 */
 .nw-mark-view[data-compact="1"]{
-  width:auto;min-width:0;padding:4px;gap:0;
+  width:auto;min-width:0;max-width:min(240px,calc(100% - 24px));padding:4px;gap:8px;
   border-radius:var(--nw-r-control);
 }
 .nw-mark-view[data-compact="1"] .nw-mark-view-acts{gap:4px;}
@@ -3346,6 +3353,26 @@ const SEL_EMIT_MS = 120;
     }
 
     /**
+     * R205: the words a mark card puts on its left side.
+     *
+     * A comment card shows the note. A strike / underline card has to show the
+     * words being struck or underlined — otherwise 「✓ 接受」 deletes something
+     * the writer cannot see from the sign. The live slice wins (it is what the
+     * textarea holds right now); `quote` is the fallback for rows saved before
+     * positions drifted, or for rows whose range no longer lines up.
+     *
+     * Pure: same inputs, same string — the verifier feeds it fake marks.
+     */
+    function markCardTextOf(mark, liveText) {
+      if (!mark) return '';
+      const kind = String(mark.kind || 'underline');
+      if (kind === 'comment') return String(mark.note == null ? '' : mark.note).trim();
+      const live = String(liveText == null ? '' : liveText).trim();
+      if (live) return live;
+      return String(mark.quote == null ? '' : mark.quote).trim();
+    }
+
+    /**
      * R203: paper-local box of a node inside `.nw-stack`, or null.
      *
      * Everything the card does with coordinates is relative to the paper, so
@@ -3410,9 +3437,11 @@ const SEL_EMIT_MS = 120;
       // 点错了地方。两种尺寸分开算。
       // R204：批注卡横过来排（正文在左、按钮在右），宽 272、高最多 70+12；这里只用
       // 来先放个大概位置，真尺寸由 layout effect 量到后重算。
+      // R205：批注卡收到 240；线卡里现在左边多了一段被划掉的引文（1~3 行），不再是
+      // 只有按钮的 84×32，估值按「一短句引文 + 按钮列」给 170×58。
       const compact = String(mark.kind) !== 'comment';
-      const cardW = compact ? 84 : 272;
-      const cardH = compact ? 60 : 96;
+      const cardW = compact ? 170 : 240;
+      const cardH = compact ? 58 : 96;
       const box = stack.getBoundingClientRect();
       const stackW = box.width || 0;
       const vh = window.innerHeight || 768;
@@ -5191,6 +5220,18 @@ const SEL_EMIT_MS = 120;
     // 改正文（见 decideMarkOf）；下划线没有「该改成什么」的语义，仍只有一个删除。
     const markKind = markView && markView.mark ? String(markView.mark.kind || 'underline') : '';
     const markIsLine = markKind === 'strike' || markKind === 'underline';
+    // R205: 线卡要在自己框里写明「被划掉的是哪几个字」。优先取正文当下的字
+    // （start/end 区间），取不到才退回建标注时存下的 quote。
+    const markLiveText = (() => {
+      const live = markView && markView.mark;
+      const ta = taRef.current;
+      if (!live || !ta) return '';
+      const len = ta.value.length;
+      const start = clampNum(numOf(live.start, 0), 0, len);
+      const end = clampNum(numOf(live.end, start), start, len);
+      return end > start ? String(ta.value.slice(start, end)) : '';
+    })();
+    const markCardText = markCardTextOf(markView && markView.mark, markLiveText);
     const markCard =
       markView && markView.mark
         ? h(
@@ -5222,14 +5263,14 @@ const SEL_EMIT_MS = 120;
                 if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
               },
             },
-            markKind === 'comment'
+            markKind === 'comment' || markCardText
               ? h(
                 'div',
                 {
                   className: 'nw-mark-view-note',
-                  'data-empty': String(markView.mark.note || '').trim() ? '0' : '1',
+                  'data-empty': markCardText ? '0' : '1',
                 },
-                String(markView.mark.note || '').trim() || NW.t('在「读一遍」里写这句话'),
+                markCardText || NW.t('在「读一遍」里写这句话'),
               )
               : null,
             h(

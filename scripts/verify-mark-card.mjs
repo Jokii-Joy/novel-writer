@@ -383,6 +383,45 @@ check('同一枚签再触发一次（悬停后紧跟 click）不会重建卡片'
 });
 
 // ---------------------------------------------------------------------------
+// 4. R205: 卡收窄，线卡里要写出被划掉的那几个字
+// ---------------------------------------------------------------------------
+check('批注卡收窄到 240px（272 摊在正文上太宽）', () => {
+  const card = ruleBody('.nw-mark-view');
+  assert(card !== null, '找不到 .nw-mark-view 规则');
+  assert(/width:\s*min\(240px,/.test(card), '卡片宽度不是 min(240px, …)');
+  assert(!/min\(272px,/.test(card), '272px 那版宽度还留着');
+});
+
+check('线卡按内容收放，上限与批注卡一致，字和按钮之间留缝', () => {
+  const compact = ruleBody('.nw-mark-view[data-compact="1"]');
+  assert(compact !== null, '找不到 .nw-mark-view[data-compact="1"] 规则');
+  assert(/max-width:\s*min\(240px,/.test(compact), '线卡没有上限：引文一长就会横穿纸面');
+  assert(/gap:\s*8px/.test(compact), '字和按钮之间没有间距（gap 不是 8px），按钮描边会贴着引文');
+});
+
+const CARD_TEXT_SRC = sourceOf('markCardTextOf');
+if (!CARD_TEXT_SRC) {
+  console.error('verify-mark-card: bundle 里找不到 markCardTextOf');
+  process.exit(1);
+}
+const cardTextOf = new Function(`${CARD_TEXT_SRC}
+return markCardTextOf;`)();
+
+check('线卡取正文当下的字；取不到才退回建标注时存下的 quote', () => {
+  assert(cardTextOf({ kind: 'strike', quote: '被划掉的话' }, '') === '被划掉的话', '没有回退到 quote：老数据上卡片会空着');
+  assert(cardTextOf({ kind: 'strike', quote: '旧的字' }, ' 当下的字 ') === '当下的字', '正文里能取到字时，应优先用实时的');
+  assert(cardTextOf({ kind: 'underline', start: 3, end: 5 }, '') === '', '两边都没有字时应返回空串');
+  assert(cardTextOf(null, 'x') === '', '没有标注时不该产出文字');
+  assert(cardTextOf({ kind: 'comment', note: '  这句太满  ' }, '正文') === '这句太满', '批注卡应显示批注本身，且去掉首尾空白');
+  assert(cardTextOf({ kind: 'comment' }, '正文') === '', '空批注应返回空串（由卡片给占位文案）');
+});
+
+check('线卡渲染时把这段字摆进卡片（不只是批注卡）', () => {
+  assert(/markCardText/.test(code), '渲染里没有 markCardText');
+  assert(/markKind === 'comment' \|\| markCardText/.test(code), '正文块仍只在批注卡里渲染：删除线卡看不到被划掉的字');
+});
+
+// ---------------------------------------------------------------------------
 console.log('');
 if (problems.length) {
   console.log(`verify-mark-card: ${problems.length} 处问题，${passed} 项通过`);

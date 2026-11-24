@@ -1,5 +1,16 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百零五轮（R205）**批注卡收窄，删除线卡里写出被划掉的那几个字**：
+  - 用户原话：「框有点太宽了，稍微窄一点。删除框要把删除线的内容放到框里。」
+  - **收窄**：`.nw-mark-view` 的宽度从 `min(272px,calc(100% - 24px))` 改成 `min(240px,calc(100% - 24px))`。272px 摊在正文上会压掉近半行字，240 既容得下一句批注，也不至于把行末那几字埋掉；R204 的横排（正文在左、按钮在右）与 R203 的贴右上下排都没动。
+  - **删除线卡为什么会「空着」**：R53g 当时把引文从卡片上撤掉了，理由是「那句字就在正文里亮着」——对批注卡成立，对删除线/下划线不成立：被划掉的字在正文里只有一条横线，卡里不写出来，按「✕ 删除」时根本不知道要删的是什么。R205 把这一段放回去。
+  - **取哪几个字**：新增纯函数 `markCardTextOf(mark, liveText)`（`client/src/60-editor.js`，在 `markAnchorOf` 之前）：批注卡返回 `note`；线卡优先返回正文当下的切片（`taRef.current.value.slice(start, end)`，区间经 `clampNum(numOf(...))` 夹过），取不到才退回建标注时存下的 `quote` —— 后者是老数据与位置漂移后的兜底，不是主路径。
+  - **渲染条件**：卡片里那块 `.nw-mark-view-note` 从「只有批注卡渲染」改成 `markKind === 'comment' || markCardText`，内容改成 `markCardText || 占位文案`，`data-empty` 按有无文字。线卡没字时（老数据连 quote 都没有）仍旧退回 R53f 那种「只有一枚删除按钮」的小标签，不会留一个空框。
+  - **宽度跟着内容走**：`.nw-mark-view[data-compact="1"]` 从 `width:auto;gap:0` 改为 `width:auto;max-width:min(240px,calc(100% - 24px));gap:8px` —— 有引文时按内容收放，引文很长也不会横穿纸面，超了同样在框内滚（R204 的 `max-height:70px`+隐藏滚动条对线卡一样生效）。
+  - **定位估值**：`openMarkView()` 的估值从 272×96 / 84×60 改成 240×96 / 170×58（线卡现在左边多了一小段引文，不再是只有按钮的 84px 宽）；真尺寸仍由 R203 的 `useLayoutEffect` 量一次后重算，所以不会因为估值变了而偏。
+  - **回归护栏**：`scripts/verify-mark-card.mjs` 从 18 项扩到 22 项，新增：批注卡宽度是 `min(240px,` 且 272 那版已不在；线卡有 `max-width:min(240px,` 与 `gap:8px`；把 bundle 里的 `markCardTextOf` 抠出来用六组假 mark 跑一遍（quote 回退、实时优先、两边都空返回空串、无标注返回空串、批注取 note 并去首尾空白、空批注返回空串）；渲染条件里确实有 `markKind === 'comment' || markCardText`。
+  - 验收：`node scripts/build-client.mjs` 重建 `client/client.js` 1,749,622 B；`verify-mark-card` 22/22；`verify-client-load`、`verify-async-guards`、`verify-restore`、`verify-crypto-recovery`、`verify-highlight-style`、`verify-advice-paste`、`verify-advice-immersive`、`verify-shelf-detail`、`verify-lock-screen`、`smoke-app-render` 全过。探针在真 Chrome（157）里量到：批注卡宽 240、右缘离签 6px、与签垂直居中误差 <1px；删除线卡宽 226.1、高 32、离签 5.9px、卡内文字「雨声把后半句话整个盖住了」在按钮左侧；六倍长引文的线卡宽封顶 240、`scrollHeight` 大于 `clientHeight`（可滚）、计算 `scrollbar-width` 仍为 `none`。截图 `.probe/mark-card.png`（含「R205 之前：删除线卡里只有一个按钮」对照）。
+  - 顺带记一笔（同 R203/R204）：`build-client` 的 gate 仍停在 `verify-autolock`（还在找 R118 版 `lockSettingsRef`），`verify-read-entry`(7 处)、`verify-read-tts`(2 处) 也仍是 R196–R201 遗留的 verifier 过时，与本轮无关。
 - 第二百零四轮（R204）**批注卡改成「鼠标停上去就开、移开就收」，正文挪到按钮左边**：
   - 用户原话：「标签改成鼠标聚焦展开，失焦收起。批注标签框的内容要在接受拒绝的左侧，内容太长可鼠标滑动，不要有滑动条，也不要扩展标签框的大小」。
   - **开合方式**：页边签以前只认 `click`。现在 `paintGutter()` 给每枚签挂了 `pointerenter`（开）与 `pointerleave`（收），另外挂了 `focus`/`blur`，键盘 Tab 到签上同样开、走开就收；`click` 保留着给触摸屏（触摸没有悬停）。
