@@ -1,5 +1,17 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百零九轮（R209）**撤销之后标注回来了：接受过的删除线不再一去不返**：
+  - 用户原话：「全做。」（承接那份清单的第 2 件：标注裁决与撤销栈同步。）
+  - **为什么以前回不来**：接受一条删除线 = `replaceRange(start, end, '')` 把字删掉。R191 起这条删除走 `execCommand`，所以 Ctrl+Z 能救回**文字**；但那条标注的库表行在 `removeMarkOf(id)` 里**当场删掉**了。撤销只把字还给你，纸上的线、页边的签、以及那句批注永久消失——想再改一次得重新选中、重新写理由。
+  - 探针先确认前提（`.probe/undo.html`，真 Chrome 157）：execCommand 的删除可撤销（`deleted:true`、`undoneBackToOld:true`），而且撤销**照常发 input 事件**（`inputEvents:2`：删一次、撤一次）。所以 `handleInput` 收得到这次撤销——前提是它认得出「这是撤销」。
+  - **认出来的办法**：裁决之前记下整章原文（`before`，只在「接受」且真的改了字时记；下划线接受不改字，不记），`rememberAccepted(row, before)` 入栈，上限 `ACCEPTED_UNDO_MAX = 4`——撤销是按步回退，再久之前的 before 不会命中，留多了只占内存。
+  - `handleInput` 里 `if (acceptedUndoRef.current.length) restoreAcceptedMarks();`——不监听键盘按键，只看「文本是否回到了某个 before」。用户撤销别的编辑时文本对不上任何一帧，静默什么都不做。
+  - `restoreAcceptedMarks()` 用纯函数 `acceptedUndoIndex(list, text)` 从后往前找第一帧对得上的（同一个 before 可能有多条：接受、撤销、再接受，栈里就有两份相同原文，取最新那条才对）；命中就出栈、按**原 id** 挂回本地列表并 `onMarkCreate(row)` 重新落库（R52 允许带 id，所以撤销-重做十次也只有一个标注），最后统一 `rebuildHighlights()` + `scheduleGutter()` + `scheduleMeasure(false)` 重画。
+  - 切章时 `acceptedUndoRef.current = []`（`highlightsRef.current = []` 旁边）：上一章的 before 是上一章全文，留到下一章只可能误命中一次「恰好同文」的巧合。
+  - **回归护栏**：新增 `scripts/verify-mark-undo.mjs`（9 项）并接进 `build-client` 的 gate——读源码契约（before 只在接受且改字时取、`rememberAccepted` 必须在 `removeMarkOf` 之后、记忆有上限、恢复要出栈 + 原 id + `onMarkCreate` + 重画、handleInput 调用、切章清空、删除线仍走可撤销的 `replaceRange`），再把 `acceptedUndoIndex` 从构建产物里抠出来真跑（空列表 -1、只认完整回到原文、同一 before 取最新）。**又踩了一次同款坑**：`new Function(bodyText)` 会把函数体当成参数表解析（`SyntaxError: Invalid destructuring assignment target`），必须连 `function name(params)` 整段一起取。
+  - 验收：`node scripts/verify-all.mjs` → **23 个检查全过，9.3s**；`node scripts/build-client.mjs` → **17 道 gate 全绿**，`client/client.js` **1,765,516 B**。
+  - 相关但**未做**的一条（记在这里，免得又忘）：切章仍是 remount，原生撤销栈随之清空——「撤销不能跨章」属于另一件事。
+
 - 第二百零八轮（R208）**两条「数据已经没了」的路堵住：全部替换可撤销，旧草稿不再盖新正文**：
   - 用户原话：「全做。」——承接上一轮那份清单，这是第 1 件。
   - **「全部替换」以前救不回来**：`setEditorText` 直接 `ta.value = text`，浏览器**不记录赋值**，撤销栈里根本没有这一步；而 `replaceAll` 紧接着 `flushNow()`，新正文当场落盘。于是点错一次「全部替换」，整章被换掉、还存进了库，Ctrl+Z 一点用也没有。

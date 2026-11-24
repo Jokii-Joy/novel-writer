@@ -11212,6 +11212,15 @@ const SEL_EMIT_MS = 120;
   const MARK_HOVER_GRACE = 150;
 
   /**
+   * R209: how many accepted verdicts remember their before-image.
+   *
+   * Undo is per step, so the newest few are the only ones a Ctrl+Z can walk
+   * back to. Four is more than anyone presses in a row, and each entry is just
+   * one string reference — the chapter text itself is already live.
+   */
+  const ACCEPTED_UNDO_MAX = 4;
+
+  /**
    * Titles the editor must not print above the text.
    *
    * Mirrors `isPlaceholderTitle()` in `lib/routes.js`: chapters created with
@@ -12393,6 +12402,10 @@ const SEL_EMIT_MS = 120;
     // the advice panel owns that one and clears it whenever the writer moves on,
     // and it must not be able to wipe the writer's own underlines.
     const marksRef = React.useRef([]);
+    // R209: accepted verdicts, each with the chapter text as it was *before* the
+    // verdict. Ctrl+Z puts the text back; matching that string is what tells us
+    // the writer undid the acceptance and the annotation has to come back too.
+    const acceptedUndoRef = React.useRef([]);
     const saveTimerRef = React.useRef(0);
     // rAF handle for the coalesced measure pass (0 = none queued).
     const measureRafRef = React.useRef(0);
@@ -14898,6 +14911,11 @@ const SEL_EMIT_MS = 120;
       const kind = String(mark.kind || 'underline');
       const id = mark.id;
       const ta = taRef.current;
+      // R209: the text as it was _before_ the verdict. Only an acceptance that
+      // rewrites the chapter needs one — 拒绝 touches no text, so nothing to
+      // match an undo against.
+      const before = ta && accept && kind !== 'underline' ? ta.value : '';
+      const row = Object.assign({}, mark);
       if (kind !== 'underline') {
         if (ta) {
           const len = ta.value.length;
@@ -14915,6 +14933,75 @@ const SEL_EMIT_MS = 120;
         }
       }
       removeMarkOf(id);
+      if (before && ta && ta.value !== before) rememberAccepted(row, before);
+    }
+
+    /**
+     * R209: keep an accepted verdict's annotation and before-image around.
+     *
+     * Accepting a strike rewrites the text through `execCommand` (R191), so the
+     * browser CAN undo the words — but the row was already deleted from the
+     * store, and Ctrl+Z brought back a sentence nobody had marked any more.
+     * Keeping the row plus the exact text that preceded the verdict lets the
+     * open path put the annotation back when the undo lands.
+     */
+    function rememberAccepted(row, before) {
+      const list = acceptedUndoRef.current;
+      list.push({ row: row, before: before });
+      while (list.length > ACCEPTED_UNDO_MAX) list.shift();
+    }
+
+    /**
+     * R209: which remembered verdict (if any) the current chapter text undoes.
+     *
+     * The newest entry wins: accepting the same annotation twice (or two
+     * annotations over identical text) leaves two entries with the same
+     * before-image, and the innermost undo is the one that just happened.
+     */
+    function acceptedUndoIndex(list, text) {
+      if (!list || !list.length) return -1;
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const entry = list[i];
+        if (entry && entry.before === text) return i;
+      }
+      return -1;
+    }
+
+    /**
+     * R209: a Ctrl+Z that lands the chapter back on a remembered before-image
+     * means the writer undid an acceptance — repaint its annotation and persist
+     * it again with its original id (R52 keeps the id stable).
+     */
+    function restoreAcceptedMarks() {
+      const ta = taRef.current;
+      const list = acceptedUndoRef.current;
+      if (!ta || !list.length) return;
+      const text = ta.value;
+      let restored = 0;
+      let at = acceptedUndoIndex(list, text);
+      while (at >= 0) {
+        const row = list.splice(at, 1)[0].row;
+        const rows = marksRef.current || [];
+        if (!rows.some((r) => r && String(r.id) === String(row.id))) {
+          marksRef.current = rows.concat([row]);
+          restored += 1;
+          const create = propsRef.current.onMarkCreate;
+          if (typeof create === 'function') {
+            try {
+              const done = create(row);
+              if (done && typeof done.catch === 'function') done.catch(() => {});
+            } catch (err) {
+              /* the line is already back on the paper; persistence can retry */
+            }
+          }
+        }
+        at = acceptedUndoIndex(list, text);
+      }
+      if (restored) {
+        rebuildHighlights();
+        scheduleGutter();
+        scheduleMeasure(false);
+      }
     }
 
     function removeMarkOf(id) {
@@ -15358,6 +15445,10 @@ const SEL_EMIT_MS = 120;
       // was about the words that no longer exist as a range.
       hideSelBtn();
       valueRef.current = ta.value;
+      // R209: this is also where a native undo lands (`input` fires for it too),
+      // so check for an acceptance the writer just walked back before anything
+      // else treats the buffer as freshly typed prose.
+      if (acceptedUndoRef.current.length) restoreAcceptedMarks();
       // R108: apply the new height in this same task, before the browser paints.
       // Waiting for the next frame painted the column once at its old height —
       // on a deletion that is a blank strip that then snapped up, which read as
@@ -15921,6 +16012,8 @@ const SEL_EMIT_MS = 120;
       lastSavedRef.current = nextId == null ? null : text;
       dirtyRef.current = body !== text;
       highlightsRef.current = [];
+      // R209: an undo entry belongs to the chapter whose text it quotes.
+      acceptedUndoRef.current = [];
       manualAtRef.current = -1e9;
       // Switching chapters is not typing here: the first peer edit in the new
       // chapter should still be able to show itself.

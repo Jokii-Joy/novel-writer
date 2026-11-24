@@ -199,6 +199,17 @@ if (draftGuard.status !== 0) {
   process.exit(1);
 }
 
+// R209: accepting an annotation deletes its row right away, so the browser's
+// own Ctrl+Z used to bring the words back without the line, the sign, or the
+// note. The verdict is remembered and re-hung when the text lands back on it.
+const markUndo = spawnSync(process.execPath, [join(here, 'verify-mark-undo.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (markUndo.status !== 0) {
+  console.error('build-client: 标注撤销 regressed（撤销之后标注不会回来 / 会重复回来）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and
