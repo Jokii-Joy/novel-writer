@@ -42,8 +42,11 @@ for (const [name, re] of [
   // 对开一栏 → 单页一栏），所以判据不再是写死的 900/300。
   ['对开阈值 840', /if \(pages === 2 && avail < 840\) continue;/],
   ['单栏 22 字下限', /const minCol = Math\.round\(22 \* fontSize\);/],
-  ['双栏 15 字下限', /const minCol2 = Math\.round\(15 \* fontSize\);/],
-  ['对开四栏 12 字下限', /const minColWide = Math\.round\(12 \* fontSize\);/],
+  // R214：用户要「每页双栏，像文学期刊那样」——15 字的下限让常规窗口一律退回
+  // 对开每页一栏，双栏根本开不出来。11 字（19px 下 209px）仍是能读的一栏。
+  ['双栏 11 字下限', /const minCol2 = Math\.round\(11 \* fontSize\);/],
+  // R214：9 字。宽屏对开四栏（每页两栏）不再要求每栏 18 字，屏幕够宽就给期刊版式。
+  ['对开四栏 9 字下限', /const minColWide = Math\.round\(9 \* fontSize\);/],
   ['双栏 30 字上限', /const maxCol = Math\.round\(30 \* fontSize\);/],
   ['四档计划', /\[\[2, 2\], \[1, 2\], \[2, 1\], \[1, 1\]\]/],
   ['栏数设置', /const readColumns = clampNum\(numOf\(settings\.readColumns, 2\), 1, 2\)/],
@@ -271,11 +274,17 @@ for (const c of cases) {
     problems.push('源码里还有 .nw-read-joint：退回十段关节模型');
   }
   if (/const SEGMENTS = 10;/.test(src)) problems.push('源码里还有 SEGMENTS = 10：退回分段模型');
-  if (/rotateZ|const arch|const inertia|const droop|const weight =/.test(src)) {
-    problems.push('源码里还有分段弯曲公式（rotateZ/arch/inertia/droop/weight）：退回旧模型');
+  // R214：纸面可以有极小幅度的 rotateX/rotateZ 倾斜（.nw-read-face 上的 --nw-curl），
+  // 那是「纸在折」，不是「纸被切成十段」。分段模型的标志仍然是关节常量与那几个
+  // 分段弯曲公式，rotateZ 只在 poseFlip 里头出现才算退回旧模型。
+  if (/const arch|const inertia|const droop|const weight =/.test(src)) {
+    problems.push('源码里还有分段弯曲公式（arch/inertia/droop/weight）：退回旧模型');
+  }
+  if (/rotateZ/.test(poseBody)) {
+    problems.push('poseFlip 里在转纸面（rotateZ）：纸只在 .nw-read-face 上做静态倾斜');
   }
   must(/\.nw-read-face\{[^}]*backface-visibility:hidden/, '纸的两面各要藏自己的背面');
-  must(/\.nw-read-face\[data-face="back"\]\{transform:rotateY\(180deg\);/, '缺纸背那一面');
+  must(/\.nw-read-face\[data-face="back"\]\{\s*transform:[\s\S]{0,120}?rotateY\(180deg\)/, '缺纸背那一面');
   must(/\.nw-read-face\{[^}]*overflow:hidden/, '纸面不裁副本：半页纸会把整对开的字悬在纸外');
   must(/\.nw-read-face \.nw-read-copy\{[^}]*top:calc\(var\(--nw-read-band-top, ?64px\) - var\(--nw-read-air, ?18px\)\)/, '正文副本没有从整页纸的顶边缩回正文带');
   must(/\.nw-read-face \.nw-read-copy\{[^}]*bottom:calc\(var\(--nw-read-band-bottom, ?58px\) - var\(--nw-read-air, ?18px\)\)/, '正文副本没有从整页纸的底边缩回正文带');

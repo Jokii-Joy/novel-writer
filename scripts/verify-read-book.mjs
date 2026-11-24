@@ -79,7 +79,15 @@ ok('free edge is a cut, not a smear',
   countOf('color-mix(in srgb, #fff 52%, transparent) 1px') === 2,
   'want both faces to carry the paper-core highlight');
 ok('edge roll is wide enough to read',
-  /\.nw-read-roll\{[\s\S]{0,400}?width:56px/.test(code));
+  /\.nw-read-roll\{[\s\S]{0,600}?width:calc\(56px \+ var\(--nw-curl, 0\) \* 46px\)/.test(code));
+// R214：纸面折起来的两个角度。系数乘 --nw-curl（=sin），落定与贴平都是 0，
+// 所以落点接缝不受影响；没有这两个角度，纸就是一块平板在转。
+ok('the face bends as it rises', /rotateX\(calc\(var\(--nw-curl, 0\) \* 5\.2deg\)\)/.test(code));
+ok('the two faces bend the same way', /rotateZ\(calc\(var\(--nw-curl, 0\) \* var\(--nw-curl-side, 1\) \* 3\.6deg\)\)/.test(code));
+ok('poseFlip feeds the bend', /setProperty\('--nw-curl', swing\.toFixed\(3\)\)/.test(code));
+ok('the bend is mirrored for the other direction', /setProperty\('--nw-curl-side', side < 0 \? '-1' : '1'\)/.test(code));
+ok('a turn is slow enough to read', /Math\.round\(780 \* \(span \/ 180\)\)/.test(code));
+ok('the gutter no longer eats the text', /\.nw-read-spine\{[\s\S]{0,320}?width:118px/.test(code));
 // 书脊的暗度跟着纸走：贴平时浅、立起来时深。少了这一条，纸像在空中和书没有关系。
 ok('the fold deepens while the page is lifted',
   /spineRef\.current\.style\.opacity = \(0\.72 \+ 0\.28 \* swing\)\.toFixed\(3\)/.test(code));

@@ -17871,16 +17871,18 @@ const SEL_EMIT_MS = 120;
    己那两道内阴影压住，缝是「塌出来的」，不是「画出来的」。 */
 .nw-read-spine{
   position:absolute;left:50%;top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
-  width:170px;z-index:2;transform:translateX(-50%);pointer-events:none;
+  /* R214：170 → 118px。170px 的坡在 320px 宽的一页上盖掉了三分之一的字，
+     整条缝读起来像有人拿灰色马克笔在书中间画了一道。 */
+  width:118px;z-index:2;transform:translateX(-50%);pointer-events:none;
   /* R154：这道缝原来画在纸的 ::after 上——纸在 z-index 0、正文流在 1，
      于是它一直被正文盖着，屏幕上根本没有缝，只剩封面裁边的一道 1px 硬线。
      现在缝是舞台里一个真实的元素：压在正文之上（2）、纸之下（3），
      一定看得见，也一定不会被纸的滚动内容吃掉。 */
   background:
     radial-gradient(52% 100% at 50% 50%,
-      color-mix(in srgb, #000 26%, transparent) 0,
-      color-mix(in srgb, #000 15%, transparent) 26%,
-      color-mix(in srgb, #000 5%, transparent) 62%,
+      color-mix(in srgb, #000 18%, transparent) 0,
+      color-mix(in srgb, #000 10%, transparent) 30%,
+      color-mix(in srgb, #000 3%, transparent) 70%,
       transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
   mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
@@ -17933,6 +17935,14 @@ const SEL_EMIT_MS = 120;
 .nw-read-face{
   position:absolute;inset:0;overflow:hidden;
   backface-visibility:hidden;
+  /* R214：纸是一张会弯的纸，不是一个平板。整张纸绕书脊转的同时，朝自由边那头
+     微微前倾（rotateX）、上下略错开（rotateZ），投影出来就是一个斜的四边形：
+     上角先起来、下角后走，读起来才是「从右上角折起来」。两个系数都乘
+     --nw-curl（=sin），贴平与落定时是 0，接缝与落点一丝不改。 */
+  transform:
+    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
+    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
+  transform-origin:50% 78%;
   /* R160：自由边是弧的，不是刀切的一条直线。纸被掀起来的时候，靠折痕的地方
      已经转过去了，自由边还留在原地往外鼓——鼓出来这十来个像素，是「这是纸」
      最直接的一条线索。用一个大椭圆把整面裁一下，中段外鼓、上下角收回去：
@@ -17946,7 +17956,12 @@ const SEL_EMIT_MS = 120;
       transparent 72%);
   box-shadow:none;
 }
-.nw-read-face[data-face="back"]{transform:rotateY(180deg);}
+.nw-read-face[data-face="back"]{
+  transform:
+    rotateY(180deg)
+    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
+    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
+}
 /* R160：纸面上的弧度。刚体平面转起来的时候，整面纸是一块平色，看过去像一块
    塑料片；真纸是卷着走的——靠近折痕的地方已经转过去了，靠自由边的地方还迎着
    光，中间顺出一道亮带。这里在整面上压一道横跨「折痕 → 自由边」的渐变，强度
@@ -18028,7 +18043,7 @@ const SEL_EMIT_MS = 120;
   /* R213：卷边原来只有 40px、白压白，翻页时几乎看不见；纸在空中是一块平整的
      亮面，自由边就永远是一条直线。加宽到 56px 并让最外侧那几像素明显过曝
      （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。 */
-  position:absolute;top:0;bottom:0;right:0;width:56px;
+  position:absolute;top:0;bottom:0;right:0;width:calc(56px + var(--nw-curl, 0) * 46px);
   pointer-events:none;overflow:hidden;
   transform-origin:right center;
 }
@@ -19194,6 +19209,10 @@ const SEL_EMIT_MS = 120;
       // R160：纸面的弧度（.nw-read-face::before 的透明度）。贴平与落定时 0，
       // 立起来的半程最明显。
       leaf.style.setProperty('--nw-bend', swing.toFixed(3));
+      // R214：纸面的倾斜量。两个角度都在 .nw-read-face 上由 CSS 乘出来，
+      // 这里只写一个数，不进布局、不查 DOM。
+      leaf.style.setProperty('--nw-curl', swing.toFixed(3));
+      leaf.style.setProperty('--nw-curl-side', side < 0 ? '-1' : '1');
       if (spineRef.current) spineRef.current.style.opacity = (0.72 + 0.28 * swing).toFixed(3);
       // turn.js 的 gradientSize：纸越侧过去，折线旁的明暗带越宽；贴平或落定
       // 时 sin=0，带子消失。R159：宽度不用改——两道渐变条铺满整面，用
@@ -19382,7 +19401,10 @@ const SEL_EMIT_MS = 120;
       // 超过 0.8s 就开始像慢动作，纸的「轻」先没了。
       // R159：620 → 560ms。曲线改成起手就动的形状（见 turnCurve）之后，前
       // 三分之一的时间已经走完一半以上的角度，再去掉末尾那截拖尾就是 560。
-      const dur = Math.max(240, Math.round(560 * (span / 180)));
+      // R214：560 → 780ms。用户的原话是「慢慢的翻」——560 是在纸还是块硬板
+      // 时定的：翻得慢只会显得僵。现在纸有了倾斜与两层影，慢一点才看得见
+      // 上角先起、光顺着纸面走完那一段。翻满一页 0.78s，仍在一秒之内。
+      const dur = Math.max(320, Math.round(780 * (span / 180)));
 
       // R142：cover 整段保持不透明——它盖着的那一半要等到纸真的落上来才交给
       // 纸背，所以不需要渐变淡出（原来 52% 就淡完，纸还没到，旧页先没了）。
@@ -20458,13 +20480,18 @@ const SEL_EMIT_MS = 120;
       // 恰好卡死：760 面板去掉 7vw 页边只剩 ≈654px，两栏各 303px 差一点够不到
       // 340px，于是用户明明选了双栏，看到的却是一页一栏。15 字仍是「一行十
       // 来个字」可读的门槛，换来的是双栏设置真的生效。
-      const minCol2 = Math.round(15 * fontSize);
+      // R214：15 → 11 字。用户要的是「每页双栏，像文学期刊那样」——15 字
+      // 的下限让 800–1100px 的窗口一律退回「对开每页一栏」，双栏排版在常规
+      // 窗口里根本开不出来。11 字（19px 下 209px）仍是能读的一栏。
+      const minCol2 = Math.round(11 * fontSize);
       // R138：四栏对开单开一条**更低**的线——十二字（约 240px）。用户的验收
       // 标准是「点阅读就整屏、一个屏幕两页、四栏」，1440/1512 这类屏幕整屏
       // 可用宽度约 1272，四栏各 282px（十四字）——按单页双栏那条十五字线永远
       // 差十几像素，于是整屏开着却只见一页两栏。四栏是「摊开的书」，每栏短一点
       // 反而像书页边注；真排不下十二字（窄屏、分屏）才老实退回单页双栏。
-      const minColWide = Math.round(12 * fontSize);
+      // R214：12 → 9 字。宽屏对开四栏（每页两栏）不再要求每栏 18 字，
+      // 屏幕够宽就给出期刊那样的四栏。
+      const minColWide = Math.round(9 * fontSize);
       // R136：对开门槛 900 → 840。对开是「两页并排」，它的价值与双栏无关，
       // 840px 上一页只需 396px（约 20 字）就能成立，960 面板从此也能翻开对开。
       // 每页几栏、一屏几页：按「舒服」优先排，而不是先把宽度填满。
