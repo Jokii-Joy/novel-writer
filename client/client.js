@@ -5747,14 +5747,39 @@ window.__ModuleLoader__.load({
 .nw-modal-body{padding:var(--nw-sp-4);overflow:auto;flex:1 1 auto;min-height:0;}
 .nw-modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--nw-sp-1);padding:10px 14px;
   border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);}
+/* R207: without an explicit width this band is shrink-to-fit around
+   percentage-width children, which resolves to min-content — the toast then
+   collapsed to the width of its longest word ("已导出 12 部作品" wrapped into
+   two lines). A real width makes one line the default and 520px the ceiling. */
 .nw-toast-wrap{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:var(--nw-z-toast);
-  display:flex;flex-direction:column;gap:var(--nw-sp-0);align-items:center;pointer-events:none;}
+  width:min(520px,calc(100% - 48px));display:flex;flex-direction:column;gap:var(--nw-sp-0);align-items:center;pointer-events:none;}
 .nw-toast{padding:6px 14px;border-radius:var(--nw-r-pill);font-size:var(--nw-fs-tiny);color:var(--dsw-alias-label-primary);
   background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);
-  box-shadow:var(--nw-shadow-2);animation:nw-toast-in var(--nw-dur) var(--nw-ease,ease-out);max-width:70%;}
+  box-shadow:var(--nw-shadow-2);animation:nw-toast-in var(--nw-dur) var(--nw-ease,ease-out);max-width:100%;}
 .nw-toast[data-kind="ok"]{border-color:var(--dsw-alias-state-success-primary);}
 .nw-toast[data-kind="error"]{border-color:var(--dsw-alias-state-error-primary);}
 @keyframes nw-toast-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* R207: 长任务（导出全部、导入多文件）以前只有一句 setBusy 字符串，而那句话
+   没有任何地方渲染——点完「导出」界面就静止了，用户不知道在算还是卡死。这条
+   悬浮条是唯一会报数的表面：知道总数的显示 done/total，不知道总数的走不定长
+   滑动，绝不用假进度骗人。 */
+.nw-prog-wrap{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:var(--nw-z-toast);
+  width:min(340px,72%);pointer-events:none;}
+.nw-prog{display:flex;flex-direction:column;gap:6px;padding:8px 12px 9px;border-radius:var(--nw-r-control);
+  background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);box-shadow:var(--nw-shadow-2);}
+.nw-prog-head{display:flex;align-items:baseline;gap:var(--nw-sp-1);font-size:var(--nw-fs-tiny);
+  color:var(--dsw-alias-label-primary);min-width:0;}
+.nw-prog-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nw-prog-num{margin-left:auto;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;}
+.nw-prog-track{height:3px;border-radius:2px;background:var(--dsw-alias-border-l1);overflow:hidden;}
+.nw-prog-fill{display:block;height:100%;width:0;border-radius:2px;background:var(--dsw-alias-brand-primary);
+  transition:width 140ms linear;}
+.nw-prog-fill[data-indet="1"]{width:40%;animation:nw-prog-run 1.1s ease-in-out infinite;}
+@keyframes nw-prog-run{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+@media (prefers-reduced-motion: reduce){
+  .nw-prog-fill{transition:none}
+  .nw-prog-fill[data-indet="1"]{width:100%;animation:none;opacity:.45}
+}
 .nw-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);
   border-top-color:var(--dsw-alias-brand-primary);animation:nw-spin .7s linear infinite;display:inline-block;}
 @keyframes nw-spin{to{transform:rotate(360deg)}}
@@ -23927,6 +23952,32 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [toasts, setToasts] = useState([]);
     const [locked, setLocked] = useState(false);
     const [busy, setBusy] = useState('');
+    /**
+     * R207: progress for the long jobs (导出单本 / 导出全部 / 导入多文件).
+     *
+     * `{label, done, total}`. `total === 0` means "we do not know how many steps
+     * there are" — the strip then slides instead of drawing a bar that would be
+     * a lie. `done` is only ever advanced after a step actually finished.
+     */
+    const [prog, setProg] = useState(null);
+    /** Sets the strip. `setProg` is stable, so callbacks may call this freely. */
+    const reportProgress = useCallback((label, done, total) => {
+      setProg({
+        label: String(label == null ? '' : label),
+        done: Math.max(0, Number(done) || 0),
+        total: Math.max(0, Number(total) || 0),
+      });
+    }, []);
+    const clearProgress = useCallback(() => setProg(null), []);
+    /**
+     * R207: a macrotask yield between two steps, so the strip actually paints.
+     *
+     * React 18 batches state updates made inside an await chain and flushes them
+     * at the end of the task — without this the author sees nothing until the
+     * loop is already over, which is exactly the "卡死" feeling this round is
+     * supposed to remove.
+     */
+    const yieldFrame = useCallback(() => new Promise((done) => window.setTimeout(done, 0)), []);
     const [caps, setCaps] = useState({ docx: true, epub: true, pdf: true, txt: true });
     const [immersive, setImmersive] = useState(false);
     const [library, setLibrary] = useState({ dir: '', mirror: false, encrypt: false, lastMirrorAt: 0, dirExists: false });
@@ -27147,6 +27198,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const format = String(opts.format || settings.exportFormat || 'docx');
         const target = opts.target && opts.target.kind === 'chapter' ? opts.target : null;
         setBusy('正在导出…');
+        // R207: two honest states — no total is known while the host builds the
+        // document, so the strip slides instead of inventing a percentage.
+        reportProgress('正在整理章节…', 0, 0);
         try {
           // R99: the autosave debounce means the chapter row can lag the buffer
           // by a second; exporting without this produced files missing the last
@@ -27179,15 +27233,20 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             hostOptions.appendText = String(opts.appendText).slice(0, 8000);
           }
           await NW.io.exportProject(payload, format, hostOptions);
+          clearProgress();
           pushToast('导出完成', 'ok');
           setDialog(null);
         } catch (err) {
+          clearProgress();
           pushToast(errText(err, '导出失败'), 'error');
         } finally {
+          // R207: also covers the early returns (missing chapter, missing novel)
+          // — the strip must never outlive the job it describes.
+          clearProgress();
           if (aliveRef.current) setBusy('');
         }
       },
-      [novels, activeNovelId, settings.exportFormat, pushToast, flushEditor],
+      [novels, activeNovelId, settings.exportFormat, pushToast, flushEditor, reportProgress, clearProgress],
     );
 
     /**
@@ -27205,6 +27264,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         }
         const format = String(opts.format || settings.exportFormat || 'docx');
         setBusy('正在导出全部作品…');
+        // R207: this one has a real total — every book is read chapter by
+        // chapter here, and that is where the wait actually is.
+        reportProgress('正在读取 0 / ' + books.length + ' 部', 0, books.length);
         try {
           await flushEditor();
           const payloads = [];
@@ -27220,12 +27282,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   content: String(row.content || ''),
                 })),
             });
+            // Paint between books: a 40-book library used to sit on one frozen
+            // frame until every chapter had been read.
+            reportProgress('正在读取 ' + payloads.length + ' / ' + books.length + ' 部', payloads.length, books.length);
+            await yieldFrame();
           }
           const hostOptions = Object.assign({}, opts.options || {});
           if (opts.appendOn !== false && opts.appendText) {
             hostOptions.appendText = String(opts.appendText).slice(0, 8000);
           }
+          // R207: the host builds + zips every document here; no total to show.
+          reportProgress('正在生成并打包 ' + payloads.length + ' 部…', 0, 0);
           const result = await NW.io.exportAll(payloads, format, hostOptions);
+          clearProgress();
           const failed = result && Array.isArray(result.failed) ? result.failed : [];
           if (failed.length) {
             pushToast('已导出 ' + result.count + ' 部，' + failed.length + ' 部失败', 'error');
@@ -27235,10 +27304,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         } catch (err) {
           pushToast(errText(err, '导出失败'), 'error');
         } finally {
+          clearProgress();
           if (aliveRef.current) setBusy('');
         }
       },
-      [novels, settings.exportFormat, pushToast, flushEditor],
+      [novels, settings.exportFormat, pushToast, flushEditor, reportProgress, clearProgress, yieldFrame],
     );
 
     // -------------------------------------------------------------- import --
@@ -27247,8 +27317,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const files = await NW.io.pickFiles('.txt,.md,.markdown,.docx,.epub');
         if (!files || files.length === 0) return;
         setBusy('正在导入…');
+        // R207: one file at a time, with its name on screen — parsing a docx and
+        // writing a 300-chapter book is the slowest thing this app ever does.
+        reportProgress('正在导入 0 / ' + files.length + ' 个文件', 0, files.length);
         let lastNovel = null;
         for (let i = 0; i < files.length; i += 1) {
+          const name = (files[i] && (files[i].name || files[i].path)) || '';
+          reportProgress('正在解析 ' + (name || '第 ' + (i + 1) + ' 个文件'), i, files.length);
+          await yieldFrame();
           const parsed = await NW.io.importFile(files[i]);
           const novel = await NW.db.createNovel({ title: parsed.title || '导入的书', author: parsed.author || '' });
           const list = Array.isArray(parsed.chapters) && parsed.chapters.length
@@ -27270,6 +27346,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             }
           }
           lastNovel = novel;
+          reportProgress('已导入 ' + (i + 1) + ' / ' + files.length + ' 个文件', i + 1, files.length);
           pushToast('已导入《' + (novel.title || '') + '》', 'ok');
         }
         const novelRows = await refreshNovels();
@@ -27284,9 +27361,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       } catch (err) {
         pushToast(errText(err, '导入失败'), 'error');
       } finally {
+        clearProgress();
         if (aliveRef.current) setBusy('');
       }
-    }, [refreshNovels, refreshChapters, pushToast]);
+    }, [refreshNovels, refreshChapters, pushToast, reportProgress, clearProgress, yieldFrame]);
 
     // ----------------------------------------------------------- callbacks --
     const getEditorText = useCallback(() => {
@@ -28349,6 +28427,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           })
         : null,
       h(Toasts, { toasts: toasts, onDismiss: dismissToast }),
+      h(ProgressStrip, { prog: prog }),
     );
   };
 
@@ -28776,6 +28855,53 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   }
 
   // ------------------------------------------------------------------ misc ---
+  /**
+   * R207: the one surface that reports how far a long job has got.
+   *
+   * Three shapes only: a known total (bar + "3 / 12"), an unknown total (bar
+   * slides, no numbers) and nothing at all. No invented percentages — a bar
+   * that jumps to 90% and sits there is worse than no bar at all.
+   */
+  function ProgressStrip(props) {
+    const p = props && props.prog;
+    if (!p) return null;
+    const total = Math.max(0, Number(p.total) || 0);
+    const indet = total <= 0;
+    const done = indet ? 0 : Math.max(0, Math.min(Number(p.done) || 0, total));
+    const pct = indet ? 0 : Math.round((done / total) * 100);
+    return h(
+      'div',
+      {
+        className: 'nw-prog-wrap',
+        role: 'progressbar',
+        'aria-live': 'polite',
+        'aria-label': p.label || '正在处理',
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-valuenow': indet ? undefined : pct,
+      },
+      h(
+        'div',
+        { className: 'nw-prog' },
+        h(
+          'div',
+          { className: 'nw-prog-head' },
+          h('span', { className: 'nw-prog-label' }, p.label || '正在处理…'),
+          indet ? null : h('span', { className: 'nw-prog-num' }, done + ' / ' + total),
+        ),
+        h(
+          'div',
+          { className: 'nw-prog-track' },
+          h('span', {
+            className: 'nw-prog-fill',
+            'data-indet': indet ? '1' : '0',
+            style: indet ? null : { width: pct + '%' },
+          }),
+        ),
+      ),
+    );
+  }
+
   function Toasts(props) {
     const list = (props && props.toasts) || [];
     const dismiss = typeof props.onDismiss === 'function' ? props.onDismiss : null;

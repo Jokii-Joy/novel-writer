@@ -56,14 +56,39 @@
 .nw-modal-body{padding:var(--nw-sp-4);overflow:auto;flex:1 1 auto;min-height:0;}
 .nw-modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--nw-sp-1);padding:10px 14px;
   border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);}
+/* R207: without an explicit width this band is shrink-to-fit around
+   percentage-width children, which resolves to min-content — the toast then
+   collapsed to the width of its longest word ("已导出 12 部作品" wrapped into
+   two lines). A real width makes one line the default and 520px the ceiling. */
 .nw-toast-wrap{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:var(--nw-z-toast);
-  display:flex;flex-direction:column;gap:var(--nw-sp-0);align-items:center;pointer-events:none;}
+  width:min(520px,calc(100% - 48px));display:flex;flex-direction:column;gap:var(--nw-sp-0);align-items:center;pointer-events:none;}
 .nw-toast{padding:6px 14px;border-radius:var(--nw-r-pill);font-size:var(--nw-fs-tiny);color:var(--dsw-alias-label-primary);
   background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);
-  box-shadow:var(--nw-shadow-2);animation:nw-toast-in var(--nw-dur) var(--nw-ease,ease-out);max-width:70%;}
+  box-shadow:var(--nw-shadow-2);animation:nw-toast-in var(--nw-dur) var(--nw-ease,ease-out);max-width:100%;}
 .nw-toast[data-kind="ok"]{border-color:var(--dsw-alias-state-success-primary);}
 .nw-toast[data-kind="error"]{border-color:var(--dsw-alias-state-error-primary);}
 @keyframes nw-toast-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* R207: 长任务（导出全部、导入多文件）以前只有一句 setBusy 字符串，而那句话
+   没有任何地方渲染——点完「导出」界面就静止了，用户不知道在算还是卡死。这条
+   悬浮条是唯一会报数的表面：知道总数的显示 done/total，不知道总数的走不定长
+   滑动，绝不用假进度骗人。 */
+.nw-prog-wrap{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:var(--nw-z-toast);
+  width:min(340px,72%);pointer-events:none;}
+.nw-prog{display:flex;flex-direction:column;gap:6px;padding:8px 12px 9px;border-radius:var(--nw-r-control);
+  background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);box-shadow:var(--nw-shadow-2);}
+.nw-prog-head{display:flex;align-items:baseline;gap:var(--nw-sp-1);font-size:var(--nw-fs-tiny);
+  color:var(--dsw-alias-label-primary);min-width:0;}
+.nw-prog-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nw-prog-num{margin-left:auto;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;}
+.nw-prog-track{height:3px;border-radius:2px;background:var(--dsw-alias-border-l1);overflow:hidden;}
+.nw-prog-fill{display:block;height:100%;width:0;border-radius:2px;background:var(--dsw-alias-brand-primary);
+  transition:width 140ms linear;}
+.nw-prog-fill[data-indet="1"]{width:40%;animation:nw-prog-run 1.1s ease-in-out infinite;}
+@keyframes nw-prog-run{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+@media (prefers-reduced-motion: reduce){
+  .nw-prog-fill{transition:none}
+  .nw-prog-fill[data-indet="1"]{width:100%;animation:none;opacity:.45}
+}
 .nw-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);
   border-top-color:var(--dsw-alias-brand-primary);animation:nw-spin .7s linear infinite;display:inline-block;}
 @keyframes nw-spin{to{transform:rotate(360deg)}}

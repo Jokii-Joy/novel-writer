@@ -1,5 +1,16 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百零七轮（R207）**长任务有了进度条：导出、导出全部、导入不再像卡死**：
+  - 用户原话：「4把加个进度条。还有其他的吗，你说的这些都是影响不大的。前端？功能？操作逻辑？等这些方面。」
+  - **为什么之前「没有」进度条**：导出前面写过 `setBusy('正在导出…')`，但这个字符串只有 `NW.FolioTab` / `NW.FolioDrawer` 拿它当「定稿」被点中的忙态用，导出与导入路径上**没有任何渲染点**。于是点完「导出」，界面就静止在那里；「导出全部」是逐本逐章读的，几十本书能停十几秒，用户完全无法区分「在算」和「卡死」。
+  - **三种形态，绝不用假进度**：知道总数的显示 `3 / 12` 加真实比例；不知道总数（宿主在生成 docx、打包 zip 的时候，客户端确实无从得知还剩多久）走不定长滑动，一个百分比也不写；结束时整条消失、只留 toast。`total === 0` 就是不定长哨兵，`done` 只在一步真的做完之后才推进。
+  - **真进度落在哪**：`导出全部` 逐本 `reportProgress('正在读取 i / N 部')`；`导入` 逐文件 `正在解析 <文件名>` / `已导入 i / N 个文件`；`导出单本` 在宿主那一段只能给「正在整理章节 → 正在生成文档」两条文案，形态是不定长——因为那段时间客户端真的不知道。
+  - **为什么需要 `yieldFrame()`**：React 18 会把 await 链里的 `setState` 批处理到任务末尾，整段循环只在最后画一帧——进度条会从 0 直接跳到 100，比没有更糟。每步之后 `await new Promise((done) => window.setTimeout(done, 0))` 让出一帧，条才真的会「走」。
+  - **顺带修好的一条老毛病**：`.nw-toast-wrap` 没有显式宽度，而子元素的 `max-width` 写的是 `70%` —— 百分比套在收缩宽度上，算出来是 min-content，于是「已导出 12 部作品」被压成两行（探针截图里看得很清楚）。现在 wrap 给 `width:min(520px,calc(100% - 48px))`、toast 用 `max-width:100%`，短消息依旧贴着文字收放，长消息最多 520px。
+  - **组件与样式**：`ProgressStrip` 在 `client/src/90-app.js`（`role="progressbar"`、`aria-valuenow`、`aria-live="polite"`，不定长时不报 `aria-valuenow`，读屏器不会念一个假的数字）；CSS 在 `client/src/40-ui.js`，包含 `prefers-reduced-motion` 分支——不定长条改成静态半透明，不闪。
+  - **回归护栏**：新增 `scripts/verify-progress.mjs`（21 项）：四条 CSS 规则与 `--nw-z-toast` 层级、不定长关键帧与减动画分支、组件里的 `progressbar`/`aria-valuenow`/`data-indet`/`total <= 0` 判定、外壳确实渲染了 `h(ProgressStrip, { prog: prog })`、三条长任务都在报数、`clearProgress()` 在 finally 里（早退分支也不留残影）、每次报数都同时给 `done` 与 `total`、toast 的显式宽度、以及构建产物里带上了它们。**写这条断言时踩的坑**：最初用 `reportProgress\([^)]*\)` 数逗号，被 `'第 ' + (i + 1)` 里的括号骗到，误报两条失败——改成真正的括号配平扫描（跳过引号内的括号）才稳。已接进 `scripts/build-client.mjs` 的 gate（`verify-read-tts` 之后）。
+  - 验收：`node scripts/verify-all.mjs` → **21 个检查全过，9.0s**，跳过 `verify-e2e`；`node scripts/build-client.mjs` → 15 道 gate 全绿，重建 `client/client.js` **1,654,201 B**；探针（真 Chrome 157 + 真 `40-ui.css` + 宿主 token）量到：轨道 3px、25% 那条约 78.5px、不定长条宽 125.6px 且 `animation: nw-prog-run 1.1s`、toast 单行 122×33。截图 `.probe/progress.png`。
+
 - 第二百零六轮（R206）**把体检单上的红叉修绿：三个真 bug、三个过时的契约，外加 `npm test` 与 CI**：
   - 用户原话：「只做1吧。做好再给我说说性能方面可以优化的地方。」（承接上一轮体检：23 个 verifier 里有 8 个红，其中 6 个是静态契约、2 个要活环境。）
   - **先说结论**：6 个静态红叉里，**三个是真 bug**（自动锁屏的保护网整段丢了、在线朗读的路由整条丢了、`openDialog('pair')` 指向一个不存在的组件），**三个是契约过期**（阅读页的三处几何、开卷整屏、微目标残留）。修完 21 个 verifier 全部 20 绿 1 跳过（`verify-e2e` 要活宿主），`build-client` 的 14 道 gate **第一次从头绿到尾**。

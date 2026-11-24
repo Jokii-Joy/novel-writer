@@ -178,6 +178,17 @@ if (readTts.status !== 0) {
   process.exit(1);
 }
 
+// R207: 导出 / 导出全部 / 导入 以前只有一句没人渲染的 busy 字符串——点完界面
+// 就静止。进度条的三种形态（有总数 / 无总数 / 隐藏）都是静默坏掉的类型：
+// 少一条 CSS 就退回纯文字，少一次 yield 就被 React 批成一步跳到头。
+const progress = spawnSync(process.execPath, [join(here, 'verify-progress.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (progress.status !== 0) {
+  console.error('build-client: 长任务进度条 regressed（没报数 / 没有总数 / 不定长形态坏了）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and
