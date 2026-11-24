@@ -87,6 +87,10 @@ ok('the two faces bend the same way', /rotateZ\(calc\(var\(--nw-curl, 0\) \* var
 ok('poseFlip feeds the bend', /setProperty\('--nw-curl', swing\.toFixed\(3\)\)/.test(code));
 ok('the bend is mirrored for the other direction', /setProperty\('--nw-curl-side', side < 0 \? '-1' : '1'\)/.test(code));
 ok('a turn is slow enough to read', /Math\.round\(780 \* \(span \/ 180\)\)/.test(code));
+// R215：贴书脊的那几十像素要有两条亮带（纸往缝里弯下去，弧顶受光），
+// 少了它们，纸就是一块平板，缝只是一道灰喷雾。
+ok('the paper dips into the gutter', /linear-gradient\(to right,\s*color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?#fff 34%/.test(code));
+ok('both pages dip the same way', /linear-gradient\(to left,\s*color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?#fff 34%/.test(code));
 ok('the gutter no longer eats the text', /\.nw-read-spine\{[\s\S]{0,320}?width:118px/.test(code));
 // 书脊的暗度跟着纸走：贴平时浅、立起来时深。少了这一条，纸像在空中和书没有关系。
 ok('the fold deepens while the page is lifted',

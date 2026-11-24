@@ -605,10 +605,25 @@
      现在缝是舞台里一个真实的元素：压在正文之上（2）、纸之下（3），
      一定看得见，也一定不会被纸的滚动内容吃掉。 */
   background:
+    /* R215：真书的纸不是平的——贴着书脊的那几十毫米是往下弯的，光顺着弧面溜走，
+       所以缝的两侧各有一条更亮的窄带（弧顶受光），紧挨着书脊再压一道暗。少了
+       这两条窄带，缝就只是一道灰色喷雾，纸看起来是一块硬板。 */
+    linear-gradient(to right,
+      color-mix(in srgb, #000 16%, transparent) 0,
+      color-mix(in srgb, #000 6%, transparent) 2.5%,
+      color-mix(in srgb, #fff 34%, transparent) 9%,
+      color-mix(in srgb, #fff 14%, transparent) 16%,
+      transparent 26%),
+    linear-gradient(to left,
+      color-mix(in srgb, #000 16%, transparent) 0,
+      color-mix(in srgb, #000 6%, transparent) 2.5%,
+      color-mix(in srgb, #fff 34%, transparent) 9%,
+      color-mix(in srgb, #fff 14%, transparent) 16%,
+      transparent 26%),
     radial-gradient(52% 100% at 50% 50%,
-      color-mix(in srgb, #000 18%, transparent) 0,
-      color-mix(in srgb, #000 10%, transparent) 30%,
-      color-mix(in srgb, #000 3%, transparent) 70%,
+      color-mix(in srgb, #000 20%, transparent) 0,
+      color-mix(in srgb, #000 11%, transparent) 26%,
+      color-mix(in srgb, #000 3%, transparent) 68%,
       transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
   mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
