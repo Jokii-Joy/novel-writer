@@ -1,0 +1,42 @@
+name: verify
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+# 这套检查只读源码、不联网、不装依赖（插件本身零依赖），所以几分钟就跑完了。
+# e2e（scripts/verify-e2e.mjs）需要活着的 DSH 宿主，静态环境里跑不了，交给
+# 本地 `npm run test:live`。
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # 1) 全部静态契约（脚本自己发现 scripts/verify-*.mjs）
+      - name: verify (static contracts)
+        run: node scripts/verify-all.mjs
+
+      # 2) 产物可重建：build-client 会串跑 gate，并重写 client/client.js。
+      #    如果它和仓库里提交的那份不一致，说明有人改了源码没重新构建。
+      - name: build client bundle
+        run: node scripts/build-client.mjs
+
+      - name: bundle is up to date
+        shell: bash
+        run: |
+          if ! git diff --quiet -- client/client.js; then
+            echo "client/client.js 与源码不同步：请在本地跑 node scripts/build-client.mjs 并提交产物。"
+            git diff --stat -- client/client.js
+            exit 1
+          fi

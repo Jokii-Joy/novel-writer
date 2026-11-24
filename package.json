@@ -34,7 +34,10 @@
     "README.md"
   ],
   "scripts": {
-    "build": "node scripts/build-client.mjs"
+    "build": "node scripts/build-client.mjs",
+    "test": "node scripts/verify-all.mjs",
+    "test:live": "node scripts/verify-all.mjs --live",
+    "test:verbose": "node scripts/verify-all.mjs --verbose"
   },
   "dsh": {
     "bundle": {

@@ -185,8 +185,18 @@ check('锁请求有去重，避免并发 flush/加密', () => {
   assert.ok(schedBlock.includes('Promise.resolve(doLockRef.current && doLockRef.current())'));
 });
 
-check('点击也算活动（根节点绑了 onPointerDown）', () => {
-  assert.ok(appSrc.includes('onPointerDown: onRootPointerMove,'));
+check('移动/按键/滚轮都算活动（根节点绑了三处 touchActivity）', () => {
+  // R196 rewired the root from onPointerDown to onPointerMove: a reader who is
+  // scrolling a chapter with the mouse is active, and a locked-out writer who
+  // only *hovers* is still active. The throttle inside touchActivity keeps the
+  // per-pixel call cheap.
+  assert.ok(appSrc.includes('onPointerMove: onRootPointerMove,'), 'pointer move');
+  assert.ok(appSrc.includes('onKeyDown: touchActivity,'), 'keyboard');
+  assert.ok(appSrc.includes('onWheel: touchActivity,'), 'wheel');
+  assert.ok(
+    sliceBetween(appSrc, '    const onRootPointerMove = useCallback(', '    // ----').includes('touchActivity'),
+    'the root handler must call touchActivity',
+  );
 });
 
 check('doLock 有看门狗：落盘/加密卡住也必须落到锁屏', () => {

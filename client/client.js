@@ -22554,48 +22554,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   }
 
   /**
-   * R100: the micro goal ("只写 100 字") is a promise to the writer, not a
-   * setting — it belongs to one sitting on one chapter. It lives in
-   * localStorage because it must survive a reload (the whole point is that the
-   * bar is still there when the writer comes back), and it is deliberately
-   * small: `{novelId, chapterId, target, baseline, startedAt}` where `baseline`
-   * is today's ledger value when the goal started, so the bar measures words
-   * written *since* the click rather than today's total.
-   */
-  const MICRO_GOAL_KEY = 'nw.microGoal';
-
-  function readMicroGoal() {
-    if (typeof window === 'undefined') return null;
-    try {
-      const raw = window.localStorage.getItem(MICRO_GOAL_KEY);
-      const row = raw ? JSON.parse(raw) : null;
-      if (!row || typeof row !== 'object') return null;
-      const target = Number(row.target);
-      const baseline = Number(row.baseline);
-      if (!Number.isFinite(target) || !Number.isFinite(baseline)) return null;
-      return {
-        novelId: row.novelId == null ? null : row.novelId,
-        chapterId: row.chapterId == null ? null : row.chapterId,
-        target: Math.max(1, Math.round(target)),
-        baseline: Math.max(0, baseline),
-        startedAt: Number(row.startedAt) || 0,
-      };
-    } catch (err) {
-      return null;
-    }
-  }
-
-  function writeMicroGoal(row) {
-    if (typeof window === 'undefined') return;
-    try {
-      if (row) window.localStorage.setItem(MICRO_GOAL_KEY, JSON.stringify(row));
-      else window.localStorage.removeItem(MICRO_GOAL_KEY);
-    } catch (err) {
-      /* a full quota must never block writing */
-    }
-  }
-
-  /**
    * R80: fill in the layout preferences a wiped WebView profile lost.
    *
    * Only missing keys are touched — whatever this profile already recorded stays
@@ -22697,18 +22655,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   container-type:inline-size;container-name:bench;
 }
 .nw-bench-paper{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;position:relative;}
-/* R100: 微目标 — a 3px line at the top of the paper. Quiet by design: it answers
-   "how much is left" without asking the writer to look at it. */
-.nw-microbar{
-  position:absolute;top:0;left:0;right:0;height:3px;z-index:4;
-  background:color-mix(in srgb,var(--nw-line) 38%,transparent);
-  pointer-events:none;overflow:hidden;
-}
-.nw-microbar-fill{
-  display:block;height:100%;
-  background:linear-gradient(90deg,color-mix(in srgb,var(--nw-brand) 55%,transparent),var(--nw-brand));
-  transition:width .35s ease;
-}
 /* R28 ①: the reserved lane is gone. R24/R27 carved 348px out of the manuscript by
    padding the surface, which narrowed the page and pushed the prose right the
    moment the card opened — the exact two things the writer asked us to stop
@@ -24077,8 +24023,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [dailyStats, setDailyStats] = useState({});
     const dailyStatsRef = useRef(dailyStats);
     dailyStatsRef.current = dailyStats;
-    // R100: 「只写 100 字」 — one sitting, one chapter, persisted across reloads.
-    const [microGoal, setMicroGoal] = useState(readMicroGoal);
     const dailyWordsRef = useRef({});
     // R95: which counting rule the baselines above were taken under. Toggling
     // 字数含标点 rescales every count, so the baselines have to be dropped.
@@ -26633,29 +26577,69 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // R99: the flush is awaited — encryptAll reads the rows next, and starting
       // it while the flush was still in flight could seal (and then restore) the
       // pre-flush body.
-      await flushEditor();
-      await snapshotVersion();
-      try {
-        if (NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword())) {
-          let sealed = 0;
-          try {
-            if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
-              sealed = await NW.db.encryptAll();
-            }
-          } catch (err) {
-            /* encryption is best-effort; locking must still happen */
-          }
-          NW.crypto.lock();
-          setLocked(true);
-          setImmersive(false);
-          setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
-          setChapter(null);
-          setDialog(null);
-          if (sealed > 0) pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
-        } else {
-          setDialog({ kind: 'lockSetup' });
+      //
+      // R206: the pass above is I/O, and any of it can hang (a stalled db write,
+      // a lock held by another tab). Locking is a promise to the user — "paused
+      // for five minutes, then it is shut" — so a watchdog drops the key and
+      // shows the lock screen even if the sealing never comes back. Without it a
+      // hung flush means the studio silently stays open, which is the worst
+      // failure mode a password feature has.
+      let done = false;
+      const dropKey = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(bail);
+        try {
+          if (NW.crypto && NW.crypto.lock) NW.crypto.lock();
+        } catch (err) {
+          /* a broken crypto module must not keep the studio open */
         }
+        setLocked(true);
+        setImmersive(false);
+        setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
+        setChapter(null);
+        setDialog(null);
+      };
+      // Sealing has its own deadline: a 30 MB library on a slow disk may take a
+      // while, but it may not hold the lock screen back for ever.
+      const sealWithDeadline = (ms) => new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        const timer = setTimeout(() => finish(-1), ms);
+        Promise.resolve(NW.db.encryptAll()).then(
+          (count) => {
+            clearTimeout(timer);
+            finish(Number(count) || 0);
+          },
+          () => {
+            clearTimeout(timer);
+            finish(-1);
+          },
+        );
+      });
+      const bail = setTimeout(dropKey, 6000);
+      try {
+        await flushEditor();
+        await snapshotVersion();
+        const hasPassword = !!(NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword()));
+        if (!hasPassword) {
+          clearTimeout(bail);
+          setDialog({ kind: 'lockSetup' });
+          return;
+        }
+        let sealed = 0;
+        if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
+          sealed = await sealWithDeadline(4000);
+        }
+        dropKey();
+        if (sealed > 0) pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
       } catch (err) {
+        // Even a failing flush ends in the locked state: the key outlives no error.
+        dropKey();
         pushToast(errText(err, '锁定失败'), 'error');
       }
     }, [flushEditor, snapshotVersion, pushToast, settings.encryption]);
@@ -26734,28 +26718,80 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       [loadAll, pickInitial, pushToast],
     );
 
+    // R206: the idle scheduler reads settings through a ref and the lock routine
+    // through another one, so the timer is built once per unlocked session. The
+    // old effect listed every setting in its dependency array, which tore the
+    // timer down and built a fresh one on each settings write — the countdown
+    // looked alive while never reaching zero.
+    const lockSettingsRef = useRef(settings);
+    const doLockRef = useRef(doLock);
+    const lockAgeRef = useRef(0);
+
+    useEffect(() => {
+      lockSettingsRef.current = settings;
+    }, [settings]);
+
+    useEffect(() => {
+      doLockRef.current = doLock;
+    }, [doLock]);
+
+    const wantAutoLock = useCallback(() => {
+      try {
+        const live = lockSettingsRef.current || {};
+        const minutes = Number(live.autoLockMinutes) || 0;
+        if (!live.lockEnabled || minutes <= 0) return false;
+        if (!NW.crypto || !NW.crypto.autoLocked) return false;
+        return !!NW.crypto.autoLocked(minutes);
+      } catch (err) {
+        return false;
+      }
+    }, []);
+
+    // Deduped lock request: a wake event, an idle tick and the first keystroke
+    // after a sleep can all fire within the same second, and running the flush +
+    // seal three times at once is how a library gets double-sealed.
+    const requestLock = useCallback(() => {
+      const now = Date.now();
+      if (now - lockAgeRef.current < 1000) return;
+      lockAgeRef.current = now;
+      Promise.resolve(doLockRef.current && doLockRef.current()).catch(() => {});
+    }, []);
+
     const touchActivity = useCallback(() => {
       const now = Date.now();
       if (now - lastTouchRef.current < 4000) return;
       lastTouchRef.current = now;
+      // R118/R206: check the clock BEFORE refreshing it. Otherwise the first
+      // mouse move after a long sleep forgives the expired session, and the
+      // studio (which is exactly where the user just came back to) never locks.
+      if (wantAutoLock()) {
+        requestLock();
+        return;
+      }
       if (NW.crypto && NW.crypto.touch) NW.crypto.touch();
-    }, []);
+    }, [wantAutoLock, requestLock]);
 
     useEffect(() => {
       if (!ready || locked) return undefined;
-      const timer = setInterval(() => {
-        try {
-          const minutes = Number(settings.autoLockMinutes) || 0;
-          if (!settings.lockEnabled || minutes <= 0) return;
-          if (NW.crypto && NW.crypto.autoLocked && NW.crypto.autoLocked(minutes)) {
-            doLock();
-          }
-        } catch (err) {
-          /* ignore */
-        }
-      }, 15000);
-      return () => clearInterval(timer);
-    }, [ready, locked, settings.lockEnabled, settings.autoLockMinutes, doLock]);
+      const check = () => {
+        if (wantAutoLock()) requestLock();
+      };
+      // Chromium freezes or aggressively throttles timers in a minimised window,
+      // so the tick alone is not enough: waking the window re-checks immediately.
+      const onWake = () => {
+        check();
+      };
+      const timer = setInterval(check, 5000);
+      document.addEventListener('visibilitychange', onWake);
+      window.addEventListener('focus', onWake);
+      window.addEventListener('pageshow', onWake);
+      return () => {
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', onWake);
+        window.removeEventListener('focus', onWake);
+        window.removeEventListener('pageshow', onWake);
+      };
+    }, [ready, locked, wantAutoLock, requestLock]);
 
     // Global shortcut: Ctrl/Cmd+Shift+L locks the studio.
     useEffect(() => {
@@ -27399,18 +27435,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     );
     // R77: 今日进度。一条记录都没有时显示「今日 0 字」，不编数字。
     const todayWords = Number(dailyStats[dayKeyOf(Date.now())]) || 0;
-    // R100: 目标环与微目标都从同一本账推导，绝不另算一套字数。
+    // R100: 目标环从同一本账推导，绝不另算一套字数。
     const dailyGoal = Math.max(0, Math.round(Number(settings.dailyGoal) || 0));
-    const microWritten = microGoal ? Math.max(0, todayWords - microGoal.baseline) : 0;
-    const microActive = !!(
-      microGoal &&
-      chapter &&
-      String(chapter.id) === String(microGoal.chapterId) &&
-      microWritten < microGoal.target
-    );
 
     // ------------------------------------------------------ R100 goals ------
-    // Declared after `dailyGoal`/`microWritten`: these closures read them in
+    // Declared after `dailyGoal`: these closures read it in
     // their dependency arrays, and reading a `const` before its declaration
     // would throw on the first render.
     const editDailyGoal = useCallback(async () => {
@@ -27424,36 +27453,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       await applySettings({ dailyGoal: next });
       pushToast(next > 0 ? `每日目标：${next} 字` : '已关闭每日目标', 'ok');
     }, [applySettings, dailyGoal, pushToast]);
-
-    const startMicroGoal = useCallback(
-      (novelId, chapterId, target) => {
-        if (chapterId == null) return;
-        const baseline = Number(dailyStatsRef.current[dayKeyOf(Date.now())]) || 0;
-        const row = {
-          novelId: novelId == null ? null : novelId,
-          chapterId: chapterId,
-          target: Math.max(1, Math.round(Number(target) || 100)),
-          baseline: baseline,
-          startedAt: Date.now(),
-        };
-        writeMicroGoal(row);
-        setMicroGoal(row);
-        const open = chapterRef.current;
-        if (open && String(open.id) === String(chapterId)) setView('write');
-        else selectChapter(chapterId);
-      },
-      [selectChapter],
-    );
-
-    // The bar is a promise, not a nag: it disappears the moment the target is
-    // met, with one quiet toast and no dialog to dismiss.
-    useEffect(() => {
-      if (!microGoal) return;
-      if (microWritten < microGoal.target) return;
-      writeMicroGoal(null);
-      setMicroGoal(null);
-      pushToast(`微目标达成：${microGoal.target} 字。今天可以收工了。`, 'ok');
-    }, [microGoal, microWritten, pushToast]);
 
     const streakDays = (() => {
       const DAY = 86400000;
@@ -27796,11 +27795,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 // and status bar — turning counts off must quiet every screen,
                 // not only the directory.
                 showWordCount: settings.showWordCount !== false,
-                // R100: 今天 becomes a goal ring, and 「只写 100 字」 starts a
-                // sitting-sized target on the chapter the writer is resuming.
+                // R100: 今天 becomes a clickable goal ring.
                 dailyGoal: dailyGoal,
                 onSetDailyGoal: editDailyGoal,
-                onMicroGoal: startMicroGoal,
                 hasChapter: !!chapter,
                 journalCount: journalCount,
                 submissions: submissions,
@@ -27883,26 +27880,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       // manuscript for no reason.
                       'data-notes-lane': notesOpen && !immersive ? '1' : '0',
                     },
-                    // R100: the micro goal is a thin line at the top of the paper,
-                    // not a dialog. It is quiet on purpose — a progress bar you
-                    // cannot stop looking at is the opposite of encouragement.
-                    microActive
-                      ? h(
-                          'div',
-                          {
-                            className: 'nw-microbar',
-                            role: 'progressbar',
-                            'aria-valuemin': 0,
-                            'aria-valuemax': microGoal.target,
-                            'aria-valuenow': Math.min(microWritten, microGoal.target),
-                            title: `微目标 ${Math.min(microWritten, microGoal.target)} / ${microGoal.target} 字`,
-                          },
-                          h('span', {
-                            className: 'nw-microbar-fill',
-                            style: { width: Math.min(100, (microWritten / microGoal.target) * 100) + '%' },
-                          }),
-                        )
-                      : null,
                     h(NW.Editor, {
                       key: String(chapter.id),
                       chapter: chapter,
@@ -28184,7 +28161,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 { className: 'nw-status-today', 'data-sign': todayWords < 0 ? 'down' : 'up' },
                 '今日 ' + (todayWords > 0 ? '+' : '') + NW.fmtWords(todayWords)
                   + (dailyGoal > 0 ? ' / ' + NW.fmtWords(dailyGoal) : '') + ' 字'
-                  + (microActive ? ' · 微目标 ' + microWritten + '/' + microGoal.target : '')
                   + (streakDays > 1 ? ' · 连续 ' + streakDays + ' 天' : ''),
               ),
             ),
@@ -28269,14 +28245,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // (backup, version history, submission, export defaults), so it needs
             // a way to open another dialog on top of itself.
             onOpenDialog: (kind, extra) => openDialog(kind, extra),
-            // R34 ③: the pairing QR lives in its own dialog so the settings page
-            // stays a list of fields rather than a wall of one-off actions.
-            onOpenPair: () => openDialog('pair'),
-            // What the phone will see. Refreshed whenever the library changes, so
-            // a sync that happens while this window is open carries the latest
-            // edits instead of a boot-time copy.
-            syncLibrary: syncLibrary,
-            syncState: lanSync,
+            // R206: the pairing QR (the old `pair` dialog kind) and the two sync
+            // props used to be handed to the Settings dialog. R196 rewrote that page
+            // and dropped all three, which left this file asking for a dialog kind
+            // that no NW.dialogs entry could render — `verify-dialog-kinds` caught
+            // it, because that kind would have resolved to nothing and the row would
+            // have been a silent no-op. The sync engine itself still runs (wired up
+            // around line 2381); only its settings surface is gone, so the props go
+            // with it.
             // Defaults the Export dialog seeds itself with (closing signature).
             exportDefaults: {
               appendText: String(settings.exportSignature || ''),

@@ -77,7 +77,7 @@ for (const [name, re] of [
 // 后代的包含块——所以「整屏」这件事必须由 `.nw-root.nw-reading` 来做，只改
 // `.nw-read` 的 position 是铺不满的。两条一起断言，缺一条就退回一列。
 for (const [name, re] of [
-  ['开卷时整块面板提到视口', /\.nw-root\.nw-reading\{position:fixed;inset:0;/],
+  ['开卷时整块面板提到视口', /\.nw-root\.nw-reading\{position:fixed;inset:/],
 ]) {
   if (!re.test(src)) problems.push(`CSS 里找不到「${name}」，阅读页会退回插件那一列`);
 }
@@ -291,7 +291,8 @@ for (const c of cases) {
   must(/\.nw-read-face\[data-face="back"\] \.nw-read-face-foot\{left:var\(--nw-foot-back, ?0\);/, '纸背的页脚没有用镜像原点');
   must(/\.nw-read-face-head\{[^}]*top:13px/, '纸的天头里没有眉题');
   must(/\.nw-read-face\[data-face="back"\] \.nw-read-face-head\{left:var\(--nw-foot-back, ?0\);/, '纸背的眉题没有用镜像原点');
-  must(/flex-direction:row-reverse/, '回翻落地的背面没有镜像页脚/眉题');
+  must(/\.nw-read-face-foot\[data-single="1"\]\{justify-content:flex-end;\}/, '单栏时页脚没有贴到整页右缘');
+  if (/flex-direction:row-reverse/.test(src)) problems.push('页脚又倒序了：回翻落地的纸会印出另一槽的页码（R159 删掉的那条）');
   must(/const faceFoot = \(key, folio\) => h\(/, '没有渲染纸上的页脚');
   must(/const faceHead = \(key, folio\) => h\(/, '没有渲染纸上的眉题');
   must(/faceFoot\(face \+ '-foot', folio\)/, '纸面没有带上页脚');
@@ -299,19 +300,21 @@ for (const c of cases) {
 
   // 3) 弧度是 turn.js 的渐变：gradientSize = 纸宽 * sin(角度)，正面黑 0.2 + 白 0.2，
   //    背面黑 0.3。不是整页 box-shadow，也不是第二张纸。
-  must(/\.nw-read-shade\{[^}]*width:var\(--nw-gsize, ?0px\)/, '缺折线渐变带（.nw-read-shade）');
+  must(/\.nw-read-shade\{[\s\S]*?transform:scaleX\(0\)/, '缺折线渐变带（.nw-read-shade）');
   must(/\.nw-read-shade\{[^}]*opacity:0/, '渐变带默认必须不可见');
   must(/\.nw-read-face\[data-face="front"\] \.nw-read-shade\{[\s\S]*?rgba\(255,255,255,0\.2\)/, '正面折线没有 turn.js 的亮边 0.2');
   must(/\.nw-read-face\[data-face="front"\] \.nw-read-shade\{[\s\S]*?rgba\(0,0,0,0\.2\)/, '正面折线没有 turn.js 的暗带 0.2');
   must(/\.nw-read-face\[data-face="back"\] \.nw-read-shade\{[\s\S]*?rgba\(0,0,0,0\.3\)/, '背面折线没有 turn.js 的暗带 0.3');
   must(/const swing = Math\.sin\(Math\.PI \* rise\);/, '缺 sin 包络：折线渐变不会随纸立起来变宽、贴平时消失');
-  must(/leaf\.style\.setProperty\('--nw-gsize', \(leafW \* swing\)\.toFixed\(3\) \+ 'px'\);/, '渐变带宽度不是 纸宽 * sin(角度)（turn.js 的 gradientSize）');
+  must(/frontShade\.style\.transform = 'scaleX\(' \+ \(gmirrorF \* swing\)\.toFixed\(4\) \+ '\)';/, '折线暗带没有按 sin(角度) 与折线方向压出来');
+  if (/--nw-gsize|frontShade\.style\.width/.test(src)) problems.push('折线暗带又在写宽度了：每帧重排两列正文，翻页会卡');
   must(/frontShade\.style\.opacity = swing\.toFixed\(3\)/, '正面渐变没有随角度显隐');
   must(/backShade\.style\.opacity = swing\.toFixed\(3\)/, '背面渐变没有随角度显隐');
 
   // 4) 纸是刚体：只绕书脊转，不 translateZ/rotateX，不逐段转。
   must(/const poseGeomRef = React\.useRef\(null\);/, '缺 poseGeomRef（摆纸时的纸宽/方向）');
-  must(/poseGeomRef\.current = \{ dir: side, leafW: leafW \};/, '摆纸没有记住方向与纸宽');
+  must(/poseGeomRef\.current = \{[\s\S]{0,400}?dir: side,[\s\S]{0,80}?leafW: leafW,/, '摆纸没有记住方向与纸宽');
+  must(/mirrorFront: side < 0,/, '摆纸没有记住正面折线在左还是在右');
   must(/leaf\.style\.transform = 'rotateY\(' \+ angleDeg\.toFixed\(2\) \+ 'deg\)';/, '纸不是绕书脊的一整片 rotateY');
   if (/translateZ|rotateX/.test(poseBody)) {
     problems.push('poseFlip 里还有 translateZ/rotateX：纸被抬起或前后推，书页对不上');
@@ -325,7 +328,7 @@ for (const c of cases) {
   must(/fc\.style\.left = \(frontLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px';/, '正面副本没有按整张纸的原点摆');
   must(/bc\.style\.left = \(backLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px';/, '背面副本没有按镜像原点摆');
   must(/syncCopies = React\.useCallback\(\(frontAt, backAt\)/, 'syncCopies 只同步了一面');
-  must(/armFlip\(dir, cur, next\)/, '摆纸时没有把「翻到哪一页」交给背面');
+  must(/armFlip\(dir, cur, backAt\)/, '摆纸时没有把「翻到哪一页」交给背面');
 
   // 6) 过 90° 换面：和 turn.js 换 fpage 一样，不让两面共面出重影。
   must(/const over = abs > 90;/, '缺 90° 换面');
@@ -333,7 +336,7 @@ for (const c of cases) {
   must(/bf\.style\.visibility = over \? 'visible' : 'hidden';/, '过了 90° 纸背没有打开：后半程看不到落下的那一页');
 
   // 7) 交互与时长不变。
-  const armAt = src.indexOf('const armed = !still && armFlip(dir, cur, next);');
+  const armAt = src.indexOf('const armed = !still && armFlip(dir, cur, backAt);');
   const jumpAt = src.indexOf('const at = Math.round(next * s);');
   if (armAt < 0 || jumpAt < 0 || !(armAt < jumpAt)) {
     problems.push('turnTo 里必须先 armFlip 再写 flow.scrollLeft，否则纸上印错了页');
@@ -362,12 +365,26 @@ for (const c of cases) {
   must(/if \(armColsRef\.current !== layout\.cols\) \{/, '落定没有校验摆纸时的栏数');
   must(/flow\.scrollLeft = landed;/, '重排后没有把正文重新对到页边界');
   must(/const armColsRef = React\.useRef\(0\);/, '缺 armColsRef');
-  must(/const shift = Math\.cos\(base\) \* side \* leafW \* 0\.34;/, '落影没有跟着自由边移动');
-  must(/cast\.style\.opacity = \(0\.62 \* swing\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
-  must(/\.nw-read-cast\{[\s\S]*?radial-gradient\(ellipse at center/, '落影必须是柔和椭圆');
+  must(/const edgeX = Math\.cos\(base\) \* side \* leafW;/, '落影没有跟着自由边移动');
+  must(/translateX\(' \+ edgeX\.toFixed\(2\)/, '落影没有摆到自由边的投影上');
+  must(/cast\.style\.opacity = \(0\.55 \* swing\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
+  must(/\.nw-read-cast\{[\s\S]*?linear-gradient\(to right,/, '落影必须是横跨书页的一道带');
+  must(/\.nw-read-cast\{[\s\S]*?filter:blur\(/, '落影必须有柔边（blur），不能是硬边');
   must(/\.nw-read-cast\{[^}]*z-index:2/, '落影被 cover 挡住');
   must(/const turnCurve = \(t\) =>/, '缺手感曲线');
-  must(/0\.5 - 0\.5 \* Math\.cos\(Math\.PI \* t\)/, '翻页曲线不是单峰');
+  must(/1 - Math\.pow\(1 - Math\.min\(1, t\), 1\.8\)/, '翻页曲线不是 1-(1-t)^1.8');
+  {
+    const curve = (t) => 1 - Math.pow(1 - Math.min(1, t), 1.8);
+    let prev = -1;
+    for (let i = 0; i <= 100; i += 1) {
+      const v = curve(i / 100);
+      if (!(v >= prev)) problems.push('手感曲线在第 ' + i + '% 处回摆了');
+      if (v > 1) problems.push('手感曲线越过了 1（纸会翻过对侧）');
+      prev = v;
+    }
+    if (Math.abs(curve(0)) > 1e-9) problems.push('手感曲线起点不是 0°');
+    if (Math.abs(curve(1) - 1) > 1e-9) problems.push('手感曲线终点不是 180°');
+  }
   must(/const k = turnCurve\(t\);/, '两个方向应当走同一条手感曲线');
   const toAngle = src.match(/const to = dir > 0 \? (-?\d+) : (-?\d+);/);
   if (!toAngle) problems.push('找不到落定角度');
@@ -388,7 +405,22 @@ for (const c of cases) {
   must(/const pageRight = spread \? rightFolio\.right : shownFolio\.right;/, '台面右页码没有按半取');
   must(/const backFolio = turnPagesRef\.current\.live \? folioAt\(turnPagesRef\.current\.to\) : stageFolio;/, '纸背没有印「落下的那页」的页码');
   must(/const folioAt = \(idx\) => \{/, '缺 folioAt');
-  must(/left: lf \+ 1,\s*\n\s*right: spread \? lf \+ 2 : lf \+ 1,/, 'folio 页码算式变了');
+  must(/const rightIdx = spread \? idx \+ 1 : idx;/, 'folio 没有按对开算右页索引');
+  must(/left: idx \+ 1,/, 'folio 左页页码算式变了');
+  must(/right: rightIdx <= layout\.total - 1 \? rightIdx \+ 1 : null,/, 'folio 右页页码算式变了');
+  {
+    // 对开时右页 = 左页 + 1；书末多出来的那一跨不印号（宁可不印，也不印一个不存在的页）。
+    const folio = (idx, spread, total) => {
+      const rightIdx = spread ? idx + 1 : idx;
+      return { left: idx + 1, right: rightIdx <= total - 1 ? rightIdx + 1 : null };
+    };
+    const mid = folio(2, true, 10);
+    if (mid.left !== 3 || mid.right !== 4) problems.push('对开画页的页码不是 (3,4)：' + JSON.stringify(mid));
+    const single = folio(2, false, 10);
+    if (single.left !== 3 || single.right !== 3) problems.push('单页画页的页码不是 (3,3)：' + JSON.stringify(single));
+    const tail = folio(9, true, 10);
+    if (tail.left !== 10 || tail.right !== null) problems.push('书末右页不该印号：' + JSON.stringify(tail));
+  }
   must(/chapter: chapterAtX\(startX\) \|\| bookName,/, 'folio 的章名没有按栏偏移查');
   must(/turnPagesRef\.current\.live = false;\s*\n\s*setHalfOverride\(null\);\s*\n\s*setShown\(pageRef\.current\);/, 'stopFlip 没有把两半对回正文书页');
   must(/pageRef\.current = at;\s*\n\s*setPage\(at\);\s*\n\s*stopFlip\(\);\s*\n\s*setShown\(at\);/, 'scrollToPage 没有把 pageRef/page/shownPage 一起对齐');
