@@ -251,9 +251,108 @@
   }
   NW.useModalEscape = useEscapeOwner;
 
+  // ---- R210: 键盘进得去、出得来 -------------------------------------------
+  // 以前对话框只是「画在屏幕上」：打开后焦点还留在身后的纸面上，Tab 会一路
+  // 走进被蒙住的背景控件，关掉之后焦点掉回 <body>，键盘用户得从页面开头重新
+  // 摸一遍。这里只做三件事，但每件都必须有：
+  //   1. 打开时把焦点送进框内——正文优先、页脚其次，最后才轮到框自己。
+  //      先正文是因为一进来就落在右上角「✕」上，空格键就把对话框关掉了。
+  //   2. Tab / Shift+Tab 在框内首尾循环，永远不溜到背景。
+  //   3. 关闭时把焦点还给它打开前的那个元素。
+  const FOCUSABLE_SELECTOR =
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),' +
+    'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  function focusablesIn(box) {
+    if (!box) return [];
+    const all = box.querySelectorAll(FOCUSABLE_SELECTOR);
+    const out = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const node = all[i];
+      if (node.getAttribute('aria-hidden') === 'true') continue;
+      // offsetParent 为 null 也可能是 position:fixed，所以再看有没有盒子。
+      if (node.offsetParent === null && node.getClientRects().length === 0) continue;
+      out.push(node);
+    }
+    return out;
+  }
+
+  /**
+   * R210: Tab 在框里怎么走。
+   *
+   * 返回要跳去的下标；-1 表示「这次让浏览器自己走」（焦点还在中间，没有越界）。
+   * `at` 为 -1 是焦点已经丢到框外了——这种时候一律拽回框内，Shift 从末尾开始。
+   */
+  function tabTarget(at, count, shift) {
+    if (!count) return -1;
+    if (at < 0) return shift ? count - 1 : 0;
+    if (shift) return at === 0 ? count - 1 : -1;
+    return at === count - 1 ? 0 : -1;
+  }
+
+  /** R210: 焦点落点——正文 → 页脚 → 框自己。 */
+  function firstStopIn(box) {
+    const zones = ['.nw-modal-body', '.nw-modal-foot'];
+    for (let i = 0; i < zones.length; i += 1) {
+      const list = focusablesIn(box.querySelector(zones[i]));
+      if (list.length) return list[0];
+    }
+    return null;
+  }
+
+  function useDialogFocus() {
+    const boxRef = React.useRef(null);
+    React.useEffect(() => {
+      const prev = document.activeElement;
+      const back = prev && prev !== document.body ? prev : null;
+      const box = boxRef.current;
+      const first = box ? firstStopIn(box) : null;
+      try {
+        if (first) first.focus();
+        else if (box) {
+          box.setAttribute('tabindex', '-1');
+          box.focus();
+        }
+      } catch (err) {
+        /* 焦点拿不到也不能让对话框开不出来 */
+      }
+      const onKey = (ev) => {
+        if (ev.key !== 'Tab' || !boxRef.current) return;
+        const list = focusablesIn(boxRef.current);
+        if (!list.length) {
+          ev.preventDefault();
+          return;
+        }
+        const at = list.indexOf(document.activeElement);
+        const to = tabTarget(at, list.length, ev.shiftKey);
+        if (to < 0) return;
+        ev.preventDefault();
+        try {
+          list[to].focus();
+        } catch (err) {
+          /* ignore */
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => {
+        window.removeEventListener('keydown', onKey, true);
+        if (back && back.isConnected && typeof back.focus === 'function') {
+          try {
+            back.focus();
+          } catch (err) {
+            /* 背景控件可能已经随视图卸掉了 */
+          }
+        }
+      };
+    }, []);
+    return boxRef;
+  }
+  NW.useDialogFocus = useDialogFocus;
+
   function Modal(props) {
     const p = props || {};
     useEscapeOwner(!!p.onClose, p.onClose);
+    const boxRef = useDialogFocus();
     return h(
       'div',
       {
@@ -266,6 +365,7 @@
       h(
         'div',
         {
+          ref: boxRef,
           className: 'nw-modal',
           role: 'dialog',
           'aria-modal': 'true',

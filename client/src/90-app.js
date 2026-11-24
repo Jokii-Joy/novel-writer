@@ -6452,6 +6452,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const isPrompt = req.kind === 'prompt';
     const [value, setValue] = useState(isPrompt ? String(req.value || '') : '');
     const inputRef = useRef(null);
+    // R210: 和普通对话框同一套键盘规则（自动聚焦 / Tab 不出口 / 关掉还焦点）。
+    const boxRef = NW.useDialogFocus();
 
     useEffect(() => {
       if (isPrompt && inputRef.current) {
@@ -6483,7 +6485,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { className: 'nw-modal-mask', role: 'presentation' },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': req.title || '' },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': req.title || '' },
         h('div', { className: 'nw-modal-head' }, h('h2', null, req.title || NW.t('确定'))),
         h(
           'div',

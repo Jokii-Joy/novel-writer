@@ -5942,9 +5942,108 @@ window.__ModuleLoader__.load({
   }
   NW.useModalEscape = useEscapeOwner;
 
+  // ---- R210: 键盘进得去、出得来 -------------------------------------------
+  // 以前对话框只是「画在屏幕上」：打开后焦点还留在身后的纸面上，Tab 会一路
+  // 走进被蒙住的背景控件，关掉之后焦点掉回 <body>，键盘用户得从页面开头重新
+  // 摸一遍。这里只做三件事，但每件都必须有：
+  //   1. 打开时把焦点送进框内——正文优先、页脚其次，最后才轮到框自己。
+  //      先正文是因为一进来就落在右上角「✕」上，空格键就把对话框关掉了。
+  //   2. Tab / Shift+Tab 在框内首尾循环，永远不溜到背景。
+  //   3. 关闭时把焦点还给它打开前的那个元素。
+  const FOCUSABLE_SELECTOR =
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),' +
+    'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  function focusablesIn(box) {
+    if (!box) return [];
+    const all = box.querySelectorAll(FOCUSABLE_SELECTOR);
+    const out = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const node = all[i];
+      if (node.getAttribute('aria-hidden') === 'true') continue;
+      // offsetParent 为 null 也可能是 position:fixed，所以再看有没有盒子。
+      if (node.offsetParent === null && node.getClientRects().length === 0) continue;
+      out.push(node);
+    }
+    return out;
+  }
+
+  /**
+   * R210: Tab 在框里怎么走。
+   *
+   * 返回要跳去的下标；-1 表示「这次让浏览器自己走」（焦点还在中间，没有越界）。
+   * `at` 为 -1 是焦点已经丢到框外了——这种时候一律拽回框内，Shift 从末尾开始。
+   */
+  function tabTarget(at, count, shift) {
+    if (!count) return -1;
+    if (at < 0) return shift ? count - 1 : 0;
+    if (shift) return at === 0 ? count - 1 : -1;
+    return at === count - 1 ? 0 : -1;
+  }
+
+  /** R210: 焦点落点——正文 → 页脚 → 框自己。 */
+  function firstStopIn(box) {
+    const zones = ['.nw-modal-body', '.nw-modal-foot'];
+    for (let i = 0; i < zones.length; i += 1) {
+      const list = focusablesIn(box.querySelector(zones[i]));
+      if (list.length) return list[0];
+    }
+    return null;
+  }
+
+  function useDialogFocus() {
+    const boxRef = React.useRef(null);
+    React.useEffect(() => {
+      const prev = document.activeElement;
+      const back = prev && prev !== document.body ? prev : null;
+      const box = boxRef.current;
+      const first = box ? firstStopIn(box) : null;
+      try {
+        if (first) first.focus();
+        else if (box) {
+          box.setAttribute('tabindex', '-1');
+          box.focus();
+        }
+      } catch (err) {
+        /* 焦点拿不到也不能让对话框开不出来 */
+      }
+      const onKey = (ev) => {
+        if (ev.key !== 'Tab' || !boxRef.current) return;
+        const list = focusablesIn(boxRef.current);
+        if (!list.length) {
+          ev.preventDefault();
+          return;
+        }
+        const at = list.indexOf(document.activeElement);
+        const to = tabTarget(at, list.length, ev.shiftKey);
+        if (to < 0) return;
+        ev.preventDefault();
+        try {
+          list[to].focus();
+        } catch (err) {
+          /* ignore */
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => {
+        window.removeEventListener('keydown', onKey, true);
+        if (back && back.isConnected && typeof back.focus === 'function') {
+          try {
+            back.focus();
+          } catch (err) {
+            /* 背景控件可能已经随视图卸掉了 */
+          }
+        }
+      };
+    }, []);
+    return boxRef;
+  }
+  NW.useDialogFocus = useDialogFocus;
+
   function Modal(props) {
     const p = props || {};
     useEscapeOwner(!!p.onClose, p.onClose);
+    const boxRef = useDialogFocus();
     return h(
       'div',
       {
@@ -5957,6 +6056,7 @@ window.__ModuleLoader__.load({
       h(
         'div',
         {
+          ref: boxRef,
           className: 'nw-modal',
           role: 'dialog',
           'aria-modal': 'true',
@@ -8312,7 +8412,109 @@ window.__ModuleLoader__.load({
     // 菜单锚点用触发按钮的矩形定位：菜单贴着「⋯」按钮右缘下方弹出。
     // 菜单是侧栏内的绝对定位元素（.nw-shelf 的 overflow:hidden 会裁切），
     // 所以坐标要换算成侧栏内坐标，并按侧栏尺寸夹取；下方放不下时向上翻。
-    const openMenuAt = (anchor, kind, entity) => {
+    /**
+     * R210: 菜单里的方向键步进。
+     *
+     * 菜单是 `role="menu"`，读屏器会宣称可以用方向键走——可它之前只是几颗
+     * 按钮堆在绝对定位的盒子里，键盘只能靠 Tab 一个个摸，摸到最后一个也出
+     * 不去（菜单靠 mouseleave 收起，键盘根本没有 leave）。这个函数就是上下
+     * 循环的步进：`at` 为 -1（焦点还在触发按钮上）时，↓ 落第一项、↑ 落末项。
+     */
+    function menuStep(at, dir, count) {
+      if (!count) return -1;
+      if (at < 0) return dir > 0 ? 0 : count - 1;
+      return (at + dir + count) % count;
+    }
+
+    const menuAnchorRef = React.useRef(null);
+    const menuWasOpenRef = React.useRef(false);
+
+    /** R210: 把焦点还给打开菜单的那个「⋯」。 */
+    const returnMenuFocus = () => {
+      const at = menuAnchorRef.current;
+      menuAnchorRef.current = null;
+      if (at && at.isConnected && typeof at.focus === 'function') {
+        try {
+          at.focus();
+        } catch (err) {
+          /* 触发按钮可能已经随列表重排卸掉了 */
+        }
+      }
+    };
+
+    /**
+     * R210: 两类浮层（章节菜单、侧栏「更多」）共用的键盘规则：
+     * ↑/↓ 上下循环、Home/End 跳到首尾、Esc 收起、Tab 收起后继续往下走。
+     */
+    const menuKeyNav = (ev, node, close) => {
+      const items = node ? Array.prototype.slice.call(node.querySelectorAll('[role="menuitem"]')) : [];
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement);
+      const focusAt = (i) => {
+        if (i < 0 || i >= items.length) return;
+        try {
+          items[i].focus();
+        } catch (err) {
+          /* ignore */
+        }
+      };
+      const key = ev.key;
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        ev.preventDefault();
+        focusAt(menuStep(at, key === 'ArrowDown' ? 1 : -1, items.length));
+        return;
+      }
+      if (key === 'Home' || key === 'End') {
+        ev.preventDefault();
+        focusAt(key === 'Home' ? 0 : items.length - 1);
+        return;
+      }
+      if (key === 'Escape' || key === 'Esc') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        return;
+      }
+      if (key === 'Tab') {
+        // 菜单不是 Tab 的落脚点：先收起，让这次 Tab 落到后面的控件上。
+        close();
+      }
+    };
+
+    const onMenuKeyDown = (ev) => {
+      if (!menu) return;
+      menuKeyNav(ev, menuRef.current, () => {
+        api.closeMenu();
+        returnMenuFocus();
+      });
+    };
+
+    const onToolMenuKeyDown = (ev) => {
+      menuKeyNav(ev, toolMenuRef.current, () => setToolMenu(null));
+    };
+
+    React.useEffect(() => {
+      if (!menu) {
+        menuWasOpenRef.current = false;
+        return;
+      }
+      const opened = !menuWasOpenRef.current;
+      menuWasOpenRef.current = true;
+      // 只有键盘打开的菜单才搬焦点：鼠标悬停弹出的菜单去抢焦点，会让正在
+      // 写字的人莫名其妙地丢掉光标。
+      if (!opened || !menu.fromKey) return;
+      const node = menuRef.current;
+      const first = node && node.querySelector('[role="menuitem"]');
+      if (first) {
+        try {
+          first.focus();
+        } catch (err) {
+          /* ignore */
+        }
+      }
+    }, [menu]);
+
+    const openMenuAt = (anchor, kind, entity, fromKey) => {
       if (!entity || entity.id == null) return;
       const hostRect = rectOf(shelfRef.current);
       const rect = anchor ? rectOf(anchor) : null;
@@ -8334,7 +8536,8 @@ window.__ModuleLoader__.load({
       }
       cancelMenuOpen();
       cancelMenuClose();
-      setMenu({ kind, id: entity.id, entity, x, y });
+      menuAnchorRef.current = anchor || null;
+      setMenu({ kind, id: entity.id, entity, x, y, fromKey: !!fromKey });
     };
     const cancelMenuOpen = () => {
       if (menuOpenTimerRef.current) {
@@ -8368,7 +8571,8 @@ window.__ModuleLoader__.load({
     api.openMenuAt = openMenuAt;
     api.openMenu = (ev, kind, entity) => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      openMenuAt(ev && ev.currentTarget, kind, entity);
+      // detail === 0 是键盘点出来的（Enter / 空格），只有这种开局才搬焦点。
+      openMenuAt(ev && ev.currentTarget, kind, entity, !!(ev && ev.detail === 0));
     };
     api.cancelMenuClose = cancelMenuClose;
     api.cancelMenuOpen = cancelMenuOpen;
@@ -9110,6 +9314,8 @@ window.__ModuleLoader__.load({
           'aria-label': title,
           style: { left: menu.x + 'px', top: menu.y + 'px' },
           onClick: (ev) => ev.stopPropagation(),
+          // R210: 方向键 / Home / End / Esc / Tab 都在这里收尾。
+          onKeyDown: onMenuKeyDown,
           onMouseEnter: () => {
             api.cancelMenuOpen();
             api.cancelMenuClose();
@@ -9279,7 +9485,7 @@ window.__ModuleLoader__.load({
               toolMenu === 'top'
                 ? h(
                     'div',
-                    { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-top', role: 'menu', 'aria-label': tr('更多操作') },
+                    { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-top', role: 'menu', 'aria-label': tr('更多操作'), onKeyDown: onToolMenuKeyDown },
                     toolItem('immersive', tr('沉浸模式'), () => {
                       if (typeof P.onImmersive === 'function') P.onImmersive();
                     }),
@@ -9364,7 +9570,7 @@ window.__ModuleLoader__.load({
             toolMenu === 'foot'
               ? h(
                   'div',
-                  { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-foot', role: 'menu', 'aria-label': tr('更多操作') },
+                  { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-foot', role: 'menu', 'aria-label': tr('更多操作'), onKeyDown: onToolMenuKeyDown },
                   toolItem('book', tr('新建小说'), () => {
                     if (typeof P.onCreateNovel === 'function') P.onCreateNovel();
                   }),
@@ -16340,6 +16546,21 @@ const SEL_EMIT_MS = 120;
       const onEscSelBtn = (ev) => {
         if (ev.key === 'Escape') hideSelBtn();
       };
+      /**
+       * R210: Ctrl/Cmd+S 以前只写在 textarea 的 onKeyDown 里，于是焦点一离开
+       * 纸面（点了侧栏、点了页边签、刚打开一章还没点进去）就失灵——用户按下来
+       * 只会看到浏览器自己的「另存为」。窗口级捕获监听补上，守卫与 Ctrl+F 相同：
+       * 上面有对话框时不抢这个键，其余情况一律先存再让事件作废。
+       */
+      const onSaveShortcut = (ev) => {
+        if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+        if (String(ev.key || '').toLowerCase() !== 's') return;
+        const target = ev.target;
+        if (target && typeof target.closest === 'function' && target.closest('.nw-modal-mask')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        flushNow();
+      };
 
       // Resolve against the live DOM (the refs are set by the time effects run)
       // and bind the scroll listeners to whatever actually scrolls.
@@ -16358,6 +16579,7 @@ const SEL_EMIT_MS = 120;
       document.addEventListener('mousedown', onPointerDown);
       // R30: Ctrl/Cmd+F works from anywhere on the surface, not just the textarea.
       window.addEventListener('keydown', onFindShortcut, true);
+      window.addEventListener('keydown', onSaveShortcut, true);
       window.addEventListener('keydown', onEscSelBtn, true);
 
       let observer = null;
@@ -16420,6 +16642,7 @@ const SEL_EMIT_MS = 120;
         document.removeEventListener('mouseup', onMouseUp);
         document.removeEventListener('mousedown', onPointerDown);
         window.removeEventListener('keydown', onFindShortcut, true);
+        window.removeEventListener('keydown', onSaveShortcut, true);
         window.removeEventListener('keydown', onEscSelBtn, true);
         if (observer) observer.disconnect();
         if (measureRafRef.current) {
@@ -29172,6 +29395,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const isPrompt = req.kind === 'prompt';
     const [value, setValue] = useState(isPrompt ? String(req.value || '') : '');
     const inputRef = useRef(null);
+    // R210: 和普通对话框同一套键盘规则（自动聚焦 / Tab 不出口 / 关掉还焦点）。
+    const boxRef = NW.useDialogFocus();
 
     useEffect(() => {
       if (isPrompt && inputRef.current) {
@@ -29203,7 +29428,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { className: 'nw-modal-mask', role: 'presentation' },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': req.title || '' },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': req.title || '' },
         h('div', { className: 'nw-modal-head' }, h('h2', null, req.title || NW.t('确定'))),
         h(
           'div',

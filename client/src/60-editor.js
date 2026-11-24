@@ -5249,6 +5249,21 @@ const SEL_EMIT_MS = 120;
       const onEscSelBtn = (ev) => {
         if (ev.key === 'Escape') hideSelBtn();
       };
+      /**
+       * R210: Ctrl/Cmd+S 以前只写在 textarea 的 onKeyDown 里，于是焦点一离开
+       * 纸面（点了侧栏、点了页边签、刚打开一章还没点进去）就失灵——用户按下来
+       * 只会看到浏览器自己的「另存为」。窗口级捕获监听补上，守卫与 Ctrl+F 相同：
+       * 上面有对话框时不抢这个键，其余情况一律先存再让事件作废。
+       */
+      const onSaveShortcut = (ev) => {
+        if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+        if (String(ev.key || '').toLowerCase() !== 's') return;
+        const target = ev.target;
+        if (target && typeof target.closest === 'function' && target.closest('.nw-modal-mask')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        flushNow();
+      };
 
       // Resolve against the live DOM (the refs are set by the time effects run)
       // and bind the scroll listeners to whatever actually scrolls.
@@ -5267,6 +5282,7 @@ const SEL_EMIT_MS = 120;
       document.addEventListener('mousedown', onPointerDown);
       // R30: Ctrl/Cmd+F works from anywhere on the surface, not just the textarea.
       window.addEventListener('keydown', onFindShortcut, true);
+      window.addEventListener('keydown', onSaveShortcut, true);
       window.addEventListener('keydown', onEscSelBtn, true);
 
       let observer = null;
@@ -5329,6 +5345,7 @@ const SEL_EMIT_MS = 120;
         document.removeEventListener('mouseup', onMouseUp);
         document.removeEventListener('mousedown', onPointerDown);
         window.removeEventListener('keydown', onFindShortcut, true);
+        window.removeEventListener('keydown', onSaveShortcut, true);
         window.removeEventListener('keydown', onEscSelBtn, true);
         if (observer) observer.disconnect();
         if (measureRafRef.current) {

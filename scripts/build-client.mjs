@@ -210,6 +210,15 @@ if (markUndo.status !== 0) {
   process.exit(1);
 }
 
+// R210: 键盘用户的三条路——对话框的焦点圈、菜单的方向键、Ctrl+S 的全局兜底。
+const keys = spawnSync(process.execPath, [join(here, 'verify-keys.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (keys.status !== 0) {
+  console.error('build-client: 键盘可达 regressed（对话框不圈焦点 / 菜单走不动 / Ctrl+S 只在纸面上生效）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

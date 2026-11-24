@@ -762,7 +762,109 @@
     // 菜单锚点用触发按钮的矩形定位：菜单贴着「⋯」按钮右缘下方弹出。
     // 菜单是侧栏内的绝对定位元素（.nw-shelf 的 overflow:hidden 会裁切），
     // 所以坐标要换算成侧栏内坐标，并按侧栏尺寸夹取；下方放不下时向上翻。
-    const openMenuAt = (anchor, kind, entity) => {
+    /**
+     * R210: 菜单里的方向键步进。
+     *
+     * 菜单是 `role="menu"`，读屏器会宣称可以用方向键走——可它之前只是几颗
+     * 按钮堆在绝对定位的盒子里，键盘只能靠 Tab 一个个摸，摸到最后一个也出
+     * 不去（菜单靠 mouseleave 收起，键盘根本没有 leave）。这个函数就是上下
+     * 循环的步进：`at` 为 -1（焦点还在触发按钮上）时，↓ 落第一项、↑ 落末项。
+     */
+    function menuStep(at, dir, count) {
+      if (!count) return -1;
+      if (at < 0) return dir > 0 ? 0 : count - 1;
+      return (at + dir + count) % count;
+    }
+
+    const menuAnchorRef = React.useRef(null);
+    const menuWasOpenRef = React.useRef(false);
+
+    /** R210: 把焦点还给打开菜单的那个「⋯」。 */
+    const returnMenuFocus = () => {
+      const at = menuAnchorRef.current;
+      menuAnchorRef.current = null;
+      if (at && at.isConnected && typeof at.focus === 'function') {
+        try {
+          at.focus();
+        } catch (err) {
+          /* 触发按钮可能已经随列表重排卸掉了 */
+        }
+      }
+    };
+
+    /**
+     * R210: 两类浮层（章节菜单、侧栏「更多」）共用的键盘规则：
+     * ↑/↓ 上下循环、Home/End 跳到首尾、Esc 收起、Tab 收起后继续往下走。
+     */
+    const menuKeyNav = (ev, node, close) => {
+      const items = node ? Array.prototype.slice.call(node.querySelectorAll('[role="menuitem"]')) : [];
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement);
+      const focusAt = (i) => {
+        if (i < 0 || i >= items.length) return;
+        try {
+          items[i].focus();
+        } catch (err) {
+          /* ignore */
+        }
+      };
+      const key = ev.key;
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        ev.preventDefault();
+        focusAt(menuStep(at, key === 'ArrowDown' ? 1 : -1, items.length));
+        return;
+      }
+      if (key === 'Home' || key === 'End') {
+        ev.preventDefault();
+        focusAt(key === 'Home' ? 0 : items.length - 1);
+        return;
+      }
+      if (key === 'Escape' || key === 'Esc') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        return;
+      }
+      if (key === 'Tab') {
+        // 菜单不是 Tab 的落脚点：先收起，让这次 Tab 落到后面的控件上。
+        close();
+      }
+    };
+
+    const onMenuKeyDown = (ev) => {
+      if (!menu) return;
+      menuKeyNav(ev, menuRef.current, () => {
+        api.closeMenu();
+        returnMenuFocus();
+      });
+    };
+
+    const onToolMenuKeyDown = (ev) => {
+      menuKeyNav(ev, toolMenuRef.current, () => setToolMenu(null));
+    };
+
+    React.useEffect(() => {
+      if (!menu) {
+        menuWasOpenRef.current = false;
+        return;
+      }
+      const opened = !menuWasOpenRef.current;
+      menuWasOpenRef.current = true;
+      // 只有键盘打开的菜单才搬焦点：鼠标悬停弹出的菜单去抢焦点，会让正在
+      // 写字的人莫名其妙地丢掉光标。
+      if (!opened || !menu.fromKey) return;
+      const node = menuRef.current;
+      const first = node && node.querySelector('[role="menuitem"]');
+      if (first) {
+        try {
+          first.focus();
+        } catch (err) {
+          /* ignore */
+        }
+      }
+    }, [menu]);
+
+    const openMenuAt = (anchor, kind, entity, fromKey) => {
       if (!entity || entity.id == null) return;
       const hostRect = rectOf(shelfRef.current);
       const rect = anchor ? rectOf(anchor) : null;
@@ -784,7 +886,8 @@
       }
       cancelMenuOpen();
       cancelMenuClose();
-      setMenu({ kind, id: entity.id, entity, x, y });
+      menuAnchorRef.current = anchor || null;
+      setMenu({ kind, id: entity.id, entity, x, y, fromKey: !!fromKey });
     };
     const cancelMenuOpen = () => {
       if (menuOpenTimerRef.current) {
@@ -818,7 +921,8 @@
     api.openMenuAt = openMenuAt;
     api.openMenu = (ev, kind, entity) => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      openMenuAt(ev && ev.currentTarget, kind, entity);
+      // detail === 0 是键盘点出来的（Enter / 空格），只有这种开局才搬焦点。
+      openMenuAt(ev && ev.currentTarget, kind, entity, !!(ev && ev.detail === 0));
     };
     api.cancelMenuClose = cancelMenuClose;
     api.cancelMenuOpen = cancelMenuOpen;
@@ -1560,6 +1664,8 @@
           'aria-label': title,
           style: { left: menu.x + 'px', top: menu.y + 'px' },
           onClick: (ev) => ev.stopPropagation(),
+          // R210: 方向键 / Home / End / Esc / Tab 都在这里收尾。
+          onKeyDown: onMenuKeyDown,
           onMouseEnter: () => {
             api.cancelMenuOpen();
             api.cancelMenuClose();
@@ -1729,7 +1835,7 @@
               toolMenu === 'top'
                 ? h(
                     'div',
-                    { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-top', role: 'menu', 'aria-label': tr('更多操作') },
+                    { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-top', role: 'menu', 'aria-label': tr('更多操作'), onKeyDown: onToolMenuKeyDown },
                     toolItem('immersive', tr('沉浸模式'), () => {
                       if (typeof P.onImmersive === 'function') P.onImmersive();
                     }),
@@ -1814,7 +1920,7 @@
             toolMenu === 'foot'
               ? h(
                   'div',
-                  { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-foot', role: 'menu', 'aria-label': tr('更多操作') },
+                  { ref: toolMenuRef, className: 'nw-shelf-toolmenu is-foot', role: 'menu', 'aria-label': tr('更多操作'), onKeyDown: onToolMenuKeyDown },
                   toolItem('book', tr('新建小说'), () => {
                     if (typeof P.onCreateNovel === 'function') P.onCreateNovel();
                   }),
