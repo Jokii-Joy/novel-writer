@@ -219,6 +219,15 @@ if (keys.status !== 0) {
   process.exit(1);
 }
 
+// R211: 目录、页内字号、位置不再按页记。
+const readNav = spawnSync(process.execPath, [join(here, 'verify-read-nav.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (readNav.status !== 0) {
+  console.error('build-client: 阅读页导航 regressed（目录跳错页 / 字号写进了设置 / 位置又按页号存了）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

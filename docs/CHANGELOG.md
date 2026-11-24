@@ -1,5 +1,15 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百一十一轮（R211）**读书时能翻目录、能就地把字放大；下次回来还停在那一句话上**：
+  - 用户原话：「全做。」——承接那份清单的第 4 件：阅读页补目录、补页内字号，位置不再按页号记。
+  - **目录**：以前想换一章只有两条路——回到写作页在侧栏点，或者从书封面一路翻过去。现在顶栏有「目录」，浮层列出全书章节，当前这一章用强调色标出来，点一下就落到那一栏。行来自 `measure()` 量出来的 `layout.starts`（每章从第几栏开始，R183 建的那张表），不是按序号乘出来的——所以栏宽变了、某章在栏中间开头，也对得上。占位标题（「新章节」）退回成章节标题，再退回「未命名章节」；空书有一句「还没有章节」。目录开在工具条右侧（`right:0`），长标题自己收成省略号，页码右缘对齐。
+  - 目录开着时 **Esc 先收目录**：捕获阶段 `stopPropagation()`，不让一次 Esc 把整本书关掉（以前 Esc 直接退出阅读页）。
+  - **页内字号**：设置页里的字号是「写作时」的正文大小，读书的人只是想临时看大一点，跑到设置里改两遍太远——更糟的是，那个值同时管着编辑器。现在顶栏有 A−／A+，写的是**只属于阅读页**的覆盖值 `nw.read.font`（14–34，撞到上下限就禁用按钮），`settings.fontSize` 一个字都没动。`stepFontSize()` 是纯函数，上下限与「没设过就从 20 起」都在这里。
+  - **位置改存「章 + 章内第几个字」**：以前存页号（`nw-read-page-v1`）。页号只在当时的字号与栏宽下成立：把字号从 20 调到 24，页数就变了，原来的第 12 页落到别的段落上，读者回来发现书跳了。现在翻页时用 `document.caretRangeFromPoint()` 取纸上第一行的字，交给 `offsetIn()` 换成「章 id + 章内偏移」，写进新键 `nw-read-at-v1`；开场定位优先 `startAt`（`pageOfOffsetAt()` 量出这一章里那段话落在第几栏），页号退成后备。旧的两个键继续读，升级前的记录不会丢。
+  - **探针（真 Chrome 157，只摆顶栏与目录）**：`.probe/read-nav.html` 量到目录框 300×271、8 行各 31px、`pageRight` 全部 1249（页码一列对齐）、长标题 `scrollWidth > clientWidth` 收成省略号、当前行颜色 `rgb(138,106,58)` 与其余行 `rgb(43,38,32)` 区分开、A+ 在下限处 `disabled` 且 `opacity .42`、目录按钮的背景是强调色 10%。截图 `.probe/read-nav.png`。
+  - **回归护栏**：新增 `scripts/verify-read-nav.mjs`（13 项）并接进 `build-client` 的 gate——静态查目录框的限高/可滚/省略号、字号按钮的禁用态、`READ_FONT_*` 常量、`fontPref` 覆盖值（并断言 `changeFont` 不碰 `onReadSetting`）、目录行来自 `layout.starts`、`jumpToChapter` 走 `scrollToPage(hit.page)`、Esc 的捕获与 `stopPropagation`、`caretRangeFromPoint` → `offsetIn` → `onProgress` 这条链路、`startAt` 优先于 `startPage` 且 `measure` 依赖里有 `startAt`、上层 `READ_AT_KEY`/`readLastAtOf`/`rememberReadAt` 三件套与「章 id 对得上才用偏移」；再把两个纯函数 `stepFontSize` / `offsetPageOf` 从构建产物里抠出来真跑（21/19/封顶/触底/NaN 基准 20；偏移 0 / 1199 / 1200 / 4999 / 超尾 / 负值 / NaN / 空表八种输入）。
+  - 验收：`node scripts/verify-all.mjs` → **25 个检查全过，9.0s**；`node scripts/build-client.mjs` → **19 道 gate 全绿**，`client/client.js` **1,797,368 B**。
+
 - 第二百一十轮（R210）**键盘用户终于能用了：对话框圈住焦点，菜单走得动，Ctrl+S 在哪都存得住**：
   - 用户原话：「全做。」（承接那份清单的第 3 件：模态/菜单的键盘可达，顺手补 Ctrl+S 兜底。）
   - **对话框：画出来了，但不管焦点**。以前 `.nw-modal` 只是「盖在纸上的一块」，打开后焦点还留在身后的纸面里：Tab 会一路走进被蒙住的背景控件，Escape 关掉之后焦点掉回 `<body>`，键盘用户得从页面开头重新摸回来。现在 `client/src/40-ui.js` 有一套 `useDialogFocus()`（`NW.useDialogFocus`）：打开时把焦点送进框内，Tab / Shift+Tab 在框内首尾循环，关闭时把焦点还给它打开前的那个元素。

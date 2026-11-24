@@ -1222,6 +1222,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   // first chapter again, and it never blocks the reader.
   const READ_POS_KEY = 'nw-read-last-v1';
   const READ_PAGE_KEY = 'nw-read-page-v1';
+  // R211：位置记「章 + 章内第几个字」。页号只在当时的字号与栏宽下成立，读者下次
+  // 打开时只要字号变过，那个页号就指向别的段落。旧的两个键留着当后备（升级前的
+  // 记录还在，读到就接着用），新记录一律写这个。
+  const READ_AT_KEY = 'nw-read-at-v1';
   function readLastChapterOf(novelId) {
     if (novelId == null) return null;
     try {
@@ -1265,6 +1269,33 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       if (!map || typeof map !== 'object') return;
       map[String(novelId)] = Math.max(0, Math.round(Number(page)));
       window.localStorage.setItem(READ_PAGE_KEY, JSON.stringify(map));
+    } catch (err) {
+      /* storage may be unavailable; reading still works */
+    }
+  }
+  function readLastAtOf(novelId) {
+    if (novelId == null) return null;
+    try {
+      const raw = window.localStorage.getItem(READ_AT_KEY);
+      if (!raw) return null;
+      const map = JSON.parse(raw);
+      const row = map && map[String(novelId)];
+      if (!row || row.chapterId == null || !Number.isFinite(Number(row.at))) return null;
+      return { chapterId: String(row.chapterId), at: Math.max(0, Math.round(Number(row.at))) };
+    } catch (err) {
+      return null;
+    }
+  }
+  function rememberReadAt(novelId, pos) {
+    if (novelId == null || !pos || pos.chapterId == null) return;
+    const at = Number(pos.at);
+    if (!Number.isFinite(at)) return;
+    try {
+      const raw = window.localStorage.getItem(READ_AT_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      if (!map || typeof map !== 'object') return;
+      map[String(novelId)] = { chapterId: String(pos.chapterId), at: Math.max(0, Math.round(at)) };
+      window.localStorage.setItem(READ_AT_KEY, JSON.stringify(map));
     } catch (err) {
       /* storage may be unavailable; reading still works */
     }
@@ -5679,7 +5710,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // R129：目录里点的章节优先于「编辑器当前章」。
             startId: readAt,
             startPage: readPageAt,
+            // R211：本书记下来的字符位置只在本章对上时才用——从目录点「读这一章」
+            // 时不该把上次停的那一章的偏移硬塞进来。
+            startAt: (() => {
+              const pos = readLastAtOf(activeNovelId);
+              if (!pos) return null;
+              const want = readAt == null ? (chapter ? String(chapter.id) : '') : String(readAt);
+              return want && pos.chapterId === want ? pos.at : null;
+            })(),
             onPageChange: (page) => rememberReadPage(activeNovelId, page),
+            // R211：新记录走字符偏移。页号也继续写，旧版本回退时还能用。
+            onProgress: (pos) => rememberReadAt(activeNovelId, pos),
             // The editor buffer can be ahead of the last autosave, so the open
             // chapter is read from the live text, not from the stored row.
             currentText: getEditorText(),

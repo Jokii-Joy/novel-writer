@@ -264,6 +264,32 @@
   border-color:color-mix(in srgb, var(--nw-accent) 34%, transparent);
 }
 .nw-read-bar-btn[data-narrow="1"]{width:22px;}
+.nw-read-bar-btn:disabled{opacity:.42;cursor:default;}
+.nw-read-bar-btn:disabled:hover{color:var(--nw-read-muted);background:transparent;border-color:transparent;}
+/* R211：目录与字号的落点。目录本身是一个和朗读设置同款的浮层，挂在顶栏下面。 */
+.nw-read-navbar{position:relative;display:flex;align-items:center;gap:2px;}
+.nw-read-toc{
+  position:absolute;top:calc(100% + 8px);right:0;z-index:9;
+  width:min(300px,72vw);max-height:min(60vh,420px);overflow-y:auto;
+  padding:6px;display:flex;flex-direction:column;gap:2px;
+  background:var(--nw-read-paper);color:var(--nw-fg);
+  border:1px solid var(--nw-read-rule-soft);border-radius:var(--nw-r-control);
+  box-shadow:0 18px 40px -20px color-mix(in srgb, var(--nw-fg) 55%, transparent);
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);letter-spacing:normal;
+}
+.nw-read-toc-row{
+  display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;
+  border:0;border-radius:var(--nw-r-control);background:transparent;color:var(--nw-fg);
+  font:inherit;padding:6px 8px;cursor:pointer;
+}
+.nw-read-toc-row:hover{background:var(--nw-btn-hover);}
+.nw-read-toc-row[data-on="1"]{color:var(--nw-accent);}
+.nw-read-toc-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nw-read-toc-page{
+  flex:0 0 auto;color:var(--nw-read-muted);font-size:11px;
+  font-variant-numeric:tabular-nums;
+}
+.nw-read-toc-empty{padding:10px 8px;color:var(--nw-read-muted);}
 .nw-read-speakmenu{
   position:absolute;top:calc(100% + 8px);right:0;z-index:9;
   width:268px;padding:12px;display:flex;flex-direction:column;gap:10px;
@@ -1285,11 +1311,85 @@
     }
   }
 
+  // R211: 阅读页自己的字号。设置页里的字号是「写作时」的正文大小，读书的人常常
+  // 想临时放大一点再缩回去，跑到设置里改两遍太远。这里存的是一个只属于阅读页的
+  // 覆盖值（nw.read.font），没设过就跟着设置走——所以改它不会动编辑器。
+  const READ_FONT_KEY = 'nw.read.font';
+  const READ_FONT_MIN = 14;
+  const READ_FONT_MAX = 34;
+  function readFontPref() {
+    try {
+      const raw = Number(window.localStorage.getItem(READ_FONT_KEY));
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      return clampNum(Math.round(raw), READ_FONT_MIN, READ_FONT_MAX);
+    } catch (err) {
+      return null;
+    }
+  }
+  function writeFontPref(size) {
+    try {
+      window.localStorage.setItem(READ_FONT_KEY, String(clampNum(Math.round(Number(size) || 0), READ_FONT_MIN, READ_FONT_MAX)));
+    } catch (err) {
+      /* 隐私模式下写不进去，本次会话仍然是生效的 */
+    }
+  }
+  // 一步一级，到顶就停在顶上（按钮靠 disabled 一起灰掉，这里只是兜底）。
+  function stepFontSize(cur, dir) {
+    const base = clampNum(Math.round(Number(cur) || 20), READ_FONT_MIN, READ_FONT_MAX);
+    return clampNum(base + (dir < 0 ? -1 : 1), READ_FONT_MIN, READ_FONT_MAX);
+  }
+  // R211: 从「页号」换成「章 + 章内第几个字」。页号只在当前字号与栏宽下成立：
+  // 调大字号、换个窗口宽度，同一个页号会落到别的段落上，读者回来发现书跳了。
+  // 这里给的是反查用的纯函数——DOM 那一侧只负责量出每段的 base（data-start）
+  // 与它落在第几栏，换算全在这里做，方便验证脚本直接喂数据。
+  function offsetPageOf(marks, at) {
+    const list = Array.isArray(marks) ? marks : [];
+    if (!list.length) return null;
+    const want = Number(at);
+    if (!Number.isFinite(want)) return null;
+    let hit = null;
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i];
+      if (!row || !Number.isFinite(Number(row.base)) || !Number.isFinite(Number(row.page))) continue;
+      if (Number(row.base) <= want) hit = row;
+      else break;
+    }
+    if (!hit) {
+      const first = list[0];
+      return first && Number.isFinite(Number(first.page)) ? Math.max(0, Math.round(Number(first.page))) : null;
+    }
+    return Math.max(0, Math.round(Number(hit.page)));
+  }
+  // 反过来：给定一章的 DOM 与「章内第几个字」，量出它落在第几栏。段落被分栏切开时
+  // offsetLeft 仍是它第一片的位置，正好是「这段话从哪一栏开始」，也就是读者要找的那一栏。
+  function pageOfOffsetAt(section, at, step) {
+    if (!section || !(step > 0)) return null;
+    let paras = null;
+    try {
+      paras = section.querySelectorAll('p[data-start]');
+    } catch (err) {
+      return null;
+    }
+    if (!paras || !paras.length) return null;
+    const want = Number(at);
+    let pick = null;
+    for (let i = 0; i < paras.length; i += 1) {
+      const base = Number(paras[i].getAttribute('data-start')) || 0;
+      if (!Number.isFinite(want) || base <= want) pick = paras[i];
+      else break;
+    }
+    if (!pick) pick = paras[0];
+    return Math.max(0, Math.round((pick.offsetLeft || 0) / step));
+  }
+
   NW.ReadView = function ReadView(props) {
     const p = props || {};
     const settings = p.settings || {};
 
-    const fontSize = clampNum(numOf(settings.fontSize, 20), 11, 42);
+    const bookFont = clampNum(numOf(settings.fontSize, 20), 11, 42);
+    // R211: 阅读页内的字号按钮写的是这里，不是 settings —— 见 readFontPref()。
+    const [fontPref, setFontPref] = React.useState(readFontPref);
+    const fontSize = fontPref == null ? bookFont : clampNum(fontPref, 11, 42);
     const lineHeight = clampNum(numOf(settings.lineHeight, 2), 1.1, 3.4);
     // R125: 一页正文分几栏。1 = 单栏，2 = 双栏；测量时还会被「一栏至少 22
     // 个字」这条底线再压回去，所以这个值只是偏好，不是命令。
@@ -1315,6 +1415,11 @@
       p.startPage == null || !Number.isFinite(Number(p.startPage))
         ? null
         : Math.max(0, Math.round(Number(p.startPage)));
+    // R211：比页号更稳的落点——「章内第几个字」。有它就先按字找栏，页号退为后备。
+    const startAt =
+      p.startAt == null || !Number.isFinite(Number(p.startAt))
+        ? null
+        : Math.max(0, Math.round(Number(p.startAt)));
     const currentText = typeof p.currentText === 'string' ? p.currentText : null;
     // 这两个数组每次渲染都会被重建，而「翻页」恰好就是一次渲染。正文的 useMemo
     // 靠它们的**引用**判断要不要把整本书重新拆段——不缓存的话，按一下方向键
@@ -2015,6 +2120,8 @@
     const [speaking, setSpeaking] = React.useState(false);
     const [speakError, setSpeakError] = React.useState('');
     const [speakMenu, setSpeakMenu] = React.useState(false);
+    // R211: 目录抽屉。只在读者按「目录」时展开，翻页与朗读都不碰它。
+    const [tocOpen, setTocOpen] = React.useState(false);
     const [speakVoices, setSpeakVoices] = React.useState([]);
     const [speakRate, setSpeakRate] = React.useState(() => {
       const raw = Number(readSpeakPref('rate'));
@@ -3086,7 +3193,12 @@
         // the old heading-based jump opened at page one for 新章节.
         const chapterStart = starts.find((entry) => entry.id === startId);
         let start = chapterStart ? chapterStart.page : 0;
-        if (startPage != null) {
+        // R211: 字符偏移优先。它是唯一一个换字号、换栏宽之后仍然指向同一句话的
+        // 坐标，页号只是它量不出来时的后备。
+        const viaChar = startAt == null ? null : pageOfOffsetAt(marksRef.current[startId], startAt, step);
+        if (viaChar != null) {
+          start = viaChar;
+        } else if (startPage != null) {
           start = startPage;
         } else if (!chapterStart) {
           const mark = marksRef.current[startId];
@@ -3130,7 +3242,7 @@
       }
       // lineHeight 不进 `--nw-read-col` 的算法，但它决定一栏能装多少行：
       // 行高变了 scrollWidth 就变，不重算 total 会把页码停在旧的总页数上。
-    }, [fontSize, lineHeight, readColumns, currentId, startId, startPage, chapters, abortTurn]);
+    }, [fontSize, lineHeight, readColumns, currentId, startId, startPage, startAt, chapters, abortTurn]);
 
     React.useLayoutEffect(() => {
       measure();
@@ -3589,6 +3701,92 @@
       }
     }, [chapterAtPage]);
 
+    // R211: 目录。starts 是 measure() 量出来的那张表（每章从第几栏开始），目录
+    // 直接用它，不必再向正文要一次位置；占位标题（「新章节」）空着，退回到
+    // chapters 里的标题，最后才写「未命名章节」。
+    const tocRows = React.useMemo(() => {
+      const starts = layout.starts || [];
+      const byId = {};
+      for (let i = 0; i < chapters.length; i += 1) byId[String(chapters[i].id)] = chapters[i];
+      const rows = [];
+      for (let i = 0; i < starts.length; i += 1) {
+        const entry = starts[i];
+        const row = byId[String(entry.id)] || {};
+        const title = String(entry.title || '').trim() || String(row.title || '').trim();
+        rows.push({
+          id: String(entry.id),
+          page: entry.page,
+          title: title || NW.t('未命名章节'),
+          current: String(entry.id) === chapterAtPage,
+        });
+      }
+      return rows;
+    }, [layout.starts, chapters, chapterAtPage]);
+
+    const jumpToChapter = React.useCallback((id) => {
+      const starts = layout.starts || [];
+      let hit = null;
+      for (let i = 0; i < starts.length; i += 1) {
+        if (String(starts[i].id) === String(id)) { hit = starts[i]; break; }
+      }
+      setTocOpen(false);
+      if (!hit) return;
+      scrollToPage(hit.page);
+    }, [layout.starts, scrollToPage]);
+
+    // R211: 阅读页内的字号。改的是只属于阅读页的那个覆盖值，设置页里的字号不动。
+    const changeFont = React.useCallback((dir) => {
+      setFontPref((cur) => {
+        const base = cur == null ? fontSize : cur;
+        const next = stepFontSize(base, dir);
+        writeFontPref(next);
+        return next;
+      });
+    }, [fontSize]);
+
+    // 目录开着的时候，Esc 先收目录——别让一次 Esc 把整本书关掉。
+    React.useEffect(() => {
+      if (!tocOpen) return undefined;
+      const onKey = (ev) => {
+        if (!ev || ev.key !== 'Escape') return;
+        ev.stopPropagation();
+        setTocOpen(false);
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
+    }, [tocOpen]);
+
+    // R211: 记位置不再记页号。页号只在当前字号与栏宽下成立，调一次字号就错位；
+    // 这里改记「章 + 章内第几个字」，字号变了也能找回同一句话。字符位置从纸上
+    // 第一行的字反推：caretRangeFromPoint 拿到的节点交给 offsetIn，拿到 base 加
+    // 偏移。标题行不是段落，所以往下试几个高度，取第一个落在段落里的点。
+    const readPosRef = React.useRef({ chapterId: '', at: -1 });
+    const onProgressRef = React.useRef(p.onProgress);
+    React.useEffect(() => {
+      onProgressRef.current = p.onProgress;
+    }, [p.onProgress]);
+    React.useEffect(() => {
+      if (!jumpedRef.current) return;
+      const flow = flowRef.current;
+      if (!flow) return;
+      let pos = null;
+      const rect = flow.getBoundingClientRect();
+      for (let dy = 12; dy <= 120 && !pos; dy += 18) {
+        const caret = typeof document.caretRangeFromPoint === 'function'
+          ? document.caretRangeFromPoint(rect.left + 6, rect.top + dy)
+          : null;
+        if (!caret || !caret.startContainer) continue;
+        pos = offsetIn(caret.startContainer, caret.startOffset);
+      }
+      if (!pos || !pos.chapterId) return;
+      const prev = readPosRef.current;
+      if (prev.chapterId === pos.chapterId && prev.at === pos.at) return;
+      readPosRef.current = { chapterId: pos.chapterId, at: pos.at };
+      if (typeof onProgressRef.current === 'function') {
+        onProgressRef.current({ chapterId: pos.chapterId, at: pos.at });
+      }
+    }, [page, layout.starts]);
+
     // R183: remember the page too, not just the chapter. A long chapter that
     // spans several spreads would otherwise always reopen at its first page.
     const onPageChangeRef = React.useRef(p.onPageChange);
@@ -4040,6 +4238,74 @@
         'div',
         { className: 'nw-read-bar' },
         h('span', { className: 'nw-read-bar-name' }, novelTitle || NW.t('读一遍')),
+        // R211：目录与字号。放在朗读开关左边，不必为了换一章翻几十页，也不必为了
+        // 看清一个字跑去设置里改两遍。两个按钮都是「只影响这页书」的开关。
+        h(
+          'div',
+          { className: 'nw-read-navbar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-read-bar-btn',
+              'data-on': tocOpen ? '1' : '0',
+              'aria-expanded': tocOpen ? 'true' : 'false',
+              'aria-label': NW.t('目录'),
+              title: NW.t('目录'),
+              onClick: () => setTocOpen((v) => !v),
+            },
+            NW.t('目录'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-read-bar-btn',
+              'data-narrow': '1',
+              'aria-label': NW.t('字号变小'),
+              title: NW.t('字号变小'),
+              disabled: fontSize <= READ_FONT_MIN,
+              onClick: () => changeFont(-1),
+            },
+            'A−',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-read-bar-btn',
+              'data-narrow': '1',
+              'aria-label': NW.t('字号变大'),
+              title: NW.t('字号变大'),
+              disabled: fontSize >= READ_FONT_MAX,
+              onClick: () => changeFont(1),
+            },
+            'A+',
+          ),
+          tocOpen
+            ? h(
+                'div',
+                { className: 'nw-read-toc', role: 'dialog', 'aria-label': NW.t('目录') },
+                tocRows.length
+                  ? tocRows.map((row) =>
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          key: row.id,
+                          className: 'nw-read-toc-row',
+                          'data-on': row.current ? '1' : '0',
+                          'aria-current': row.current ? 'true' : 'false',
+                          onClick: () => jumpToChapter(row.id),
+                        },
+                        h('span', { className: 'nw-read-toc-title' }, row.title),
+                        h('span', { className: 'nw-read-toc-page' }, String(row.page + 1)),
+                      ),
+                    )
+                  : h('div', { className: 'nw-read-toc-empty' }, NW.t('还没有章节')),
+              )
+            : null,
+        ),
         // R130：念给我听。一只手就能按到：左边喇叭是开关，右边小三角是设置。
         h(
           'div',
