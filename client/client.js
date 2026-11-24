@@ -17966,6 +17966,14 @@ const SEL_EMIT_MS = 120;
   background-color:var(--nw-read-flip);
   background-image:
     var(--nw-texture, none),
+    /* R216：纸被掀起时朝光的那面会鼓出一条高光——光从自由边那侧溜过来，越往
+       自由边越亮。这条高光的位置跟着 --nw-curl 走：贴平时落在纸中间，掀到
+       直角时退到贴折痕的一侧；停着不动的高光是「印上去的」，跟着角度走的才
+       像纸面在转。 */
+    radial-gradient(70% 124% at calc(100% - var(--nw-curl, 0) * 72%) 50%,
+      color-mix(in srgb, #fff 22%, transparent) 0,
+      color-mix(in srgb, #fff 7%, transparent) 46%,
+      transparent 68%),
     radial-gradient(90% 62% at 50% 46%,
       color-mix(in srgb, #fff 5%, transparent) 0,
       transparent 72%);

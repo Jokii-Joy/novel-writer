@@ -87,6 +87,9 @@ ok('the two faces bend the same way', /rotateZ\(calc\(var\(--nw-curl, 0\) \* var
 ok('poseFlip feeds the bend', /setProperty\('--nw-curl', swing\.toFixed\(3\)\)/.test(code));
 ok('the bend is mirrored for the other direction', /setProperty\('--nw-curl-side', side < 0 \? '-1' : '1'\)/.test(code));
 ok('a turn is slow enough to read', /Math\.round\(780 \* \(span \/ 180\)\)/.test(code));
+// R216：鼓起来的那条高光要跟着 --nw-curl 走。停着不动的高光是印上去的，
+// 跟着角度走的才像纸面在转。
+ok('the highlight travels with the bend', /radial-gradient\(70% 124% at calc\(100% - var\(--nw-curl, 0\) \* 72%\) 50%/.test(code));
 // R215：贴书脊的那几十像素要有两条亮带（纸往缝里弯下去，弧顶受光），
 // 少了它们，纸就是一块平板，缝只是一道灰喷雾。
 ok('the paper dips into the gutter', /linear-gradient\(to right,\s*color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?#fff 34%/.test(code));
