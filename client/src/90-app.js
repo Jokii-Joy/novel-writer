@@ -4963,15 +4963,42 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         return rest[Math.floor(Math.random() * rest.length)] || pool[0];
       };
       const current = String(settings.themeLight || '');
+      // R225: 面板关着的时候，整点/半点照样会过去。上一版只盯墙上的钟，于是重启之后
+      // 第一次换主题要等下一个整点或半点 —— 而人几乎总是在边界之后才打开面板，撞见的
+      // 永远是「刚错过」，看起来就是「设了轮换，可它从来不变」（R224 上线当天就是这么
+      // 被反馈的：16:31 重启，下一次要等到 17:00）。
+      // 现在把「上一次换主题的时刻」记在 localStorage（`nw.themeRotatedAt`）：装上的
+      // 这一刻如果距上次已经超过半小时（或从没记过），先补换一次，再接着按 :00/:30 走。
+      // 记在 localStorage 而不是 settings 里，是因为 settings 会被宿主的快照覆盖，
+      // 而这个时间戳只对这台机器的这个浏览器有意义。
+      const readRotatedAt = () => {
+        try {
+          return Number(window.localStorage.getItem('nw.themeRotatedAt')) || 0;
+        } catch (err) {
+          return 0;
+        }
+      };
+      const markRotated = () => {
+        try {
+          window.localStorage.setItem('nw.themeRotatedAt', String(Date.now()));
+        } catch (err) {
+          /* 存储不可用就当没记过，最坏是下次打开再补换一次 */
+        }
+      };
+      const rotate = () => {
+        markRotated();
+        applySettings({ themeLight: pickOne(String(settings.themeLight || current)) });
+      };
       if (!pool.includes(current)) {
-        applySettings({ themeLight: pickOne('') });
+        rotate();
+        return undefined;
+      }
+      if (Date.now() - readRotatedAt() >= THEME_ROTATE_MS) {
+        rotate();
         return undefined;
       }
       let timer = 0;
       let dueAt = 0;
-      const rotate = () => {
-        applySettings({ themeLight: pickOne(String(settings.themeLight || current)) });
-      };
       const arm = () => {
         const now = Date.now();
         dueAt = (Math.floor(now / THEME_ROTATE_MS) + 1) * THEME_ROTATE_MS;
