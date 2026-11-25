@@ -29,22 +29,6 @@
   .nw-status{gap:var(--nw-sp-3);}
 }
 
-/* ------------------------------------------------------------- bench < 940 -- */
-/* R28 ① / R30: the card sizes itself from the gutter the centred page leaves on
-   its left — that gutter is (bench - page) / 2, so it shrinks as the column gets
-   narrower. R28 used to answer that by switching to a fixed 260px floating card
-   at this tier, which is precisely what covered the first characters of every
-   line. The rule is now only about density: a narrow card gets tighter padding
-   and slightly smaller type, and its width keeps tracking the gutter. */
-@container bench (max-width: 940px){
-  /* R30: this used to force a 260px floating card, which promptly covered the
-     first characters of every line — exactly the complaint that the card must
-     not sit on the text. The width formula in 90-app.js already shrinks with
-     the gutter, so nothing needs to override it here: a narrow column simply
-     gets a narrow card that still hugs the page. */
-  .nw-notes-card{padding:var(--nw-sp-1);}
-  .nw-notes-input{padding:10px 11px;font-size:14px;}
-}
 
 /* ------------------------------------------------------------ <= 780px -- */
 @container nw (max-width: 780px){

@@ -14,14 +14,13 @@ const LS_ADVICE_OPEN = 'nw.adviceOpen';
 const LS_ADVICE_WIDTH = 'nw.adviceWidth';
 const LS_VIEW = 'nw.view';
 const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
-  const LS_NOTES_OPEN = 'nw.notesOpen';
   // R80: every localStorage key that is a preference (not the password verifier
   // and not the lock flag). These are mirrored to the host, because a host
   // reinstall can replace the whole WebView profile: the books come back from
   // the sync mirror, but the layout and the password used to be lost.
   const LS_PREF_KEYS = [
     LS_NOVEL, LS_CHAPTER, LS_WIDTH, LS_TYPE_SCALE, LS_SIDEBAR_AUTO, LS_SHELF_OPEN,
-    LS_ADVICE_OPEN, LS_ADVICE_WIDTH, LS_VIEW, LS_LAST_CHAPTER, LS_NOTES_OPEN,
+    LS_ADVICE_OPEN, LS_ADVICE_WIDTH, LS_VIEW, LS_LAST_CHAPTER,
   ];
   let prefsHydrated = false;
   let prefsPushTimer = 0;
@@ -161,18 +160,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    on screen at once, so 「这一段」 can actually be looked at while reading why. */
 .nw-bench{
   display:flex;flex:1 1 auto;min-height:0;min-width:0;position:relative;
-  /* R24: the notes lane is measured against the bench, not the panel — with the
-     shelf open the bench is 272px narrower, and a lane that only checked the
-     panel width would starve the manuscript exactly when the tree is visible. */
   container-type:inline-size;container-name:bench;
 }
 .nw-bench-paper{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;position:relative;}
-/* R28 ①: the reserved lane is gone. R24/R27 carved 348px out of the manuscript by
-   padding the surface, which narrowed the page and pushed the prose right the
-   moment the card opened — the exact two things the writer asked us to stop
-   doing. The card now lives inside the margin the centred page already leaves on
-   its left, and its width is that margin (see .nw-notes below), so opening a
-   note changes nothing about the manuscript: same measure, same position. */
+
 /* R25: with the advice column open the manuscript stops growing — it pins itself
    to the page measure — and the advice column takes the rest, up to a ceiling.
    The pair is then centred as a unit, so the text and the suggestions always meet
@@ -203,14 +194,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 /* R77 (B4): 卡片进场跟着全站时长，不再「啪」地出现。key 是条目 id，所以重绘
    不会重播，只有真的新增一张卡时才播一次。 */
 .nw-adv{animation:nw-fade-in var(--nw-dur) var(--nw-ease,ease) both;}
-/* R28 ①: the note card no longer takes a lane, so this branch is gone. With the
-   advice column open the paper is pinned to the page measure and centred as a
-   pair — the card simply rides along inside that paper's left margin. */
-/* …except there is no margin left at that point: the paper is page + 32px, so
-   the gutter is 16px. Rather than let a 40px sliver pretend to be a panel, the
-   card steps aside while the advice column is open — the advice column is a
-   review mode, and closing it brings the notes straight back. */
-.nw-bench[data-advice="1"] .nw-notes{display:none;}
 .nw-suggest{
   position:relative;
   flex:0 0 auto;display:flex;flex-direction:column;min-height:0;
@@ -1060,117 +1043,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   .nw-dock-fabicon{transition:none;}
 }
 
-/* 灵感便签 (R13). R11 把它做成一整页纸：一展开就把正文顶掉，用户说「不用分窗口
-   了，悬浮在编辑器上」，又说「看着好瘦长」—— 那是 196px 宽 × 整屏高 的结果。
-   现在是一张 420×最多 320 的悬浮卡片，钉在写作列**左上角**：写作时一直看得见正文，
-   关掉只留一枚小圆钮。整块不参与 .nw-main 的布局，所以永远不会把正文挤窄。 */
-/* R24: 挪到左边。用户说「左侧没东西」—— 右边挤着修改建议栏和浮动坞，左边那片
-   只有三个 28px 的角落按钮。放在 left:14px 还顺手解决了和查找栏的争位：查找栏
-   占的是 top:10px right:14px，两者现在各占一角，谁都不用压谁。
-   R28/R30: 早期版本让 .nw-bench-paper 用 padding-left 让出一条 348px 的车道，
-   结果是卡片开着的瞬间纸面被挤窄、正文整体右移 —— 用户明确说不要这样。现在
-   卡片是绝对定位的浮层，宽度直接取纸面左侧那段空白，纸面的宽度和位置都不依赖它。 */
-.nw-notes{
-  position:absolute;z-index:var(--nw-z-float);top:52px;left:14px;
-  display:flex;flex-direction:column;align-items:flex-start;gap:var(--nw-sp-1);
-  /* R30 ③: the width is exactly the empty margin beside the centred page, minus
-     the 14px card offset and an 8px gap. That margin holds no glyph and no part
-     of the paper, so the card sits *beside* the writing area instead of on it,
-     and the page keeps both its measure and its position — nothing is pushed
-     right, because this element is absolutely positioned and takes no space in
-     the flex row.
-     .nw-notes is absolutely positioned, so a percentage width alone is circular
-     (it collapsed to 200px once) — the calc resolves against the paper box,
-     which has a definite width. On a narrow panel the gutter shrinks to nothing
-     and 98b-responsive drops the card to a compact corner overlay instead. */
-  width:clamp(0px, calc((100% - min(var(--nw-page, 760px), 100%)) / 2 - 22px), 340px);
-  min-width:0;
-  pointer-events:none;
-}
-.nw-notes > *{pointer-events:auto;}
-.nw-notes-tab{
-  display:inline-flex;align-items:center;gap:var(--nw-sp-0);
-  height:32px;padding:0 11px;border-radius:var(--nw-r-pill);
-  /* R21: same story as the dock — host aliases plus a black shadow meant the
-     tab ignored the reading theme entirely (a white pill floating on night).
-     It now uses the palette's own panel/line/ink. */
-  border:1px solid var(--nw-line-strong);
-  background:var(--nw-panel);
-  color:var(--nw-fg-soft);
-  font-size:13px;cursor:pointer;opacity:.62;
-  box-shadow:var(--nw-shadow-1);
-  transition:opacity var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             transform var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             border-color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
-}
-.nw-notes-tab:hover,.nw-notes-tab:focus-visible{opacity:1;transform:translateY(-1px);border-color:var(--dsw-alias-border-l2);}
-/* R27 ②: the tab used to fade to nothing once the card opened, which left the
-   card with no visible way to close it — the only affordance was a hover-only
-   button in the corner. The tab now stays as the collapse handle and sits just
-   above the card, so "click to fold it away" is always reachable. */
-.nw-notes-tab[aria-expanded="true"]{opacity:.72;}
-.nw-notes-tab[aria-expanded="true"]:hover,
-.nw-notes-tab[aria-expanded="true"]:focus-visible{opacity:1;}
-.nw-notes-tab:focus-visible{opacity:1;}
-.nw-notes-tabicon{display:inline-flex;align-items:center;justify-content:center;}
-.nw-notes-tabtxt{white-space:nowrap;}
-/* The card: paper, one hairline, one soft shadow. Deliberately not a full-bleed
-   sheet — it floats, so it must read as an object placed *on* the manuscript.
-   R16 ④: no header strip and no footer strip — the card is just paper and a
-   textarea. The state word and the close button float over the top-right corner
-   instead, so the note gets the whole card. */
-.nw-notes-card{
-  position:relative;
-  /* R21: fills .nw-notes, which now carries the 420px ceiling. */
-  width:100%;
-  /* R14 ③: the card grows with the note instead of showing a fixed window —
-     the textarea drives its own height, the card only caps how far it may go. */
-  max-height:min(560px,calc(100vh - 200px));
-  display:flex;flex-direction:column;min-height:0;
-  border-radius:var(--nw-r-card);
-  /* R21: host alias → palette token, so the card belongs to the reading theme. */
-  border:1px solid var(--nw-line-strong);
-  background:var(--nw-panel);
-  box-shadow:var(--nw-shadow-3);
-  overflow:hidden;
-  animation:nw-notes-in var(--nw-dur) var(--nw-ease,ease);
-}
-@keyframes nw-notes-in{
-  from{opacity:0;transform:translateY(-6px) scale(.985);}
-  to{opacity:1;transform:none;}
-}
-/* Floating corner: state word + close. Fades in on hover/focus so it never
-   competes with the text, but stays reachable for keyboard users. */
-.nw-notes-tools{
-  position:absolute;top:6px;right:6px;z-index:var(--nw-z-base);
-  display:inline-flex;align-items:center;gap:4px;
-  padding:2px 4px 2px 8px;border-radius:var(--nw-r-pill);
-  background:color-mix(in srgb, var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base)) 88%, transparent);
-  opacity:0;transition:opacity var(--nw-dur) ease;
-}
-.nw-notes-card:hover .nw-notes-tools,
-.nw-notes-card:focus-within .nw-notes-tools{opacity:1;}
-.nw-notes-state{font-size:var(--nw-fs-tiny);color:var(--dsw-alias-label-secondary);white-space:nowrap;opacity:.85;}
-.nw-notes-input{
-  flex:1 1 auto;width:100%;min-height:96px;box-sizing:border-box;
-  border:none;outline:none;resize:none;background:transparent;
-  color:var(--dsw-alias-label-primary);
-  /* R16 ④: right padding clears the floating corner controls on the first line. */
-  padding:12px 14px;
-  font-family:"Noto Serif SC","Source Han Serif SC","Songti SC",serif;
-  font-size:15px;line-height:1.85;
-  caret-color:var(--dsw-alias-brand-primary);
-  /* R14 ③: height is set from scrollHeight on every change (auto-grow), so the
-     textarea itself must never scroll — the card's own max-height governs. */
-  overflow:hidden;
-  transition:height var(--nw-dur) ease;
-}
-.nw-notes-input::placeholder{color:var(--dsw-alias-label-secondary);opacity:.65;}
-@media (prefers-reduced-motion: reduce){
-  .nw-notes-card{animation:none;}
-  .nw-notes-tab{transition:none;}
-  .nw-notes-tools{transition:none;}
-}
 .nw-root.nw-immersive{background:var(--dsw-alias-bg-base);}
 .nw-root.nw-immersive .nw-main{flex:1 1 auto;}
 `);
@@ -1652,16 +1524,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // 本来就在沉浸写作里的人不该被这一下赶出沉浸。
     const readImmersiveRef = useRef(false);
     /**
-     * 灵感便签 (R10): notes for the open book, plus whether the card is up.
-     * R13 turned it into a floating card anchored to the corner of the paper
-     * (see the Notes component): it never reserves a lane, never covers the
-     * line being typed, and collapses to a single round button.
-     */
-    const [notesOpen, setNotesOpen] = useState(() => lsGet(LS_NOTES_OPEN) === '1');
-    const [notes, setNotes] = useState([]);
-    /** R14 ③: the open chapter's note, kept here so the card can render at once. */
-    const [noteText, setNoteText] = useState('');
-    /**
      * Which screen the main column shows. R5 opens on the welcome screen —
      * picking a chapter (or 继续写作) switches to the editor. The editor stays
      * mounted only while `view === 'write'`, so returning home flushes the buffer
@@ -2080,9 +1942,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       lsSet(LS_SHELF_OPEN, shelfOpen ? '1' : '0');
     }, [shelfOpen]);
     useEffect(() => {
-      lsSet(LS_NOTES_OPEN, notesOpen ? '1' : '0');
-    }, [notesOpen]);
-    useEffect(() => {
       lsSet(LS_ADVICE_OPEN, adviceOpen ? '1' : '0');
       // R83: the column owns the right lane; a floating dock on top of it both
       // covers suggestions and steals the close click. Whatever opened the
@@ -2303,61 +2162,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       refreshLibrary();
     }, [ready, locked, refreshLibrary]);
 
-    /**
-     * 灵感便签 (R10, reworked in R14 ③): the card now belongs to the open
-     * chapter. `noteText` keeps the chapter's own draft, so switching chapters
-     * shows a different card instead of one growing blob for the whole book.
-     */
-    const refreshNotes = useCallback(async () => {
-      try {
-        const activeId = (chapterRef.current && chapterRef.current.id) || '';
-        const rows = await NW.db.listNotes(activeNovelId || '', activeId);
-        if (!aliveRef.current) return;
-        const list = Array.isArray(rows) ? rows : [];
-        setNotes(list);
-        setNoteText(list.length > 0 ? String(list[0].text || '') : '');
-      } catch (err) {
-        if (aliveRef.current) {
-          setNotes([]);
-          setNoteText('');
-        }
-      }
-    }, [activeNovelId]);
-
-    useEffect(() => {
-      if (!ready || locked) return;
-      refreshNotes();
-      // R14 ③: notes follow the chapter, so switching chapters must reload the
-      // card. Keyed on the id (not the object) so a save that returns a new
-      // chapter object with the same id does not blank the card mid-typing.
-    }, [ready, locked, refreshNotes, chapter && chapter.id]);
-
-    /**
-     * R14 ③: the note card autosaves on every keystroke (debounced), so there is
-     * no 保存 step any more. One row per chapter — the text is replaced, not
-     * appended, and clearing the box deletes the row.
-     */
-    const saveNotes = useCallback(
-      async (text, chapterId) => {
-        try {
-          // R14 ③: the caller passes the chapter the text was typed in. Reading
-          // it from `chapterRef` here would file the last keystrokes of chapter
-          // A under chapter B when the user switches before the debounce fires.
-          const targetId = chapterId != null ? String(chapterId) : (chapterRef.current && chapterRef.current.id) || '';
-          if (!targetId) return;
-          await NW.db.saveChapterNote({
-            novelId: activeNovelId || '',
-            chapterId: targetId,
-            text: String(text == null ? '' : text),
-          });
-          // Only refresh the card if we are still looking at that chapter.
-          if ((chapterRef.current && String(chapterRef.current.id)) === targetId) await refreshNotes();
-        } catch (err) {
-          pushToast('保存灵感失败', 'err');
-        }
-      },
-      [activeNovelId, refreshNotes, pushToast],
-    );
 
     /**
      * Write the whole library into the chosen folder. The host writes
@@ -2527,8 +2331,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           novels: payload,
           chapters: snapshot.chapters || [],
           settings: snapshot.settings || {},
-          // R31 ③: the same snapshot restores chapters and notes together.
-          notes: snapshot.notes || [],
           // R34: 投稿记录 travel with the book too. Statuses live on the host in
           // submissions.json, so they are read fresh here rather than trusted
           // from React state (a status changed in 投稿管理 may not have landed in
@@ -2586,18 +2388,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const chapterPart = chapters
         .map((row) => [row && row.id, row && row.updatedAt, row && row.wordCount].join(':'))
         .join(',');
-      // R81: notes and submission statuses ride in the same snapshot (R78/R79),
-      // but the signature ignored them, so "only edited a note" never rang the
-      // bell and the folder kept an older copy. Both are small.
-      const notePart = notes.map((row) => [row && row.id, row && row.updatedAt].join(':')).join(',');
+      // R81/R220: the submission log rides in the same snapshot (R78/R79), and the
+      // signature has to include it or a status-only change never rings the bell
+      // and the folder keeps an older copy.
       const submissionPart = submissions
         .map((row) => [row && row.id, row && (row.status || row.updatedAt || row.at)].join(':'))
         .join(',');
       return (
-        novelPart + '|' + chapterPart + '|' + notePart + '|' + submissionPart
+        novelPart + '|' + chapterPart + '|' + submissionPart
         + '|' + String(settings.libraryEncrypt === true)
       );
-    }, [novels, chapters, notes, submissions, settings.libraryEncrypt, library.dir, library.mirror]);
+    }, [novels, chapters, submissions, settings.libraryEncrypt, library.dir, library.mirror]);
 
     useEffect(() => {
       if (!ready || locked || !autosaveSignature) return undefined;
@@ -2618,15 +2419,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const seen = mirrorSeenRef.current;
         const encryptNow = settings.libraryEncrypt === true;
         const encryptChanged = mirrorEncryptRef.current !== encryptNow;
-        // R81: notes / submissions are part of the snapshot but not of any book,
-        // so they need their own signal. When only they move, `changed` is an
-        // empty array and the host rewrites the snapshot without touching a docx.
-        const noteSig = notes.map((row) => [row && row.id, row && row.updatedAt].join(':')).join(',');
+        // R81: the submission log is part of the snapshot but not of any book, so
+        // it needs its own signal. When only it moves, `changed` is an empty array
+        // and the host rewrites the snapshot without touching a docx.
         const submissionSig = submissions
           .map((row) => [row && row.id, row && (row.status || row.updatedAt || row.at)].join(':'))
           .join(',');
         const metaRef = mirrorMetaRef.current;
-        const metaChanged = metaRef.note !== noteSig || metaRef.submission !== submissionSig;
+        const metaChanged = metaRef.submission !== submissionSig;
         let changed = null;
         if (seen.size > 0 && !encryptChanged) {
           // R82: do not fall back to "rewrite every book" when the count changes.
@@ -2650,12 +2450,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             if (!ok) return;
             mirrorSeenRef.current = next;
             mirrorEncryptRef.current = encryptNow;
-            mirrorMetaRef.current = { note: noteSig, submission: submissionSig };
+            mirrorMetaRef.current = { submission: submissionSig };
           });
         }
       }, 1200);
       return () => window.clearTimeout(timer);
-    }, [ready, locked, autosaveSignature, mirrorLibrary, novels, chapters, notes, submissions, settings.libraryEncrypt]);
+    }, [ready, locked, autosaveSignature, mirrorLibrary, novels, chapters, submissions, settings.libraryEncrypt]);
 
     /**
      * R34 ④: hand the library to the host's sync mirror.
@@ -5230,9 +5030,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // the floating FAB: a permanent strip would defeat "pure canvas".
           compact: narrow && !immersive,
           shelfOpen: shelfOpen,
-          notesOpen: notesOpen,
           onShelf: () => setShelfOpen(true),
-          onNotes: () => setNotesOpen((v) => !v),
           onHome: () => setView('home'),
           onLock: doLock,
           chapter: chapter,
@@ -5499,13 +5297,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                     // of the other.
                     // R114: 选中改写窗口同理，沉浸模式里也要能并排看原文。
                     'data-selwin': selAdvice ? '1' : '0',
-                    // R43 ③: the bench's idea of the page measure has to match
-                    // what the editor actually lays out. Immersive mode raises
-                    // --nw-width to at least 880px (60-editor.js:640), so feeding
-                    // the raw setting here made .nw-notes compute its width from
-                    // a margin that no longer existed — the card grew into the
-                    // text column instead of sitting beside it. Same formula the
-                    // editor uses, one source of truth.
                     'data-immersive': immersive ? '1' : '0',
                     style: {
                       '--nw-page': Math.max(
@@ -5518,10 +5309,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                     'div',
                     {
                       className: 'nw-bench-paper',
-                      // R24: reserve the left lane only while the card is actually
-                      // open — an empty strip of margin would silently narrow the
-                      // manuscript for no reason.
-                      'data-notes-lane': notesOpen && !immersive ? '1' : '0',
                     },
                     h(NW.Editor, {
                       key: String(chapter.id),
@@ -5530,10 +5317,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       // setting — that is what makes 跟随系统 actually switch.
                       settings: themeSettings,
                       immersive: immersive,
-                      // R13: the notes card floats over the paper without a
-                      // reserved lane, so the manuscript keeps its full measure
-                      // whether the card is open or closed.
-                      notesLane: false,
                       // R12 ①: the paper owns its own 首页 button; the shelf
                       // header is gone in immersive mode.
                       // R33: going home also reopens the shelf — that is where
@@ -5617,16 +5400,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       // your marks but never make one.
                       onMarkCreate: addMark,
                       registerApi: registerEditor,
-                    }),
-                    // R13: 灵感便签 floats over the paper itself, not over the
-                    // whole writing column — with the advice panel open the
-                    // card would otherwise drift on top of the suggestions.
-                    h(Notes, {
-                      open: notesOpen,
-                      text: noteText,
-                      chapterId: chapter.id,
-                      onToggle: () => setNotesOpen((v) => !v),
-                      onSave: saveNotes,
                     }),
                     // R180: the folio tab (and its in-place preview) belongs to
                     // the paper, not to the whole bench. As a bench sibling its
@@ -5875,7 +5648,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               // R34: the submission log lives on the host and a restore may have
               // merged statuses into it, so the home screen has to re-read it.
               await refreshHomeFeed();
-              await refreshNotes();
               const data = await loadAll();
               if (!aliveRef.current) return;
               // A restored snapshot carries the ids of the session that produced
@@ -6176,7 +5948,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             )
           : null,
         barItem('list', NW.t('目录'), p.onShelf, { active: p.shelfOpen }),
-        barItem('pencil', NW.t('灵感'), p.onNotes, { active: p.notesOpen, needsChapter: true }),
         barItem('sparkle', NW.t('建议'), p.onAdvice, { needsChapter: true }),
         barItem('book', NW.t('读一遍'), p.onRead, { needsChapter: true }),
         barItem('more', NW.t('更多'), () => setMoreOpen((v) => !v), { active: moreOpen }),
@@ -6259,16 +6030,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     );
   }
 
-  /**
-   * 灵感便签 (R10): a narrow floating column pinned to the right edge of the
-   * writing area, so an idea can be captured without leaving the manuscript.
-   *
-   * Layout contract: it is positioned inside `.nw-main` (which is already
-   * `position:relative`) and never overlaps the text column — the editor reserves
-   * `--nw-gutter-x` for the dock, and the notes panel is narrower than that
-   * gutter, so the two can be open at the same time. Collapsed it is a single
-   * small tab, which is what the writer sees most of the time.
-   */
+
   /* 修改建议 / 选中改写 (R73–R76) 已搬到 92-advice.js —— 它只通过
      props 与工作室说话，放在这里只是让 90-app 重新长出三千行。 */
 
@@ -6290,175 +6052,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     return n;
   }
 
-  /**
-   * 灵感便签 (R11) — a solid-colour editing page and nothing else.
-   *
-   * The R10 version was a 196px card with a header, a badge, a list and a
-   * button row; the user asked for a plain page instead. So the open state is
-   * one full-bleed sheet of paper colour holding a single textarea: no title,
-   * no counts, no buttons. The whole note body is edited as one document —
-   * stored notes are joined on open and written back as a single note on
-   * Ctrl/Cmd+Enter or blur, which keeps the model simple and the page empty.
-   */
-  function Notes(props) {
-    const p = props || {};
-    const [text, setText] = useState('');
-    const [state, setState] = useState('idle');
-    const areaRef = useRef(null);
-    const savedRef = useRef('');
-    const lastChapterRef = useRef(p.chapterId);
-    const timerRef = useRef(0);
-
-    // R14 ③: the card is bound to one chapter, so the seed is a single string
-    // handed down by the App (`p.text`), not a list of rows to join. The text
-    // also arrives one render later (the App loads it from IndexedDB), which is
-    // why `p.text` is a dependency — the `savedRef` guard keeps a save that
-    // echoes our own keystrokes from resetting the caret.
-    useEffect(() => {
-      const next = String(p.text == null ? '' : p.text);
-      const switched = lastChapterRef.current !== p.chapterId;
-      lastChapterRef.current = p.chapterId;
-      if (!switched && next === savedRef.current) return;
-      savedRef.current = next;
-      // While the card has focus, a value echoed back by the save round trip
-      // must not overwrite what is being typed (it would jump the caret). A
-      // chapter switch is the exception — that content is a different note.
-      if (!switched && areaRef.current && document.activeElement === areaRef.current) return;
-      setText(next);
-      setState('idle');
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [p.chapterId, p.open, p.text]);
-
-    // Autosave: 600ms after the last keystroke. Blur/Esc still commit at once so
-    // closing the card never loses the last sentence.
-    const flush = (value) => {
-      const body = String(value == null ? '' : value);
-      if (body === savedRef.current) return;
-      savedRef.current = body;
-      setState('saved');
-      // Hand the chapter along: the debounce can outlive a chapter switch, and
-      // the note must land on the chapter it was typed in.
-      if (typeof p.onSave === 'function') p.onSave(body, p.chapterId);
-    };
-
-    const schedule = (value) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setState('typing');
-      timerRef.current = setTimeout(() => {
-        timerRef.current = 0;
-        flush(value);
-      }, 600);
-    };
-
-    const commit = (value) => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = 0;
-      }
-      flush(value);
-    };
-
-    useEffect(
-      () => () => {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        // R99: closing the card (or the screen that owns it) unmounts this
-        // component, and the pending 600ms debounce used to be dropped with the
-        // last sentence still in the box. The live textarea is the only source
-        // of truth at this point — the `text` in this closure is stale.
-        const el = areaRef.current;
-        flush(el ? el.value : '');
-      },
-      [],
-    );
-
-    // Auto-grow: the box follows the text instead of scrolling inside a fixed
-    // 96px window. Re-measured on every value change and when the card opens
-    // (a chapter switch can change the text length without a keystroke).
-    useEffect(() => {
-      const el = areaRef.current;
-      if (!el) return;
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight + 2, 420)}px`;
-    }, [text, p.open]);
-
-    return h(
-      'aside',
-      {
-        className: 'nw-notes',
-        'data-open': p.open ? '1' : '0',
-        'aria-label': NW.t('灵感便签'),
-        'aria-hidden': p.open ? undefined : 'true',
-      },
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'nw-notes-tab',
-          'aria-expanded': p.open ? 'true' : 'false',
-          title: p.open ? NW.t('收起灵感便签') : NW.t('展开灵感便签'),
-          'aria-label': p.open ? NW.t('收起灵感便签') : NW.t('展开灵感便签'),
-          onClick: p.onToggle,
-        },
-        h('span', { className: 'nw-notes-tabicon', 'aria-hidden': 'true' }, NW.icon('sparkle', { size: 16 })),
-        // The label doubles as the state: closed it invites you in, open it is
-        // the collapse handle the card itself does not otherwise have.
-        h('span', { className: 'nw-notes-tabtxt' }, p.open ? NW.t('收起') : NW.t('灵感')),
-      ),
-      p.open
-        ? h(
-            'div',
-            { className: 'nw-notes-card', role: 'dialog', 'aria-label': NW.t('灵感便签') },
-            // R16 ④: no header/footer strips. The state word and the close button
-            // float over the corner and only surface on hover or keyboard focus,
-            // so the card is nothing but paper and the note itself.
-            h(
-              'div',
-              { className: 'nw-notes-tools' },
-              h(
-                'span',
-                { className: 'nw-notes-state' },
-                state === 'typing' ? NW.t('未保存') : text ? NW.t('已保存') : NW.t('空白'),
-              ),
-              NW.ui.btn({
-                kind: 'icon',
-                title: NW.t('收起灵感便签'),
-                ariaLabel: NW.t('收起灵感便签'),
-                onClick: () => {
-                  commit(text);
-                  if (typeof p.onToggle === 'function') p.onToggle();
-                },
-                children: NW.icon('x', { size: 14 }),
-              }),
-            ),
-            h('textarea', {
-              ref: areaRef,
-              className: 'nw-notes-input',
-              value: text,
-              rows: 3,
-              spellCheck: false,
-              placeholder: NW.t('随手记一句：一个画面、一句对白、一个转折…'),
-              'aria-label': NW.t('灵感便签'),
-              onChange: (ev) => {
-                setText(ev.target.value);
-                schedule(ev.target.value);
-              },
-              onBlur: (ev) => commit(ev.target.value),
-              onKeyDown: (ev) => {
-                // Escape closes the card (and commits) — Enter is plain newline
-                // now that saving is automatic.
-                if (ev.key === 'Escape') {
-                  ev.preventDefault();
-                  commit(ev.target.value);
-                  if (typeof p.onToggle === 'function') p.onToggle();
-                }
-              },
-            }),
-          )
-        : null,
-    );
-  }
-
-  // ------------------------------------------------------------------ misc ---
   /**
    * R207: the one surface that reports how far a long job has got.
    *

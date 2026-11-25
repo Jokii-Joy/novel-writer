@@ -220,9 +220,9 @@
           }
           if (!db.objectStoreNames.contains('trash')) db.createObjectStore('trash', { keyPath: 'id' });
           if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
-          // R10: quick notes ("灵感"). Separate store so a note never shares a
-          // lifecycle with the manuscript, and so an old database upgrades in
-          // place without touching existing rows.
+          // R10 built a note store here for 灵感便签; R220 removed the feature.
+          // The definition stays so a database made by an older build still
+          // upgrades cleanly — nothing reads or writes this store any more.
           if (!db.objectStoreNames.contains('notes')) {
             const store = db.createObjectStore('notes', { keyPath: 'id' });
             store.createIndex('byNovelId', 'novelId', { unique: false });
@@ -230,7 +230,7 @@
           // R47: annotations (下划线 / 删除线 / 批注) are marks over a chapter's
           // text, not edits to it — the manuscript itself must stay byte for
           // byte what the writer typed. So they get their own store keyed by
-          // chapter, the same shape `notes` uses, and an old database upgrades
+          // chapter, and an old database upgrades
           // in place without touching existing rows.
           if (!db.objectStoreNames.contains('marks')) {
             const store = db.createObjectStore('marks', { keyPath: 'id' });
@@ -669,20 +669,6 @@
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    // R82: the book's 灵感便签, 设定集 and 已接收建议 go into the same trash item.
-    // Without this, deleting a book (or emptying the trash) left those rows
-    // orphaned forever, and restoring the book brought back the text but not the
-    // notes/lore/decisions that belonged to it.
-    const allNotes = await readAll('notes');
-    const notes = allNotes.filter(function (row) {
-      return row && (chapterIds[row.chapterId] || row.novelId === id);
-    });
-    if (notes.length) {
-      trashItem.payload.notes = notes;
-      for (let i = 0; i < notes.length; i += 1) {
-        ops.push({ store: 'notes', type: 'delete', key: notes[i].id });
-      }
-    }
     const allLore = await readAll('lore');
     const lore = allLore.filter(function (row) {
       return row && row.novelId === id;
@@ -1068,19 +1054,6 @@
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    // R82: 灵感便签 and 已接收建议 point at this chapter too. Deleting the chapter
-    // used to leave them behind as unreachable orphans (and an undone delete
-    // silently kept them). Park them in the same trash item.
-    const allNotes = await readAll('notes');
-    const notes = allNotes.filter(function (row) {
-      return row && idSet[row.chapterId];
-    });
-    if (notes.length) {
-      trashItem.payload.notes = notes;
-      for (let i = 0; i < notes.length; i += 1) {
-        ops.push({ store: 'notes', type: 'delete', key: notes[i].id });
-      }
-    }
     const allRevisions = await readAll('revisions');
     const revisions = allRevisions.filter(function (row) {
       return row && idSet[row.chapterId];
@@ -1434,10 +1407,10 @@
       if (!row || !row.id) continue;
       ops.push({ store: 'marks', type: 'put', value: row });
     }
-    // R82: 灵感便签 / 设定集 / 已接收建议 travel with the trash payload too, so
-    // deleting a book and undoing it no longer leaves those rows orphaned (or
-    // loses them when the trash is emptied).
-    for (const key of ['notes', 'lore', 'revisions']) {
+    // R82: 设定集 / 已接收建议 travel with the trash payload too, so deleting a
+    // book and undoing it no longer leaves those rows orphaned (or loses them
+    // when the trash is emptied).
+    for (const key of ['lore', 'revisions']) {
       const rows = Array.isArray(payload[key]) ? payload[key] : [];
       for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
@@ -1508,121 +1481,6 @@
     });
   }
 
-  // --------------------------------- notes ---------------------------------
-
-  /**
-   * Quick notes ("灵感") — one-liners the writer jots down while a chapter is
-   * open. Kept out of `chapters` on purpose: a note is never part of the
-   * manuscript, never counts toward the word total, and never lands in an
-   * export. Notes ride along in `dump()`/`replaceAll()` so a folder backup still
-   * restores them.
-   */
-  async function listNotes(novelId, chapterId) {
-    const rows = novelId
-      ? await readIndex('notes', 'byNovelId', novelId)
-      : await readAll('notes');
-    // R14 ③: notes are per chapter now. `chapterId` is optional so callers that
-    // want the whole book (export, restore, diagnostics) still get everything.
-    const wantChapter = chapterId == null ? '' : String(chapterId);
-    return (rows || [])
-      .filter(function (row) {
-        if (!row || !row.id) return false;
-        if (!wantChapter) return true;
-        return String(row.chapterId || '') === wantChapter;
-      })
-      .sort(function (a, b) {
-        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
-      });
-  }
-
-  /**
-   * R14 ③: one note per chapter, written on every edit.
-   *
-   * The note is a single text blob keyed by `chapterId`, so switching chapters
-   * never mixes two drafts of your thinking. Empty text deletes the row instead
-   * of storing an empty one (an empty note would still render as a card).
-   */
-  async function saveChapterNote(input) {
-    const data = input || {};
-    const chapterId = String(data.chapterId || '');
-    const novelId = String(data.novelId || '');
-    const text = String(data.text == null ? '' : data.text);
-    if (!chapterId) return undefined;
-    const existing = await listNotes(novelId, chapterId);
-    const current = existing[0];
-    const trimmed = text.replace(/\s+$/, '');
-    if (!trimmed.trim()) {
-      if (current) await deleteNote(current.id);
-      return undefined;
-    }
-    if (current) {
-      if (current.text === trimmed) return current;
-      const next = Object.assign({}, current, { text: trimmed, updatedAt: now() });
-      const ok = await writeBatch([{ store: 'notes', type: 'put', value: next }]);
-      if (!ok) throw new Error('保存灵感失败');
-      notify();
-      return next;
-    }
-    const stamp = now();
-    const note = {
-      id: uid('note'),
-      novelId: novelId,
-      chapterId: chapterId,
-      text: trimmed,
-      createdAt: stamp,
-      updatedAt: stamp,
-    };
-    const ok = await writeBatch([{ store: 'notes', type: 'put', value: note }]);
-    if (!ok) throw new Error('保存灵感失败');
-    notify();
-    return note;
-  }
-
-  async function createNote(input) {
-    const data = input || {};
-    const text = String(data.text == null ? '' : data.text).trim();
-    if (!text) return undefined;
-    const stamp = now();
-    const note = {
-      id: uid('note'),
-      novelId: data.novelId ? String(data.novelId) : '',
-      chapterId: data.chapterId ? String(data.chapterId) : '',
-      text: text,
-      createdAt: stamp,
-      updatedAt: stamp,
-    };
-    const ok = await writeBatch([{ store: 'notes', type: 'put', value: note }]);
-    if (!ok) throw new Error('保存灵感失败');
-    notify();
-    return note;
-  }
-
-  async function updateNote(id, patch) {
-    if (!id || !patch) return undefined;
-    const current = await readOne('notes', id);
-    if (!current) return undefined;
-    const next = Object.assign({}, current);
-    if (Object.prototype.hasOwnProperty.call(patch, 'text')) {
-      const text = String(patch.text == null ? '' : patch.text).trim();
-      if (!text) return undefined;
-      next.text = text;
-    }
-    next.updatedAt = now();
-    const ok = await writeBatch([{ store: 'notes', type: 'put', value: next }]);
-    if (!ok) return undefined;
-    notify();
-    return next;
-  }
-
-  async function deleteNote(id) {
-    if (!id) return false;
-    const ok = await writeBatch([{ store: 'notes', type: 'delete', key: id }]);
-    if (!ok) return false;
-    notify();
-    return true;
-  }
-
-  // --------------------------------- marks ---------------------------------
 
   /**
    * R47: annotations.
@@ -2156,7 +2014,6 @@
       settingsRow && settingsRow.value && typeof settingsRow.value === 'object'
         ? settingsRow.value
         : await getSettings();
-    const notes = await readAll('notes');
     const marks = await readAll('marks');
     // R73: accepted advice travels with the backup — it is part of the writer's
     // thinking about the book, not a transient UI state.
@@ -2168,7 +2025,6 @@
       versions: versions || [],
       trash: trash || [],
       settings: settings || {},
-      notes: notes || [],
       marks: marks || [],
       revisions: revisions || [],
       lore: lore || [],
@@ -2178,7 +2034,7 @@
   /**
    * Decide what a restore touches.
    *
-   * A folder snapshot carries novels / chapters / settings / notes and — since
+   * A folder snapshot carries novels / chapters / settings and — since
    * R79 — marks / lore / revisions. It deliberately does *not* carry versions or
    * the trash (they would multiply every autosave), and a backup written by an
    * older release carries even fewer keys.
@@ -2261,7 +2117,7 @@
    *
    * Runs in ONE transaction so a phone push can never leave half a book behind.
    * Deliberately *not* `replaceAll`: the merge already decided per book, and
-   * replaceAll clears the stores — that would drop settings, notes, versions and
+   * replaceAll clears the stores — that would drop settings, versions and
    * the trash for every book the phone does not know about.
    *
    * Rules, mirroring the host's merge contract:
@@ -2465,11 +2321,6 @@
     getSettings: getSettings,
     hasSettings: hasSettings,
     saveSettings: saveSettings,
-    listNotes: listNotes,
-    saveChapterNote: saveChapterNote,
-    createNote: createNote,
-    updateNote: updateNote,
-    deleteNote: deleteNote,
     listMarks: listMarks,
     createMark: createMark,
     updateMark: updateMark,

@@ -32,14 +32,6 @@
   const DEFAULT_FONT = '"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif';
   /** Dock clearance rule (CONTRACT-R3 section 7): blank right of the text. */
   const DOCK_CLEAR_PX = 88;
-  /**
-   * Extra lane kept for the 灵感便签 column (R10). Pinned to the same right edge
-   * as the dock, the notes panel is 196px + 8px offset wide, so the text column
-   * must clear ~212px or a floating note would sit on top of the manuscript.
-   * The toolbar and the status bar are gone in immersive mode, so the rule only
-   * applies to the normal writing layout.
-   */
-  const NOTES_CLEAR_PX = 212;
   const TYPEWRITER_RESUME_MS = 800; // manual scroll keeps typewriter off this long
   // R68/R70: whether the last caret movement came from the horizontal arrows.
   // While it is set the typewriter drops to 'nearest' and the lit band stops
@@ -1207,8 +1199,6 @@ const SEL_EMIT_MS = 120;
     // (its list, its database write and the toast on failure); the editor only
     // parses the keystrokes and reports the new string back.
     const onRenameTitle = typeof p.onRenameTitle === 'function' ? p.onRenameTitle : null;
-    /** 灵感便签 lane (R10): the app mounts the notes column beside the text. */
-    const notesLane = p.notesLane === true && !immersive;
     /** Page width actually applied; immersive mode guarantees a wide canvas. */
     const effPageWidth = immersive ? Math.max(pageWidth, 880) : pageWidth;
 
@@ -1720,13 +1710,9 @@ const SEL_EMIT_MS = 120;
       // (ResizeObserver, the periodic recheck), and those would keep a stale
       // value after the user toggles immersive mode.
       const imm = s.getAttribute('data-immersive') === '1';
-      // R10: the notes column shares the right edge with the dock. When it is
-      // mounted (always, while a chapter is open and we are not immersive) the
-      // clearance requirement jumps from 88px to 212px so a floating note never
-      // covers a glyph. Read off the attribute for the same reason as `imm`:
-      // this runs from timers created on the first render.
-      const notes = s.getAttribute('data-notes-lane') === '1';
-      const clearPx = notes ? NOTES_CLEAR_PX : DOCK_CLEAR_PX;
+      // R220: the only floating thing on that edge is the dock now, so the
+      // clearance requirement is the dock rule itself.
+      const clearPx = DOCK_CLEAR_PX;
       if (!page || imm) {
         // -1 means "no inline lane": the stylesheet owns --nw-gutter-x (40px on
         // the baseline surface, 0px / 48px inside the immersive rules).
@@ -5093,16 +5079,6 @@ const SEL_EMIT_MS = 120;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [chapterTitle]);
 
-    // The 灵感便签 column can be opened/closed at any time; re-reserve the lane
-    // and re-measure so the text column never runs under the floating panel.
-    React.useEffect(() => {
-      if (!surfaceRef.current) return;
-      if (applyDockLane()) {
-        autosize();
-        rebuildHighlights();
-        scheduleMeasure(false);
-      }
-    }, [notesLane]);
 
     // R46: turning the fade on/off must publish the attribute and re-place the
     // band; the next measure pass alone would take a keystroke. R54: the veils
@@ -5883,10 +5859,6 @@ const SEL_EMIT_MS = 120;
         'data-theme': theme,
         'data-typewriter': typewriterOn ? '1' : '0',
         'data-immersive': immersive ? '1' : '0',
-        // R10: the 灵感便签 column floats over the same right edge as the dock,
-        // so applyDockLane() widens the reserved lane while it is mounted. The
-        // CSS attribute (not the prop) is what the timer callbacks read.
-        'data-notes-lane': notesLane ? '1' : '0',
         // R11: caret blink is a setting; the attribute is what the CSS rule reads
         // (paintCaret rewrites animation-name, so an inline style would be undone).
         'data-caret-blink': caretBlink ? '1' : '0',

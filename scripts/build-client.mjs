@@ -247,6 +247,18 @@ if (readBook.status !== 0) {
   process.exit(1);
 }
 
+// R220: 灵感便签整条链路删掉了（坞里那行、编辑器那条 212px 车道、notes 仓库
+// 的五个方法、dump / 回收站 / 文件夹快照里的 notes 字段）。删一半最危险：留
+// 一行入口就是死功能，留一处写入就是没人读的数据。只有升级路径里的建库分支
+// 故意留着，别顺手清掉。
+const noNotes = spawnSync(process.execPath, [join(here, 'verify-no-notes.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (noNotes.status !== 0) {
+  console.error('build-client: 灵感便签 regressed（坞里那行又回来了 / 数据链路又接上了）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

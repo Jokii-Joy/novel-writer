@@ -1485,10 +1485,9 @@
       const countOf = (key) => (Array.isArray(snapshot[key]) ? snapshot[key].length : 0);
       const novels = countOf('novels');
       const chapters = countOf('chapters');
-      const notes = countOf('notes');
       // R79: annotations / 设定集 / accepted advice now ride in the snapshot too.
-      // Report them like the notes — a restore that quietly drops them reads as
-      // data loss to the writer.
+      // Report them the way a restore has to: a summary that quietly drops them
+      // reads as data loss to the writer.
       const marks = countOf('marks');
       const lore = countOf('lore');
       const revisions = countOf('revisions');
@@ -1502,7 +1501,6 @@
       const bits = [
         '已恢复 ' + novels + ' 部小说',
         chapters + ' 章',
-        notes > 0 ? notes + ' 条灵感' : '',
         marks > 0 ? marks + ' 处标注' : '',
         lore > 0 ? lore + ' 条设定' : '',
         revisions > 0 ? revisions + ' 条已接收建议' : '',

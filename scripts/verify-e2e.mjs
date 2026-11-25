@@ -240,7 +240,6 @@ if (process.env.NOVEL_WRITER_E2E_WRITE !== '1') {
     const mirrored = await call('library.mirror', {
       novels: [{ title: NOVEL.title, author: NOVEL.author, chapters: NOVEL.chapters }],
       chapters: [],
-      notes: [],
       marks: [],
       lore: [],
       revisions: [],

@@ -1,5 +1,18 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百二十轮（R220）**灵感便签删掉了**：
+  - 用户原话：「灵感功能删掉吧」。
+  - 这条功能从 R10 起就在：纸边一张浮着的便签，R11 改成整张纸、R13/R14 又改成跟着章节走的卡片。它是三件里唯一一件「数据自己走」的：落在 IndexedDB 的 `notes` 仓库里，跟着回收站一起进、跟着备份 `dump` 一起出、还跟着文件夹快照（`mirror`）写成 JSON。所以「删」不能只删界面。
+  - **界面**：浮动坞里那一行「灵感」、`Notes` 整个组件、`.nw-notes*` 那一整段 CSS（含 reduced-motion 尾巴与「建议开着时藏便签」那条规则）都删了；持久化偏好的 `LS_NOTES_OPEN` / `nw.notesOpen` 一并删掉，`LS_PREF_KEYS` 里也不再登记它。
+  - **编辑器那条车道**：为了给便签让出 212px，`client/src/60-editor.js` 里有 `NOTES_CLEAR_PX`、`notesLane` prop、`data-notes-lane` 属性和一条 re-measure effect。现在 `applyDockLane()` 直接 `const clearPx = DOCK_CLEAR_PX;` —— 那条边上只剩浮动坞，不必再问「便签开没开」。
+  - **数据层**：`client/src/10-db.js` 的 `listNotes` / `saveChapterNote` / `createNote` / `updateNote` / `deleteNote` 五个方法连同 `NW.db` 的导出一起删；`dump()` 不再 `readAll('notes')`；回收站的整本与单章两处收集改成只收 `['lore', 'revisions']`；恢复摘要里那句「N 条灵感」也去掉。
+  - **镜像/备份链路**：`client/src/90-app.js` 的 `library.mirror` 载荷不再带 `notes`，自动保存签名里的 `notePart`、镜像那一跳的 `noteSig` 与 `metaRef.note` 都删掉（注释改成：只有投稿状态需要自己的信号）；`lib/library.js` 不再往快照里写 `extra.notes`，`lib/routes.js` 的 `library.mirror` 也不再回显 `notes` 计数；`scripts/verify-e2e.mjs` 的载荷同步去掉。
+  - **故意留下的那一处**：`createObjectStore('notes')` 的建库分支与 `STORES` 里的 `'notes'` 没动。删掉它得升数据库版本，而老用户库里那个仓库已经存在——升级路径上少一个分支，打开就是一片 `NotFoundError`。它现在没人读也没人写，恢复数据时 `STORES` 那轮会顺手把遗留行清掉；注释里写明了「R220 删了功能，定义留下只为升级」。
+  - 踩到一个只有冒烟测试能抓的坑：删完 `notes` 状态之后 `node --check` 全过、grep 也干净，但 `build-client` 的渲染冒烟直接 `render failed: ReferenceError: notes is not defined` —— `90-app.js` 镜像签名里还留着一句 `notePart`。静态检查看不出悬空标识符，把 App 真渲染一次才现形。
+  - 护栏：新增 `scripts/verify-no-notes.mjs`（26 项：界面、车道、数据层、镜像链路四处都不许再有 notes，而 `createObjectStore('notes'` 必须**还在**；坞里 目录 / 建议 / 读一遍 三行必须仍在），并接进 `scripts/build-client.mjs` 的闸（smoke 之前，失败文案「灵感便签 regressed」）。
+  - 验收：`node scripts/build-client.mjs` 22 道闸全绿、bundle 1,812,157 B（R219 是 1,841,180 B，少 29,023 B）；`node scripts/verify-all.mjs` 28 个检查 12.9s 全过；`verify-docs` 44 项通过。
+  - 未做：`notes` 仓库里老数据的物理删除（现在只是不再被读；真要清得升版本或写一次迁移）。
+
 - 第二百一十九轮（R219）**阅读的设置搬到阅读页上**：
   - 用户原话：「这些和阅读页面相关的设置，都移到阅读页上方」。
   - 之前这几项埋在「设置」对话框里，和写作的字号、行距、字体挤在一起：读一本旧书觉得字小，得先合上书、退回书架、打开设置、找到那一栏、改完再点回阅读页——读到一半就被打断了。现在它们挂在阅读页自己的顶栏上。
