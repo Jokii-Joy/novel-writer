@@ -2765,7 +2765,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // always-on-top strip in Chromium; closing it writes the draft back through
     // the normal save path.
     const openMoyuPip = useCallback(
-      async ({ text, chapterId, title }) => {
+      async ({ text, caret, chapterId, title }) => {
         const pip = typeof window === 'undefined' ? null : window.documentPictureInPicture;
         if (!pip || typeof pip.requestWindow !== 'function') return false;
         let win;
@@ -2789,6 +2789,60 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         area.spellcheck = false;
         area.setAttribute('aria-label', title || '摸鱼');
         doc.body.append(style, area);
+        /**
+         * R223: continue where the writer was, not at the top of the chapter.
+         * The strip is 188px tall — about five lines — so with a long chapter the
+         * inherited caret is usually many screens down. Focusing the textarea
+         * does make Chromium reveal the caret, but only after the box has already
+         * scrolled somewhere; measuring the caret line first and scrolling there
+         * ourselves is what makes the opening frame land on the right sentence.
+         * (The same measurement lives in `lib/moyu.html` and `lib/moyu.ps1` for the
+         * other two render surfaces — keep all three in step.)
+         */
+        const caretTopOf = (at) => {
+          const view = doc.defaultView;
+          if (!view) return null;
+          const cs = view.getComputedStyle(area);
+          const mirror = doc.createElement('div');
+          mirror.style.cssText = [
+            'position:absolute', 'left:0', 'top:0', 'visibility:hidden',
+            'pointer-events:none', 'margin:0', 'border:0', 'padding:0',
+            'white-space:pre-wrap', 'word-break:break-word', 'overflow:hidden',
+          ].join(';');
+          mirror.style.width = Math.max(
+            0,
+            area.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0),
+          ) + 'px';
+          mirror.style.fontFamily = cs.fontFamily;
+          mirror.style.fontSize = cs.fontSize;
+          mirror.style.fontWeight = cs.fontWeight;
+          mirror.style.lineHeight = cs.lineHeight;
+          mirror.style.letterSpacing = cs.letterSpacing;
+          mirror.textContent = area.value.slice(0, at);
+          const pen = doc.createElement('span');
+          pen.textContent = '\u200b';
+          mirror.append(pen);
+          doc.body.append(mirror);
+          const top = pen.offsetTop;
+          mirror.remove();
+          return Number.isFinite(top) ? top : null;
+        };
+        const placeCaret = () => {
+          const len = area.value.length;
+          const at = Math.max(0, Math.min(len, Math.round(typeof caret === 'number' ? caret : len)));
+          const top = caretTopOf(at);
+          if (top != null) area.scrollTop = Math.max(0, top - area.clientHeight / 2);
+          try {
+            area.setSelectionRange(at, at);
+          } catch (err) {
+            /* the box refused the range; the caret stays at the start */
+          }
+          try {
+            area.focus();
+          } catch (err) {
+            /* ignore */
+          }
+        };
         doc.addEventListener('keydown', (event) => {
           if (event.key === 'Escape') win.close();
         });
@@ -2819,7 +2873,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           flushDraft(false);
         });
         pipRef.current = win;
-        area.focus();
+        placeCaret();
         return true;
       },
       [applyMoyuDraft],
@@ -2854,9 +2908,24 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         editorRef.current && typeof editorRef.current.getContent === 'function'
           ? String(editorRef.current.getContent())
           : String(current.content == null ? '' : current.content);
+      // R223: the strip opens on the offset the writer left in the manuscript.
+      // No editor mounted (opened from the shelf) or no seed at all → the end of
+      // the chapter, which is where "接着写" has always meant.
+      let caret = text.length;
+      const editor = editorRef.current;
+      if (editor && typeof editor.caretSeed === 'function') {
+        try {
+          const seed = editor.caretSeed();
+          if (seed && typeof seed.caret === 'number') caret = seed.caret;
+        } catch (err) {
+          /* a seed is a convenience; never fail the open over it */
+        }
+      }
+      caret = Math.max(0, Math.min(text.length, Math.round(caret)));
       try {
         const result = await NW.io.moyu.open({
           text,
+          caret,
           chapterId: current.id,
           novelId: current.novelId,
           title: current.title,
@@ -2872,14 +2941,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         }
         // R187: no Electron main process here — fall back to the in-browser
         // always-on-top strip instead of leaving the feature dead.
-        if (await openMoyuPip({ text, chapterId: current.id, title: current.title })) return;
+        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title })) return;
         if (result && result.reason === 'electron-unavailable') {
           pushToast('摸鱼模式需要 Chrome / Edge 浏览器（画中画窗口）', 'warn');
         } else {
           pushToast('摸鱼窗口没有打开', 'error');
         }
       } catch (err) {
-        if (await openMoyuPip({ text, chapterId: current.id, title: current.title })) return;
+        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title })) return;
         pushToast(errText(err, '摸鱼模式打开失败'), 'error');
       }
     }, [flushEditor, openMoyuPip, pollMoyu, pushToast]);

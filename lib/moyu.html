@@ -103,19 +103,59 @@
         }
       }
 
+      /**
+       * R223: where does the caret sit in the box, in content pixels? The strip is
+       * about five lines tall, so on a real chapter the inherited caret is usually
+       * many screens down; scrolling to it before focusing is what makes the first
+       * frame show the sentence the writer left. Mirrors the measurement in
+       * client/src/90-app.js (画中画) and lib/moyu.ps1 (PowerShell 稿纸条).
+       */
+      function caretTopOf(at) {
+        const cs = window.getComputedStyle(editor);
+        const mirror = document.createElement('div');
+        mirror.style.cssText = [
+          'position:absolute', 'left:0', 'top:0', 'visibility:hidden',
+          'pointer-events:none', 'margin:0', 'border:0', 'padding:0',
+          'white-space:pre-wrap', 'word-break:break-word', 'overflow:hidden',
+        ].join(';');
+        mirror.style.width = Math.max(
+          0,
+          editor.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0),
+        ) + 'px';
+        mirror.style.fontFamily = cs.fontFamily;
+        mirror.style.fontSize = cs.fontSize;
+        mirror.style.fontWeight = cs.fontWeight;
+        mirror.style.lineHeight = cs.lineHeight;
+        mirror.style.letterSpacing = cs.letterSpacing;
+        mirror.textContent = editor.value.slice(0, at);
+        const pen = document.createElement('span');
+        pen.textContent = '\u200b';
+        mirror.append(pen);
+        document.body.append(mirror);
+        const top = pen.offsetTop;
+        mirror.remove();
+        return Number.isFinite(top) ? top : null;
+      }
+
       async function init() {
+        let caret = null;
         try {
           const state = await window.moyu.init();
-          editor.value = state && typeof state.text === 'string' ? state.text : '';
+          if (state && typeof state.text === 'string') editor.value = state.text;
+          if (state && typeof state.caret === 'number') caret = state.caret;
         } catch (err) {
           editor.value = '';
         }
-        // The writer almost always wants to continue at the end of the chapter.
+        const len = editor.value.length;
+        // R223: inherit the manuscript's caret; no caret inherited (opened from the
+        // shelf) still means the end of the chapter, which is where this used to land.
+        const at = Math.max(0, Math.min(len, Math.round(caret == null ? len : caret)));
         requestAnimationFrame(() => {
-          editor.scrollTop = editor.scrollHeight;
+          const top = caretTopOf(at);
+          if (top != null) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
+          else editor.scrollTop = editor.scrollHeight;
+          try { editor.setSelectionRange(at, at); } catch (err) { /* noop */ }
           editor.focus();
-          const end = editor.value.length;
-          try { editor.setSelectionRange(end, end); } catch (err) { /* noop */ }
         });
       }
 

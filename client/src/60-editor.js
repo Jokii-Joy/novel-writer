@@ -4865,6 +4865,26 @@ const SEL_EMIT_MS = 120;
           return { start, end, text: ta.value.slice(start, end) };
         },
         /**
+         * R223: where the 摸鱼 strip should drop its own caret — the offset the
+         * writer left in the manuscript.
+         *
+         * `focused` is reported so a caller can tell the two states apart, but it
+         * is deliberately not what decides the offset: the dock button that opens
+         * the strip takes the focus off the textarea on its way in, so by the time
+         * the caller runs, `document.activeElement` is the button. The writer still
+         * expects the strip to open on the sentence they were last in. What decides
+         * is whether the manuscript is on screen at all — a strip opened from the
+         * shelf (no editor mounted, `caret: null`) has no caret to inherit and
+         * starts at the end of the chapter instead.
+         */
+        caretSeed() {
+          const ta = taRef.current;
+          if (!ta) return { caret: null, focused: false };
+          const len = ta.value.length;
+          const caret = clampNum(numOf(ta.selectionStart, len), 0, len);
+          return { caret, focused: document.activeElement === ta };
+        },
+        /**
          * Scroller used by the host: `.nw-scroll` normally, an ancestor shell
          * pane or the document when the panel is not height-constrained.
          * Exposed so a host/test can verify which element typewriter drives.

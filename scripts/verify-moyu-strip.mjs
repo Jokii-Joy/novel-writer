@@ -40,7 +40,7 @@ ok(!/VerticalScrollBarVisibility="Auto"/.test(ps1), 'moyu.ps1 can still show a s
 ok(/Padding="20,14,20,10"/.test(ps1), 'the right padding still reserves room for the × it no longer has');
 ok(/Add_PreviewKeyDown/.test(ps1) && /Key\]::Escape/.test(ps1) && /\$win\.Close\(\)/.test(ps1),
   'Esc no longer closes the strip');
-ok(/\$win\.Add_Closing\(\{ & \$save \}\)/.test(ps1), 'closing no longer writes the draft');
+ok(/\$win\.Add_Closing\(\{\s*& \$save/.test(ps1), 'closing no longer writes the draft');
 // R222: the strip is mirrored live, so its flush timer must stay short — a
 // 700ms+ interval put the manuscript a clause behind the writer's typing.
 const flushMs = Number((ps1.match(/FromMilliseconds\((\d+)\)/) || [])[1] || 0);

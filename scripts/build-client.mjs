@@ -281,6 +281,17 @@ if (shake.status !== 0) {
   process.exit(1);
 }
 
+// R223: 摸鱼模式打开时宿主最小化、纸条的光标接力编辑页光标。三面（Electron /
+// PowerShell / 画中画）各一份实现，字段在客户端→宿主→渲染面之间过三次，
+// 所以每一跳都要有断言。
+const focusGate = spawnSync(process.execPath, [join(here, 'verify-moyu-focus.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (focusGate.status !== 0) {
+  console.error('build-client: 摸鱼光标接力 regressed（纸条又开在开头 / 宿主又挡在前面 / caret 丢在半路）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and
