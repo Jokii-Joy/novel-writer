@@ -175,7 +175,8 @@ check('字号只落在阅读页自己的覆盖值上，不写 settings', () => {
   assert(/const \[fontPref, setFontPref\] = React\.useState\(readFontPref\);/.test(code), '阅读页没有 fontPref 状态');
   assert(/const fontSize = fontPref == null \? bookFont : clampNum\(fontPref, 11, 42\);/.test(code), 'fontSize 没有接上覆盖值');
   const at = fnAt('changeFont');
-  const body = code.slice(at, at + 600);
+  // R219：changeFont 后面紧跟着面板的 handlers，窗口不能按字数截，按它自己的收尾截。
+  const body = code.slice(at, code.indexOf('}, [fontSize]);', at) + 1);
   assert(/stepFontSize\(base, dir\)/.test(body), 'changeFont 没有走 stepFontSize');
   assert(/writeFontPref\(next\)/.test(body), 'changeFont 没有把字号存下来');
   assert(/setFontPref/.test(body), 'changeFont 没有更新状态');
@@ -262,8 +263,9 @@ check('阅读页的行距走自己的设置', () => {
   const line = code.slice(at, code.indexOf(';', at));
   assert(/^const lineHeight = clampNum\(numOf\(settings\.readLineHeight,/.test(line), '阅读行距的形式不对');
   assert(/clampNum\(numOf\(settings\.readLineHeight/.test(line) && line.includes('1.2, 2.6'), '阅读行距的上下限没有单独夹');
-  assert(/NW\.t\('阅读行距'\)/.test(code), '设置里没有「阅读行距」这一条');
-  assert(/set\('readLineHeight'/.test(code), '设置里的阅读行距没有接到 readLineHeight');
+  // R219：这条滑杆从设置对话框搬到了阅读页上方的面板里。
+  assert(/NW\.t\('行距'\)/.test(code), '阅读面板里没有「行距」这一条');
+  assert(/patchReadSettings\(\{ readLineHeight: Number\(ev\.target\.value\) \}\)/.test(code), '面板里的行距没有写进 readLineHeight');
 });
 // R217：目录按钮与字号之间要有缝，目录要「停上去开、移开收」。
 check('目录与字号分开，目录改成悬停展开', () => {
@@ -284,13 +286,30 @@ check('阅读字体与写作字体分开', () => {
   assert(at >= 0, '阅读页没有读 readFontFamily');
   const body = code.slice(at, at + 320);
   assert(/const raw = wanted \|\| String\(settings\.fontFamily/.test(body), '阅读字体没有回落到写作字体');
-  assert(/NW\.t\('阅读字体'\)/.test(code), '设置里没有「阅读字体」这一条');
-  assert(/set\('readFontFamily'/.test(code), '设置里的阅读字体没有接到 readFontFamily');
-  assert(/function fontPicker\(props\)/.test(code), '字体选择器没有抽成 fontPicker');
-  assert(/props\.allowSame/.test(code), '阅读字体的「跟写作一样」没有实现');
+  // R219：阅读字体这一栏从设置对话框搬到了阅读页上方的面板；清单本身也挪到了
+  // client/src/40-ui.js 的 NW.FONT_PRESETS，两处共用一份。
+  assert(/NW\.FONT_PRESETS/.test(code), '字体清单没有提到 40-ui 的 NW.FONT_PRESETS');
+  assert(/const FONT_PRESETS = NW\.FONT_PRESETS;/.test(code), '设置页没有引用同一份字体清单');
+  assert(/patchReadSettings\(\{ readFontFamily: preset\.value \}\)/.test(code), '面板里的字没有写进 readFontFamily');
+  assert(/patchReadSettings\(\{ readFontFamily: '' \}\)/.test(code), '面板里没有「跟写作一样」（清空值）');
   assert(/NW\.t\('跟写作一样'\)/.test(code), '缺少「跟写作一样」这个选项');
   assert(/children: fontPicker\(\{\s*label: NW\.t\('字体'\)/.test(code), '写作字体没有走同一个 fontPicker');
 });
+// R219：阅读相关设置搬到阅读页上方。是「搬」不是「复制」——设置对话框里不该
+// 再留 readLineHeight / readFontFamily / readColumns 三处可写入口。
+check('阅读设置搬到阅读页上方，设置对话框里不再留一套', () => {
+  assert(/className: 'nw-read-set'/.test(code), '阅读页没有设置面板');
+  assert(/NW\.icon\('gear'/.test(code), '面板没有入口按钮');
+  assert(/patchReadSettings\(\{ readColumns: 2 \}\)/.test(code), '面板里没有「双栏」');
+  assert(/NW\.useModalEscape\(readSetOpen/.test(code), '面板没有登记 Esc 层');
+  assert(/setReadSetOpen\(false\);\s*\r?\n\s*setTocOpen\(true\);/.test(code), '目录开时没把设置面板收起来');
+  assert(/if \(next\) setTocOpen\(false\);/.test(code), '面板开时没把目录收起来');
+  assert(!/set\('readLineHeight'/.test(code), '设置对话框里还留着阅读行距');
+  assert(!/set\('readFontFamily'/.test(code), '设置对话框里还留着阅读字体');
+  assert(!/set\('readColumns'/.test(code), '设置对话框里还留着每页栏数');
+  assert(/阅读页上方的设置里调/.test(code), '设置对话框里没有说明这些设置搬去哪了');
+});
+
 console.log('');
 if (problems.length) {
   console.log(`verify-read-nav: ${passed} passed, ${problems.length} failed`);

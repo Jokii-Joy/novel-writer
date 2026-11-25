@@ -294,6 +294,28 @@
   font-variant-numeric:tabular-nums;
 }
 .nw-read-toc-empty{padding:10px 8px;color:var(--nw-read-muted);}
+/* R219：阅读页自己的设置面板。字号、行距、栏数、字体原来埋在「设置」对话
+   框里，读书时想调一行字要退出去翻三层；现在它们就在书上头。 */
+.nw-read-set{
+  position:absolute;top:calc(100% + 8px);right:0;z-index:9;
+  width:min(300px,84vw);padding:12px;display:flex;flex-direction:column;gap:12px;
+  background:var(--nw-read-paper);color:var(--nw-fg);
+  border:1px solid var(--nw-read-rule-soft);border-radius:var(--nw-r-control);
+  box-shadow:0 18px 40px -20px color-mix(in srgb, var(--nw-fg) 55%, transparent);
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);letter-spacing:normal;
+}
+.nw-read-set-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.nw-read-set-label{flex:0 0 auto;min-width:48px;color:var(--nw-read-muted);letter-spacing:.08em;}
+.nw-read-set-val{flex:0 0 auto;min-width:32px;text-align:right;color:var(--nw-read-muted);font-variant-numeric:tabular-nums;}
+.nw-read-set-range{flex:1 1 90px;min-width:88px;height:16px;accent-color:var(--nw-accent);cursor:pointer;}
+.nw-read-set-fonts{display:flex;flex-wrap:wrap;gap:6px;}
+.nw-read-set-chip{
+  border:1px solid var(--nw-read-rule-soft);border-radius:999px;background:transparent;
+  color:var(--nw-read-muted);font:inherit;font-size:11px;line-height:1;padding:5px 9px;cursor:pointer;
+}
+.nw-read-set-chip:hover{color:var(--nw-fg);}
+.nw-read-set-chip[data-on="1"]{border-color:var(--nw-accent);color:var(--nw-accent);}
+.nw-read-set-chip[data-same="1"]{font-style:italic;}
 .nw-read-speakmenu{
   position:absolute;top:calc(100% + 8px);right:0;z-index:9;
   width:268px;padding:12px;display:flex;flex-direction:column;gap:10px;
@@ -2302,6 +2324,8 @@
     }, []);
     const openToc = React.useCallback(() => {
       cancelTocClose();
+      // R219：两个浮层锚在同一个角上，开一个就把另一个收掉，不许叠在一起。
+      setReadSetOpen(false);
       setTocOpen(true);
     }, [cancelTocClose]);
     const scheduleTocClose = React.useCallback(() => {
@@ -2311,6 +2335,10 @@
         setTocOpen(false);
       }, 150);
     }, []);
+    // R219：阅读页自己的设置面板（字号、行距、栏数、字体）。它跟目录不一样：
+    // 目录是「看一眼就走」，所以悬停开合；这里是「摸一遍才走」，所以点开、
+    // 点别处或 Esc 收——滑杆被指针拖着的时候不能因为手抖离开面板就关掉。
+    const [readSetOpen, setReadSetOpen] = React.useState(false);
     const [speakVoices, setSpeakVoices] = React.useState([]);
     const [speakRate, setSpeakRate] = React.useState(() => {
       const raw = Number(readSpeakPref('rate'));
@@ -3937,6 +3965,26 @@
         return next;
       });
     }, [fontSize]);
+    // R219：面板里改的每一项都写进 settings（App 那边合并持久化）。阅读页自己
+    // 不再留一份拷贝——同一份值只有一个来源，关掉再打开还是刚才那个样子。
+    const patchReadSettings = (patch) => {
+      if (patch && typeof p.onReadSetting === 'function') p.onReadSetting(patch);
+    };
+    const readFontValue = String(settings.readFontFamily || '');
+    // 面板开着时点别处就收起来。用 pointerdown 而不是 click：滑杆拖到面板外面
+    // 松手时不该顺手把面板关掉——pointerdown 只会因为「按在别处」触发。
+    React.useEffect(() => {
+      if (!readSetOpen) return undefined;
+      const onDown = (ev) => {
+        const box = ev.target && ev.target.closest ? ev.target.closest('.nw-read-set') : null;
+        const btn = ev.target && ev.target.closest ? ev.target.closest('[data-read-set]') : null;
+        if (!box && !btn) setReadSetOpen(false);
+      };
+      document.addEventListener('pointerdown', onDown, true);
+      return () => document.removeEventListener('pointerdown', onDown, true);
+    }, [readSetOpen]);
+    // Esc 走弹层自己的栈：面板开着时一次 Esc 只收面板，不会把整本书关掉。
+    NW.useModalEscape(readSetOpen, () => setReadSetOpen(false));
 
     // 目录开着的时候，Esc 先收目录——别让一次 Esc 把整本书关掉。
     React.useEffect(() => {
@@ -4483,6 +4531,152 @@
             },
             'A+',
           ),
+          // R219：阅读页自己的设置。齿轮放在字号右边——读者调完字号，下一
+          // 件事十有八九是调行距或栏数，两步挨着。
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-read-bar-btn',
+              'data-narrow': '1',
+              'data-read-set': '1',
+              'data-on': readSetOpen ? '1' : '0',
+              'aria-expanded': readSetOpen ? 'true' : 'false',
+              'aria-label': NW.t('阅读设置'),
+              title: NW.t('阅读设置'),
+              onClick: () =>
+                setReadSetOpen((v) => {
+                  const next = !v;
+                  // R219：同上，面板打开时把目录收掉。
+                  if (next) setTocOpen(false);
+                  return next;
+                }),
+            },
+            NW.icon('gear', { size: 15 }),
+          ),
+          readSetOpen
+            ? h(
+                'div',
+                {
+                  className: 'nw-read-set',
+                  role: 'dialog',
+                  'aria-label': NW.t('阅读设置'),
+                },
+                // 字体：写作那边挑的是一份，读书时想换回来也是一份。空值是
+                // 「跟写作一样」，由 62-read 的 readerFont 回落 settings.fontFamily。
+                h(
+                  'div',
+                  { className: 'nw-read-set-row' },
+                  h('span', { className: 'nw-read-set-label' }, NW.t('字体')),
+                  h(
+                    'div',
+                    { className: 'nw-read-set-fonts' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        key: '__same',
+                        className: 'nw-read-set-chip',
+                        'data-same': '1',
+                        'data-on': readFontValue ? '0' : '1',
+                        'aria-pressed': readFontValue ? 'false' : 'true',
+                        onClick: () => patchReadSettings({ readFontFamily: '' }),
+                      },
+                      NW.t('跟写作一样'),
+                    ),
+                    (NW.FONT_PRESETS || []).map((preset) =>
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          key: preset.value,
+                          className: 'nw-read-set-chip',
+                          'data-on': readFontValue === preset.value ? '1' : '0',
+                          'aria-pressed': readFontValue === preset.value ? 'true' : 'false',
+                          style: { fontFamily: preset.value },
+                          onClick: () => patchReadSettings({ readFontFamily: preset.value }),
+                        },
+                        preset.label,
+                      ),
+                    ),
+                  ),
+                ),
+                // 字号：与顶栏的 A− / A+ 同一个值，两边都能改。
+                h(
+                  'div',
+                  { className: 'nw-read-set-row' },
+                  h('span', { className: 'nw-read-set-label' }, NW.t('字号')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-read-set-chip',
+                      'aria-label': NW.t('字号变小'),
+                      disabled: fontSize <= READ_FONT_MIN,
+                      onClick: () => changeFont(-1),
+                    },
+                    'A−',
+                  ),
+                  h('span', { className: 'nw-read-set-val' }, String(fontSize)),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-read-set-chip',
+                      'aria-label': NW.t('字号变大'),
+                      disabled: fontSize >= READ_FONT_MAX,
+                      onClick: () => changeFont(1),
+                    },
+                    'A+',
+                  ),
+                ),
+                // 行距：settings.readLineHeight，1.2–2.6 与读取时的夹取一致。
+                h(
+                  'div',
+                  { className: 'nw-read-set-row' },
+                  h('span', { className: 'nw-read-set-label' }, NW.t('行距')),
+                  h('input', {
+                    type: 'range',
+                    className: 'nw-read-set-range',
+                    min: 1.2,
+                    max: 2.6,
+                    step: 0.05,
+                    value: lineHeight,
+                    'aria-label': NW.t('行距'),
+                    onChange: (ev) => patchReadSettings({ readLineHeight: Number(ev.target.value) }),
+                  }),
+                  h('span', { className: 'nw-read-set-val' }, Number(lineHeight).toFixed(2)),
+                ),
+                // 栏数：一栏像纸书，两栏像期刊。
+                h(
+                  'div',
+                  { className: 'nw-read-set-row' },
+                  h('span', { className: 'nw-read-set-label' }, NW.t('每页栏数')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-read-set-chip',
+                      'data-on': readColumns === 1 ? '1' : '0',
+                      'aria-pressed': readColumns === 1 ? 'true' : 'false',
+                      onClick: () => patchReadSettings({ readColumns: 1 }),
+                    },
+                    NW.t('一栏'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-read-set-chip',
+                      'data-on': readColumns === 2 ? '1' : '0',
+                      'aria-pressed': readColumns === 2 ? 'true' : 'false',
+                      onClick: () => patchReadSettings({ readColumns: 2 }),
+                    },
+                    NW.t('双栏'),
+                  ),
+                ),
+              )
+            : null,
           tocOpen
             ? h(
                 'div',

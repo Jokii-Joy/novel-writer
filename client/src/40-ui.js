@@ -472,6 +472,26 @@
     );
   }
 
+  /**
+   * R219：可选字体的清单。R161 起它只住在设置对话框里，可 R219 把阅读页的
+   * 字体（`settings.readFontFamily`）搬到了阅读页上方的面板里——面板要给人挑
+   * 字，就得在比 95-dialogs.js 更早的地方拿到这份清单，所以提到这里，两个
+   * 地方共用同一份（少一份就少一处漂移）。
+   *
+   * 每条前面的名字是这台机器上真正会命中的那个面——Chrome 报回来的平台字体：
+   * Windows 的 KaiTi / FangSong / STSong（华文宋体）都在，所以楷体、仿宋、书宋
+   * 放前面就不会被系统替代成黑体；「书宋」这个名字只有装了方正书宋的机器才有，
+   * 所以它后面接着 STSong 兜底，没装也还是宋体。
+   */
+  NW.FONT_PRESETS = [
+    { value: '"Noto Serif SC","Source Han Serif SC","Songti SC",serif', label: '宋体' },
+    { value: '"书宋","方正书宋_GBK","FZShuSong-Z01S","STSong","Songti SC","SimSun",serif', label: '书宋' },
+    { value: '"KaiTi","Kaiti SC","STKaiti","KaiTi_GB2312",serif', label: '楷体' },
+    { value: '"FangSong","STFangsong","FangSong_GB2312","仿宋",serif', label: '仿宋' },
+    { value: '"LXGW WenKai","KaiTi","Kaiti SC",serif', label: '霞鹜文楷' },
+    { value: '"SimHei","Heiti SC","Microsoft YaHei",sans-serif', label: '黑体' },
+    { value: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', label: '等宽' },
+  ];
   NW.ui = {
     btn: Btn,
     iconBtn: IconBtn,

@@ -1,5 +1,19 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百一十九轮（R219）**阅读的设置搬到阅读页上**：
+  - 用户原话：「这些和阅读页面相关的设置，都移到阅读页上方」。
+  - 之前这几项埋在「设置」对话框里，和写作的字号、行距、字体挤在一起：读一本旧书觉得字小，得先合上书、退回书架、打开设置、找到那一栏、改完再点回阅读页——读到一半就被打断了。现在它们挂在阅读页自己的顶栏上。
+  - 入口是顶栏最右侧的齿轮按钮（`NW.icon('gear')`，`aria-expanded` 跟着开合），面板 `.nw-read-set` 贴着顶栏右下角展开，300px 宽，四行：**字体**（一排胶囊，选中的那枚描边与文字转成强调色，最前面一枚「跟写作一样」是斜体，选中即清空 `readFontFamily`）、**字号**（A− / 当前值 / A+，撞到 14 / 34 时按钮真的 disabled）、**行距**（滑杆 1.2–2.6、步长 0.05，右侧实时显示数值）、**每页栏数**（一栏 / 双栏）。
+  - 写着「移」，做法也真的是移：`client/src/95-dialogs.js` 里「每页栏数」「阅读行距」「阅读字体」三栏整段删掉，原地只留一句「阅读时的字号、行距、栏数与字体，在阅读页上方的设置里调。」，免得用户以为功能没了。
+  - 字体清单原来定义在 `NW.dialogs.Settings` 函数体里，阅读页拿不到，所以提到 `client/src/40-ui.js` 的 `NW.FONT_PRESETS`，设置页改成 `const FONT_PRESETS = NW.FONT_PRESETS;` —— 两处挑字用的是同一份，不会一边改了另一边还是老清单。
+  - 开合用的是「点开、点别处收、Esc 收」（`NW.useModalEscape`，走的是 R210 的 Esc 栈），不用 R217 目录那套悬停：面板里有滑杆，鼠标按着拖的时候只要指针滑出去就收，等于不能用。
+  - 两个浮层都锚在顶栏右下角，会叠在一起，所以做成互斥：开目录时把面板收掉，开面板时把目录收掉。
+  - 面板里 `.nw-read-set-label{min-width:48px}`，四行的控制件左缘对齐（「每页栏数」四个字最长，不给它让位，上面三行就会各自飘）。
+  - 字号这一项仍然走 R211 那套本地覆盖（`fontPref` + localStorage `nw.read.font`，不动 `settings.fontSize`）：读的时候调大，写作页的正文不会跟着变大。
+  - 护栏：`scripts/verify-read-nav.mjs` 17 项。`changeFont` 的检查窗口从「按 600 字截」改成按它自己的收尾 `}, [fontSize]);` 截（后面紧跟着面板的 handlers，按字数截会把 `onReadSetting` 算进 `changeFont`，误报「changeFont 碰了 settings」）；行距/字体的断言从「设置里有那两栏」改成「面板里写进 `readLineHeight` / `readFontFamily`」；新增一条「阅读设置搬到阅读页上方，设置对话框里不再留一套」，断言面板、齿轮、`patchReadSettings({ readColumns: 2 })`、登记 Esc、三条 `set('readLineHeight'|readFontFamily|readColumns)` 必须**不存在**、以及设置里那句说明，另加互斥的两条。
+  - 验收：`node scripts/build-client.mjs` 21 道闸全绿、bundle 1,841,180 B；`node scripts/verify-all.mjs` 27 个检查 10.7s 全过；探针里量到面板 300×170、滑杆 198px、9 枚胶囊，截图 `.probe/rb-set219.png`。
+  - 未做：字距与段间距还是跟着写作页（`settings.letterSpacing` / 段间距共用一个值），要分的话下一轮一起加。
+
 - 第二百一十八轮（R218）**阅读字体也分开了**：
   - 用户原话：「字体样式也分开」。
   - 上一轮把行距分开了，字体还共用一个 `settings.fontFamily`：写作页换成了黑体，读书也变成黑体；想读书时换回宋体，写稿的屏幕字就跟着变。现在阅读页读 `settings.readFontFamily`，为空（没设过、或用户选了「跟写作一样」）时回落 `settings.fontFamily` —— 老用户打开什么都不用做，界面不变样。

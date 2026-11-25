@@ -258,15 +258,9 @@
    * 放前面就不会被系统替代成黑体；「书宋」这个名字只有装了方正书宋的机器才有，
    * 所以它后面接着 STSong 兜底，没装也还是宋体。
    */
-  const FONT_PRESETS = [
-    { value: '"Noto Serif SC","Source Han Serif SC","Songti SC",serif', label: '宋体' },
-    { value: '"书宋","方正书宋_GBK","FZShuSong-Z01S","STSong","Songti SC","SimSun",serif', label: '书宋' },
-    { value: '"KaiTi","Kaiti SC","STKaiti","KaiTi_GB2312",serif', label: '楷体' },
-    { value: '"FangSong","STFangsong","FangSong_GB2312","仿宋",serif', label: '仿宋' },
-    { value: '"LXGW WenKai","KaiTi","Kaiti SC",serif', label: '霞鹜文楷' },
-    { value: '"SimHei","Heiti SC","Microsoft YaHei",sans-serif', label: '黑体' },
-    { value: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', label: '等宽' },
-  ];
+  // R219：清单挪到了 client/src/40-ui.js 的 NW.FONT_PRESETS——阅读页上方的
+  // 设置面板也要给人挑字，两处共用一份，改字号命中顺序只改那一个地方。
+  const FONT_PRESETS = NW.FONT_PRESETS;
 
   /**
    * R218：字体选择器。原来这段是内联在「字体」那一栏里的，R218 要给阅读页
@@ -2510,39 +2504,14 @@
               label: NW.t('页宽') + ' · ' + (draft.pageWidth || 760) + 'px',
               children: rangeInput({ value: draft.pageWidth || 760, min: 560, max: 1000, step: 20, onChange: (v) => set('pageWidth', v) }),
             }),
-            // R125: 每页栏数。不放在「阅读」里给个数字，是因为这是一个口味选择：
-            // 一栏像纸书，两栏像期刊。放得太隐蔽也没用，它就在字号行距旁边。
-            NW.ui.field({
-              label: NW.t('每页栏数'),
-              children: NW.ui.seg({
-                ariaLabel: NW.t('每页栏数'),
-                value: Number(draft.readColumns) >= 2 ? '2' : '1',
-                onChange: (v) => set('readColumns', Number(v)),
-                options: [
-                  { value: '1', label: NW.t('一栏') },
-                  { value: '2', label: NW.t('双栏') },
-                ],
-              }),
-            }),
-            // R217：阅读行距单独一条。上面那条是写作页的行距，两条各存各的 ——
-            // 写稿要看清句子之间的缝，读书要一页装够行又不挤成一片。
-            NW.ui.field({
-              label: NW.t('阅读行距') + ' · ' + (draft.readLineHeight || 1.95).toFixed(2),
-              children: rangeInput({ value: draft.readLineHeight || 1.95, min: 1.4, max: 2.6, step: 0.05, onChange: (v) => set('readLineHeight', v) }),
-            }),
-            // R218：阅读字体也单列一条。空值表示「跟写作一样」，由 62-read.js
-            // 回落到 settings.fontFamily——老用户什么都不用做，界面不变样。
-            NW.ui.field({
-              label: NW.t('阅读字体') + (String(draft.readFontFamily || '') ? '' : ' · ' + NW.t('跟写作一样')),
-              children: fontPicker({
-                label: NW.t('阅读字体'),
-                value: draft.readFontFamily,
-                fallback: String(draft.fontFamily || '') || FONT_PRESETS[0].value,
-                allowSame: true,
-                onPick: (value) => set('readFontFamily', value),
-                sample: NW.t('夜里她给杂志社打了三次电话，前两次没人接。'),
-              }),
-            }),
+            // R219：阅读时的字号、行距、栏数、字体都搬到了阅读页上方的设置面板
+            // 里——读书时它们就在书上头，不用退出阅读、翻到设置里再找一遍。
+            // 这里留一句话，免得用户以为功能没了。
+            h(
+              'div',
+              { className: 'nw-dim', style: { fontSize: '12px', lineHeight: 1.7 } },
+              NW.t('阅读时的字号、行距、栏数与字体，在阅读页上方的设置里调。'),
+            ),
             // R11 ④: the caret is painted by the editor itself (.nw-cursor), so its
             // thickness, colour and blink are plain settings instead of a stylesheet
             // detail the user would have to hack.
