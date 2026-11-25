@@ -2707,22 +2707,32 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // editor with the wrong book's text. If the chapter is no longer on screen,
     // save the draft back to its original row and let the shelf refresh.
     const applyMoyuDraft = useCallback(
-      async (state) => {
+      async (state, opts) => {
         if (!state || state.chapterId == null) return;
+        const live = !!(opts && opts.live);
         const targetId = state.chapterId;
         const text = String(state.text == null ? '' : state.text);
         const current = chapterRef.current;
+        const editor = editorRef.current;
         if (current && String(current.id) === String(targetId)) {
-          const live =
-            editorRef.current && typeof editorRef.current.getContent === 'function'
-              ? String(editorRef.current.getContent())
+          const shown =
+            editor && typeof editor.getContent === 'function'
+              ? String(editor.getContent())
               : String(current.content == null ? '' : current.content);
-          if (text !== live && editorRef.current && typeof editorRef.current.setContent === 'function') {
-            editorRef.current.setContent(text);
+          if (text !== shown && editor) {
+            // R222: a live mirror updates the buffer quietly (caret kept, no
+            // re-centre); the final write on close takes the loud path because
+            // it is the one that must also survive the editor unmounting.
+            if (live && typeof editor.setContentLive === 'function') editor.setContentLive(text);
+            else if (typeof editor.setContent === 'function') editor.setContent(text);
           }
           await saveChapter(text, targetId);
           return;
         }
+        // The strip outlived the chapter it was opened for. Mirroring into the
+        // chapter that happens to be on screen would corrupt it, so a live pass
+        // simply waits; the closing pass writes the draft back to its own row.
+        if (live) return;
         await saveChapter(text, targetId);
         pushToast('摸鱼窗口的草稿已写回原章节', 'ok');
       },
@@ -2741,9 +2751,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const revision = Number(state.revision) || 0;
       if (revision <= moyuRef.current.revision) return;
       moyuRef.current.revision = revision;
-      if (!state.closed) return;
-      moyuRef.current.armed = false;
-      await applyMoyuDraft(state);
+      const closed = !!state.closed;
+      if (closed) moyuRef.current.armed = false;
+      // R222: the strip mirrors live now — every flushed revision lands in the
+      // manuscript immediately instead of at Esc, which is the one key the
+      // writer presses when someone walks up behind them.
+      await applyMoyuDraft(state, { live: !closed });
     }, [applyMoyuDraft]);
 
     // R187: the native strip needs an Electron main process, and the packaged
@@ -2780,13 +2793,30 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (event.key === 'Escape') win.close();
         });
         let committed = false;
+        // R222: mirror the strip into the manuscript while it is being typed,
+        // not only at pagehide. Esc/pagehide still sends the final text (a
+        // debounce can be pending when the window closes), and because the
+        // mirror is debounced a burst of keys is one write, not one per key.
+        let mirrorTimer = 0;
+        const flushDraft = (live) => {
+          const next = area.value;
+          if (next === text) return;
+          applyMoyuDraft({ chapterId, text: next }, { live }).catch(() => {});
+        };
+        area.addEventListener('input', () => {
+          if (mirrorTimer) win.clearTimeout(mirrorTimer);
+          mirrorTimer = win.setTimeout(() => {
+            mirrorTimer = 0;
+            flushDraft(true);
+          }, 260);
+        });
         win.addEventListener('pagehide', () => {
           if (committed) return;
           committed = true;
+          if (mirrorTimer) win.clearTimeout(mirrorTimer);
+          mirrorTimer = 0;
           if (pipRef.current === win) pipRef.current = null;
-          const next = area.value;
-          if (next === text) return;
-          applyMoyuDraft({ chapterId, text: next }).catch(() => {});
+          flushDraft(false);
         });
         pipRef.current = win;
         area.focus();
@@ -2898,7 +2928,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (!moyuRef.current.armed) return;
         pollMoyu().catch(() => {});
       };
-      const timer = window.setInterval(tick, 1100);
+      // R222: 280ms, not 1100ms — the strip mirrors live now, so this interval
+      // is the mirror's latency for the native strip (the picture-in-picture
+      // path pushes from its own input event and does not wait for it).
+      const timer = window.setInterval(tick, 280);
       const onFocus = () => tick();
       const onVisible = () => {
         if (document.visibilityState === 'visible') tick();

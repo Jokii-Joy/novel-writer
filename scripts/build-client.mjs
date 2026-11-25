@@ -270,6 +270,17 @@ if (moyuStrip.status !== 0) {
   process.exit(1);
 }
 
+// R222: 打字机开着的时候，居中规则与段落光带不能在同一帧里轮流写 scrollTop
+// （「在非最后一行打字时页面上下抖动」），摸鱼纸条也必须边打边同步而不是 ESC
+// 才写回。这两条都只在运行时看得出来，用源码契约钉住。
+const shake = spawnSync(process.execPath, [join(here, 'verify-typewriter-shake.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (shake.status !== 0) {
+  console.error('build-client: 打字机/摸鱼镜像 regressed（两条滚动规则又开始轮流 / 纸条又只在 ESC 同步）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

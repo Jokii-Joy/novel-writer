@@ -41,7 +41,10 @@ ok(/Padding="20,14,20,10"/.test(ps1), 'the right padding still reserves room for
 ok(/Add_PreviewKeyDown/.test(ps1) && /Key\]::Escape/.test(ps1) && /\$win\.Close\(\)/.test(ps1),
   'Esc no longer closes the strip');
 ok(/\$win\.Add_Closing\(\{ & \$save \}\)/.test(ps1), 'closing no longer writes the draft');
-ok(/FromMilliseconds\(700\)/.test(ps1), 'the 700ms autosave timer is gone');
+// R222: the strip is mirrored live, so its flush timer must stay short — a
+// 700ms+ interval put the manuscript a clause behind the writer's typing.
+const flushMs = Number((ps1.match(/FromMilliseconds\((\d+)\)/) || [])[1] || 0);
+ok(flushMs > 0 && flushMs <= 400, 'the strip flush timer is missing or too slow for the live mirror');
 
 // --- 2. the Electron window ---------------------------------------------------
 ok(!/id="close"/.test(html), 'moyu.html still renders the × button');
@@ -60,7 +63,13 @@ ok(!/\u00d7/.test(pip), 'the PiP strip still carries a × glyph');
 ok(/scrollbar-width:none/.test(pip), 'the PiP strip can show a scrollbar again');
 ok(/if \(event\.key === 'Escape'\) win\.close\(\)/.test(pip), 'Esc no longer closes the PiP strip');
 ok(/doc\.body\.append\(style, area\)/.test(pip), 'the PiP strip appends something besides the textarea');
-ok(/applyMoyuDraft\(\{ chapterId, text: next \}\)/.test(pip), 'closing the PiP strip no longer writes the draft back');
+ok(/applyMoyuDraft\(\{ chapterId, text: next \}, \{ live \}\)/.test(pip), 'the strip no longer routes its flush through applyMoyuDraft');
+// R222: the strip mirrors live. Both halves are required — the input listener
+// is the live mirror, pagehide is the final write that survives a close, and a
+// build that has only one of them either loses the last keystrokes or goes back
+// to "ESC 才同步".
+ok(/addEventListener\('input'/.test(pip), 'the PiP strip no longer mirrors the draft while typing');
+ok(/addEventListener\('pagehide'/.test(pip) && /flushDraft\(false\)/.test(pip), 'closing the PiP strip no longer writes the draft back');
 
 // --- report -------------------------------------------------------------------
 for (const message of problems) console.log('  FAIL ' + message);

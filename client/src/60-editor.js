@@ -2635,8 +2635,21 @@ const SEL_EMIT_MS = 120;
       // reveal above already guarantees the caret is on screen, which is the
       // only thing the band would have added here.
       if (arrowNav) return null;
-      // R54b: typewriter off (or the caret already visible) — the band still
-      // needs the caret inside it, or the writer types into the dimmed part.
+      // R222: with the typewriter on, `caretScrollTop('center')` returns null in
+      // its steady state — the caret line is *already* in the middle — and the
+      // old fallthrough then let the paragraph band pull the view on the same
+      // keystroke. The two rules enclose different targets by construction (one
+      // centres the caret line, the other top-aligns the paragraph), so once a
+      // paragraph is taller than half the pane they hand the viewport back and
+      // forth: the band drags the column up by a line, the next centre pass
+      // pulls it down again. That ping-pong is exactly "在非最后一行打字时页面
+      // 上下抖动" — a real manuscript at 20px/56px in a 712px pane only needs
+      // paragraphs of six or more lines to hit it, and the last paragraph never
+      // does because nothing follows it to re-wrap. Only one scroll rule may own
+      // a frame, so when centring is active the band stays out of it entirely.
+      if (mode === 'center') return null;
+      // R54b: typewriter off — the band still needs the caret inside it, or the
+      // writer types into the dimmed part.
       return planBandScroll(view, getM);
     }
 
@@ -4720,6 +4733,43 @@ const SEL_EMIT_MS = 120;
           const text = typeof next === 'string' ? next : '';
           setEditorText(text, text.length, text.length);
           flushNow();
+        },
+        /**
+         * R222: mirror a draft typed in the 摸鱼 strip without stealing the
+         * view. The writer is looking at the strip, so the manuscript must
+         * follow the text quietly: the caret keeps its offset (clamped into the
+         * new length) and the frame is a *layout* pass only. Going through
+         * setContent() here would park the caret at the end and re-centre the
+         * column on it every mirrored keystroke — the mirrored text would
+         * arrive by the page lurching to the bottom.
+         */
+        setContentLive(next) {
+          const ta = taRef.current;
+          if (!ta) return;
+          const text = typeof next === 'string' ? next : '';
+          if (ta.value === text) return;
+          const caret = clampNum(numOf(ta.selectionStart, text.length), 0, text.length);
+          ta.value = text;
+          valueRef.current = text;
+          try {
+            ta.setSelectionRange(caret, caret);
+          } catch (err) {
+            /* ignore */
+          }
+          dirtyRef.current = true;
+          const notifyDirty = propsRef.current.onDirty;
+          if (typeof notifyDirty === 'function') {
+            try {
+              notifyDirty(true);
+            } catch (err) {
+              /* ignore */
+            }
+          }
+          scheduleSave();
+          if (findRef.current.open) refreshMatches();
+          rebuildHighlights();
+          notifyContent();
+          scheduleMeasure(false);
         },
         getContent() {
           return currentValue();

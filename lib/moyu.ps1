@@ -1,4 +1,4 @@
-﻿param(
+param(
   [Parameter(Mandatory = $true)][string]$In,
   [Parameter(Mandatory = $true)][string]$Out,
   [string]$Title = '文档1 - Word',
@@ -56,7 +56,10 @@ $save = {
 }
 $script:last = $box.Text
 $timer = New-Object System.Windows.Threading.DispatcherTimer
-$timer.Interval = [TimeSpan]::FromMilliseconds(700)
+# R222: the manuscript mirrors this buffer live, so the strip flushes on a
+# short timer instead of only at close (700ms made the editor trail a whole
+# clause behind). The write is small and gated by a text comparison.
+$timer.Interval = [TimeSpan]::FromMilliseconds(280)
 $timer.Add_Tick({
   if ($box.Text -ne $script:last) {
     $script:last = $box.Text
