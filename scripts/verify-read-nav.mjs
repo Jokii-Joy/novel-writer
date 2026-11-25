@@ -253,6 +253,29 @@ check('上层把位置存成「章 + 偏移」，并交给阅读页', () => {
   assert(/pos\.chapterId === want \? pos\.at : null/.test(body), 'startAt 没有核对是不是同一章就用了');
 });
 
+// R217：阅读行距与写作行距分开。
+check('阅读页的行距走自己的设置', () => {
+  // 编辑器那一行也用 `const lineHeight = clampNum(`，所以要按 readLineHeight 定位，
+  // 不能拿到全文第一处就断言。
+  const at = code.indexOf('const lineHeight = clampNum(numOf(settings.readLineHeight');
+  assert(at >= 0, '阅读页没有读 readLineHeight');
+  const line = code.slice(at, code.indexOf(';', at));
+  assert(/^const lineHeight = clampNum\(numOf\(settings\.readLineHeight,/.test(line), '阅读行距的形式不对');
+  assert(/clampNum\(numOf\(settings\.readLineHeight/.test(line) && line.includes('1.2, 2.6'), '阅读行距的上下限没有单独夹');
+  assert(/NW\.t\('阅读行距'\)/.test(code), '设置里没有「阅读行距」这一条');
+  assert(/set\('readLineHeight'/.test(code), '设置里的阅读行距没有接到 readLineHeight');
+});
+// R217：目录按钮与字号之间要有缝，目录要「停上去开、移开收」。
+check('目录与字号分开，目录改成悬停展开', () => {
+  assert(/\.nw-read-navgap\{/.test(code), '没有 .nw-read-navgap');
+  assert(/className: 'nw-read-navgap'/.test(code), '导航条里没有插那道细缝');
+  assert(/const tocCloseTimerRef = React\.useRef\(0\);/.test(code), '没有目录的收起定时器');
+  assert(/onPointerEnter: openToc/.test(code), '目录按钮没有悬停展开');
+  assert(/onPointerLeave: scheduleTocClose/.test(code), '目录按钮没有移开收起');
+  const at = code.indexOf("className: 'nw-read-toc'");
+  const body = code.slice(at, at + 260);
+  assert(/onPointerEnter: cancelTocClose/.test(body), '指针走进目录面板时会被收起');
+});
 // ---------------------------------------------------------------------------
 console.log('');
 if (problems.length) {

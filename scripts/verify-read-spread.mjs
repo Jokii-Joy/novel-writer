@@ -459,7 +459,8 @@ for (const c of cases) {
   if (/\.nw-read-sheet\[data-spread="1"\]::before/.test(src)) {
     problems.push('中缝还留着 1px 亮线');
   }
-  must(/\.nw-read-spine\{[\s\S]*?radial-gradient\(52% 100% at 50% 50%/, '中缝没有塌陷核');
+  // R217：塌陷核放宽到 64% 并向两侧散开，仍然必须是一条暗（不许出现亮带）。
+  must(/\.nw-read-spine\{[\s\S]*?radial-gradient\(64% 100% at 50% 50%/, '中缝没有塌陷核');
   // 3) R156：一张纸的翻页层必须裁在书框内；裁剪不能在叶子上（会压平 preserve-3d）。
   must(/\.nw-read-flip\{[^}]*overflow:hidden/, '翻页层没有裁在书框内：纸会越出书沿');
   must(/R156: 翻页层裁在书框里/, '翻页层缺少「纸不出书框」的说明');

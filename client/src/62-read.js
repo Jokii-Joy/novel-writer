@@ -268,6 +268,10 @@
 .nw-read-bar-btn:disabled:hover{color:var(--nw-read-muted);background:transparent;border-color:transparent;}
 /* R211：目录与字号的落点。目录本身是一个和朗读设置同款的浮层，挂在顶栏下面。 */
 .nw-read-navbar{position:relative;display:flex;align-items:center;gap:2px;}
+/* R217：目录与字号原来只隔 2px，一眼看去像一颗长条按钮。中间插一道细缝，
+   三颗按钮才读成「目录 | 字号」两件事。 */
+.nw-read-navgap{width:9px;flex:0 0 auto;align-self:stretch;margin:3px 1px;
+  border-left:1px solid var(--nw-line);opacity:.55;}
 .nw-read-toc{
   position:absolute;top:calc(100% + 8px);right:0;z-index:9;
   width:min(300px,72vw);max-height:min(60vh,420px);overflow-y:auto;
@@ -605,25 +609,14 @@
      现在缝是舞台里一个真实的元素：压在正文之上（2）、纸之下（3），
      一定看得见，也一定不会被纸的滚动内容吃掉。 */
   background:
-    /* R215：真书的纸不是平的——贴着书脊的那几十毫米是往下弯的，光顺着弧面溜走，
-       所以缝的两侧各有一条更亮的窄带（弧顶受光），紧挨着书脊再压一道暗。少了
-       这两条窄带，缝就只是一道灰色喷雾，纸看起来是一块硬板。 */
-    linear-gradient(to right,
+    /* R217：原来这里画了两条亮带（纸往缝里弯、弧顶受光），结果在纸中间被读成
+       「两条竖线」——白纸上再亮一点就是一道线，人眼专挑这种东西看。真书摊开时
+       中缝里能看见的其实只有一条从书脊向外散开的暗，越往外越淡，没有边。
+       所以这里只留暗、不留亮：一条宽的软阴影，靠书脊最深处也才 16%。 */
+    radial-gradient(64% 100% at 50% 50%,
       color-mix(in srgb, #000 16%, transparent) 0,
-      color-mix(in srgb, #000 6%, transparent) 2.5%,
-      color-mix(in srgb, #fff 34%, transparent) 9%,
-      color-mix(in srgb, #fff 14%, transparent) 16%,
-      transparent 26%),
-    linear-gradient(to left,
-      color-mix(in srgb, #000 16%, transparent) 0,
-      color-mix(in srgb, #000 6%, transparent) 2.5%,
-      color-mix(in srgb, #fff 34%, transparent) 9%,
-      color-mix(in srgb, #fff 14%, transparent) 16%,
-      transparent 26%),
-    radial-gradient(52% 100% at 50% 50%,
-      color-mix(in srgb, #000 20%, transparent) 0,
-      color-mix(in srgb, #000 11%, transparent) 26%,
-      color-mix(in srgb, #000 3%, transparent) 68%,
+      color-mix(in srgb, #000 9%, transparent) 28%,
+      color-mix(in srgb, #000 3%, transparent) 62%,
       transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
   mask-image:linear-gradient(to bottom, transparent, #000 9%, #000 91%, transparent);
@@ -1541,7 +1534,11 @@
     // R211: 阅读页内的字号按钮写的是这里，不是 settings —— 见 readFontPref()。
     const [fontPref, setFontPref] = React.useState(readFontPref);
     const fontSize = fontPref == null ? bookFont : clampNum(fontPref, 11, 42);
-    const lineHeight = clampNum(numOf(settings.lineHeight, 2), 1.1, 3.4);
+    // R217：行距不再跟写作页共用。编辑器的行距是「写稿时看得清自己的句子」，
+     // 读书的行距是「一页装多少行才不喘」，两件事本来就该各调各的。阅读页读
+     // settings.readLineHeight（设置里的「阅读行距」），没设过就沿用老值，
+     // 老用户打开不会觉得书忽然变样。
+    const lineHeight = clampNum(numOf(settings.readLineHeight, numOf(settings.lineHeight, 1.95)), 1.2, 2.6);
     // R125: 一页正文分几栏。1 = 单栏，2 = 双栏；测量时还会被「一栏至少 22
     // 个字」这条底线再压回去，所以这个值只是偏好，不是命令。
     const readColumns = clampNum(numOf(settings.readColumns, 2), 1, 2) >= 2 ? 2 : 1;
@@ -2287,8 +2284,29 @@
     const [speaking, setSpeaking] = React.useState(false);
     const [speakError, setSpeakError] = React.useState('');
     const [speakMenu, setSpeakMenu] = React.useState(false);
-    // R211: 目录抽屉。只在读者按「目录」时展开，翻页与朗读都不碰它。
+    // R211: 目录抽屉。翻页与朗读都不碰它。
+    // R217: 改成「鼠标停上去就展开、移开就收起」——点一下再点一下是这个抽屉里
+    // 最笨的一步，读者的手本来就在右上角。指针从按钮走到展开的面板上会穿过
+    // 一条 8px 的缝，所以收起要等一小会儿（和标注小卡同一个 150ms 的思路）。
     const [tocOpen, setTocOpen] = React.useState(false);
+    const tocCloseTimerRef = React.useRef(0);
+    const cancelTocClose = React.useCallback(() => {
+      if (tocCloseTimerRef.current) {
+        window.clearTimeout(tocCloseTimerRef.current);
+        tocCloseTimerRef.current = 0;
+      }
+    }, []);
+    const openToc = React.useCallback(() => {
+      cancelTocClose();
+      setTocOpen(true);
+    }, [cancelTocClose]);
+    const scheduleTocClose = React.useCallback(() => {
+      if (tocCloseTimerRef.current) return;
+      tocCloseTimerRef.current = window.setTimeout(() => {
+        tocCloseTimerRef.current = 0;
+        setTocOpen(false);
+      }, 150);
+    }, []);
     const [speakVoices, setSpeakVoices] = React.useState([]);
     const [speakRate, setSpeakRate] = React.useState(() => {
       const raw = Number(readSpeakPref('rate'));
@@ -4424,10 +4442,17 @@
               'aria-expanded': tocOpen ? 'true' : 'false',
               'aria-label': NW.t('目录'),
               title: NW.t('目录'),
+              onPointerEnter: openToc,
+              onPointerLeave: scheduleTocClose,
+              onFocus: openToc,
+              onBlur: scheduleTocClose,
+              // 触摸屏没有悬停，点一下仍然要能开合。
               onClick: () => setTocOpen((v) => !v),
             },
             NW.t('目录'),
           ),
+          // R217：目录与字号之间的那道细缝，见 .nw-read-navgap。
+          h('span', { className: 'nw-read-navgap', 'aria-hidden': 'true' }),
           h(
             'button',
             {
@@ -4457,7 +4482,13 @@
           tocOpen
             ? h(
                 'div',
-                { className: 'nw-read-toc', role: 'dialog', 'aria-label': NW.t('目录') },
+                {
+                  className: 'nw-read-toc',
+                  role: 'dialog',
+                  'aria-label': NW.t('目录'),
+                  onPointerEnter: cancelTocClose,
+                  onPointerLeave: scheduleTocClose,
+                },
                 tocRows.length
                   ? tocRows.map((row) =>
                       h(

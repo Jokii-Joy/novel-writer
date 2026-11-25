@@ -2489,6 +2489,12 @@
                 ],
               }),
             }),
+            // R217：阅读行距单独一条。上面那条是写作页的行距，两条各存各的 ——
+            // 写稿要看清句子之间的缝，读书要一页装够行又不挤成一片。
+            NW.ui.field({
+              label: NW.t('阅读行距') + ' · ' + (draft.readLineHeight || 1.95).toFixed(2),
+              children: rangeInput({ value: draft.readLineHeight || 1.95, min: 1.4, max: 2.6, step: 0.05, onChange: (v) => set('readLineHeight', v) }),
+            }),
             // R11 ④: the caret is painted by the editor itself (.nw-cursor), so its
             // thickness, colour and blink are plain settings instead of a stylesheet
             // detail the user would have to hack.

@@ -90,10 +90,14 @@ ok('a turn is slow enough to read', /Math\.round\(780 \* \(span \/ 180\)\)/.test
 // R216：鼓起来的那条高光要跟着 --nw-curl 走。停着不动的高光是印上去的，
 // 跟着角度走的才像纸面在转。
 ok('the highlight travels with the bend', /radial-gradient\(70% 124% at calc\(100% - var\(--nw-curl, 0\) \* 72%\) 50%/.test(code));
-// R215：贴书脊的那几十像素要有两条亮带（纸往缝里弯下去，弧顶受光），
-// 少了它们，纸就是一块平板，缝只是一道灰喷雾。
-ok('the paper dips into the gutter', /linear-gradient\(to right,\s*color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?#fff 34%/.test(code));
-ok('both pages dip the same way', /linear-gradient\(to left,\s*color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?#fff 34%/.test(code));
+// R217：中缝只留一条向外散开的暗。R215/R216 那两条亮带（纸往缝里弯、弧顶受光）
+// 在真纸上被读成了「两条竖线」——白纸上再亮一点就是一道线。所以现在反过来守：
+// 中缝里不许出现任何亮色，只许有一条从深到浅的暗。
+const spineAt = code.indexOf('.nw-read-spine{');
+const spineRule = spineAt < 0 ? '' : code.slice(spineAt, code.indexOf('}', spineAt));
+ok('the gutter carries no bright band', spineRule.length > 0 && !/#fff/.test(spineRule));
+ok('the gutter is one soft shadow', /radial-gradient\(64% 100% at 50% 50%,[\s\S]{0,260}?color-mix\(in srgb, #000 16%, transparent\) 0,[\s\S]{0,220}?transparent 100%\)/.test(spineRule));
+ok('the shadow fades before it reaches the type', /color-mix\(in srgb, #000 3%, transparent\) 62%/.test(spineRule));
 ok('the gutter no longer eats the text', /\.nw-read-spine\{[\s\S]{0,320}?width:118px/.test(code));
 // 书脊的暗度跟着纸走：贴平时浅、立起来时深。少了这一条，纸像在空中和书没有关系。
 ok('the fold deepens while the page is lifted',
