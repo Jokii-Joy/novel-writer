@@ -18823,7 +18823,11 @@ const SEL_EMIT_MS = 120;
     // 变量，一处赋值全身生效。写法跟编辑器的 fontStackOf 一致：已经是字体栈
     // （带逗号或引号）就原样用，只写了一个族名就补一层兜底。
     const readerFont = (() => {
-      const raw = String(settings.fontFamily || '').trim();
+      // R218：阅读字体与写作字体分开。settings.readFontFamily 为空（老用户、
+      // 或用户在设置里选了「跟写作一样」）就回落 settings.fontFamily，界面
+      // 不变样；选了具体字形就只影响阅读页。
+      const wanted = String(settings.readFontFamily || '').trim();
+      const raw = wanted || String(settings.fontFamily || '').trim();
       if (!raw) return '';
       if (/[,"']/.test(raw)) return raw;
       return '"' + raw.replace(/"/g, '') + '","Songti SC","SimSun",serif';
@@ -33507,9 +33511,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   ];
 
   /**
-   * R161：可选的笔迹。存的是一整条字体栈（settings.fontFamily），编辑器与阅读页
-   * 读的是同一个值（`60-editor.js` 的 `fontStackOf` 会把它原样交给 CSS，
-   * `62-read.js` 把它写到 `--nw-read-serif`）。
+   * R161：可选的笔迹。存的是一整条字体栈（`settings.fontFamily` 给写作页，
+   * `settings.readFontFamily` 给阅读页；后者为空时回落前者）。编辑器那边由
+   * `60-editor.js` 的 `fontStackOf` 原样交给 CSS，阅读页由 `62-read.js` 写到
+   * `--nw-read-serif`。
    *
    * 每条前面的名字是这台机器上真正会命中的那个面——Chrome 报回来的平台字体：
    * Windows 的 KaiTi / FangSong / STSong（华文宋体）都在，所以楷体、仿宋、书宋
@@ -33525,6 +33530,64 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     { value: '"SimHei","Heiti SC","Microsoft YaHei",sans-serif', label: '黑体' },
     { value: 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace', label: '等宽' },
   ];
+
+  /**
+   * R218：字体选择器。原来这段是内联在「字体」那一栏里的，R218 要给阅读页
+   * 再来一份（读者挑字和作者挑字是两件事：写稿久了眼睛熟一种字形，读书时
+   * 想换回舒服的宋体），所以抽成函数——两份的标记、aria、预览都一样，只有
+   * 读写的键不同。
+   *
+   * allowSame 为真时在最前面多一枚「跟写作一样」，选中即把值清空，让
+   * 62-read.js 回落到 settings.fontFamily。
+   */
+  function fontPicker(props) {
+    const cur = String(props.value || '');
+    const chips = FONT_PRESETS.map((preset) =>
+      h(
+        'button',
+        {
+          key: preset.value,
+          type: 'button',
+          className: 'nw-chip nw-font-chip',
+          'data-active': cur === preset.value ? '1' : '0',
+          'aria-pressed': cur === preset.value ? 'true' : 'false',
+          style: { fontFamily: preset.value },
+          title: preset.value,
+          onClick: () => props.onPick(preset.value),
+        },
+        preset.label,
+      ),
+    );
+    if (props.allowSame) {
+      chips.unshift(
+        h(
+          'button',
+          {
+            key: '__same',
+            type: 'button',
+            className: 'nw-chip nw-font-chip',
+            'data-active': cur === '' ? '1' : '0',
+            'aria-pressed': cur === '' ? 'true' : 'false',
+            title: NW.t('跟写作页用同一个字形'),
+            onClick: () => props.onPick(''),
+          },
+          NW.t('跟写作一样'),
+        ),
+      );
+    }
+    return [
+      h('div', { className: 'nw-font-pick', role: 'group', 'aria-label': props.label }, chips),
+      h(
+        'div',
+        {
+          className: 'nw-font-preview',
+          style: { fontFamily: cur || props.fallback },
+          'aria-hidden': 'true',
+        },
+        props.sample,
+      ),
+    ];
+  }
 
   /**
    * Settings sections, in render order. The order here IS the order of the
@@ -35686,37 +35749,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // 字体画，挑的时候就能看见长什么样；下面还给一行正文范例。
             NW.ui.field({
               label: NW.t('字体'),
-              children: [
-                h(
-                  'div',
-                  { className: 'nw-font-pick', role: 'group', 'aria-label': NW.t('字体') },
-                  FONT_PRESETS.map((preset) =>
-                    h(
-                      'button',
-                      {
-                        key: preset.value,
-                        type: 'button',
-                        className: 'nw-chip nw-font-chip',
-                        'data-active': String(draft.fontFamily || '') === preset.value ? '1' : '0',
-                        'aria-pressed': String(draft.fontFamily || '') === preset.value ? 'true' : 'false',
-                        style: { fontFamily: preset.value },
-                        title: preset.value,
-                        onClick: () => set('fontFamily', preset.value),
-                      },
-                      preset.label,
-                    ),
-                  ),
-                ),
-                h(
-                  'div',
-                  {
-                    className: 'nw-font-preview',
-                    style: { fontFamily: String(draft.fontFamily || '') || FONT_PRESETS[0].value },
-                    'aria-hidden': 'true',
-                  },
-                  NW.t('她站在檐下，看雨水沿着一片叶子的脉络走到尽头。'),
-                ),
-              ],
+              children: fontPicker({
+                label: NW.t('字体'),
+                value: draft.fontFamily,
+                fallback: FONT_PRESETS[0].value,
+                onPick: (value) => set('fontFamily', value),
+                sample: NW.t('她站在檐下，看雨水沿着一片叶子的脉络走到尽头。'),
+              }),
             }),
             h(
               'div',
@@ -35753,6 +35792,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             NW.ui.field({
               label: NW.t('阅读行距') + ' · ' + (draft.readLineHeight || 1.95).toFixed(2),
               children: rangeInput({ value: draft.readLineHeight || 1.95, min: 1.4, max: 2.6, step: 0.05, onChange: (v) => set('readLineHeight', v) }),
+            }),
+            // R218：阅读字体也单列一条。空值表示「跟写作一样」，由 62-read.js
+            // 回落到 settings.fontFamily——老用户什么都不用做，界面不变样。
+            NW.ui.field({
+              label: NW.t('阅读字体') + (String(draft.readFontFamily || '') ? '' : ' · ' + NW.t('跟写作一样')),
+              children: fontPicker({
+                label: NW.t('阅读字体'),
+                value: draft.readFontFamily,
+                fallback: String(draft.fontFamily || '') || FONT_PRESETS[0].value,
+                allowSame: true,
+                onPick: (value) => set('readFontFamily', value),
+                sample: NW.t('夜里她给杂志社打了三次电话，前两次没人接。'),
+              }),
             }),
             // R11 ④: the caret is painted by the editor itself (.nw-cursor), so its
             // thickness, colour and blink are plain settings instead of a stylesheet

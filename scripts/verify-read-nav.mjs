@@ -277,6 +277,20 @@ check('目录与字号分开，目录改成悬停展开', () => {
   assert(/onPointerEnter: cancelTocClose/.test(body), '指针走进目录面板时会被收起');
 });
 // ---------------------------------------------------------------------------
+// R218：阅读字体与写作字体分开。空的 readFontFamily 要回落写作那个值，
+// 所以读侧必须写成「先 readFontFamily，空了再用 fontFamily」。
+check('阅读字体与写作字体分开', () => {
+  const at = code.indexOf('const wanted = String(settings.readFontFamily');
+  assert(at >= 0, '阅读页没有读 readFontFamily');
+  const body = code.slice(at, at + 320);
+  assert(/const raw = wanted \|\| String\(settings\.fontFamily/.test(body), '阅读字体没有回落到写作字体');
+  assert(/NW\.t\('阅读字体'\)/.test(code), '设置里没有「阅读字体」这一条');
+  assert(/set\('readFontFamily'/.test(code), '设置里的阅读字体没有接到 readFontFamily');
+  assert(/function fontPicker\(props\)/.test(code), '字体选择器没有抽成 fontPicker');
+  assert(/props\.allowSame/.test(code), '阅读字体的「跟写作一样」没有实现');
+  assert(/NW\.t\('跟写作一样'\)/.test(code), '缺少「跟写作一样」这个选项');
+  assert(/children: fontPicker\(\{\s*label: NW\.t\('字体'\)/.test(code), '写作字体没有走同一个 fontPicker');
+});
 console.log('');
 if (problems.length) {
   console.log(`verify-read-nav: ${passed} passed, ${problems.length} failed`);

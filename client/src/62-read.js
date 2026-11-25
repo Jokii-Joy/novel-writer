@@ -1549,7 +1549,11 @@
     // 变量，一处赋值全身生效。写法跟编辑器的 fontStackOf 一致：已经是字体栈
     // （带逗号或引号）就原样用，只写了一个族名就补一层兜底。
     const readerFont = (() => {
-      const raw = String(settings.fontFamily || '').trim();
+      // R218：阅读字体与写作字体分开。settings.readFontFamily 为空（老用户、
+      // 或用户在设置里选了「跟写作一样」）就回落 settings.fontFamily，界面
+      // 不变样；选了具体字形就只影响阅读页。
+      const wanted = String(settings.readFontFamily || '').trim();
+      const raw = wanted || String(settings.fontFamily || '').trim();
       if (!raw) return '';
       if (/[,"']/.test(raw)) return raw;
       return '"' + raw.replace(/"/g, '') + '","Songti SC","SimSun",serif';

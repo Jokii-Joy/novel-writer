@@ -1,5 +1,13 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百一十八轮（R218）**阅读字体也分开了**：
+  - 用户原话：「字体样式也分开」。
+  - 上一轮把行距分开了，字体还共用一个 `settings.fontFamily`：写作页换成了黑体，读书也变成黑体；想读书时换回宋体，写稿的屏幕字就跟着变。现在阅读页读 `settings.readFontFamily`，为空（没设过、或用户选了「跟写作一样」）时回落 `settings.fontFamily` —— 老用户打开什么都不用做，界面不变样。
+  - 做法的关键是把「字体选择器」抽成 `fontPicker()`（`client/src/95-dialogs.js`）：写作与阅读两栏用的是同一个函数，只是键不同。阅读那份多一枚「跟写作一样」，选中即把值清空，回落立即发生；栏目标题也会跟着显示「· 跟写作一样」，不用猜当前生效的是哪一个。
+  - `client/src/62-read.js` 的 `readerFont` 改成 `const wanted = String(settings.readFontFamily || '').trim(); const raw = wanted || String(settings.fontFamily || '').trim();`。写侧、纸上的副本、页码、眉题都吃 `--nw-read-serif`，一处赋值全身生效（R159 的结构没动）。
+  - 护栏：`scripts/verify-read-nav.mjs` 加到 16 项，新增「阅读字体与写作字体分开」（读侧必须「先 readFontFamily、空了才用 fontFamily」，设置里有「阅读字体」、「跟写作一样」、写作那栏也走同一个 `fontPicker`）。`build-client` 21 道闸全绿、bundle 1,832,072 B；`npm test` 27 个检查 9.1s 全过。
+  - 未做：阅读页的字距 / 段间距还没单独开（现在跟着写作页），要的话下一轮一起加。
+
 - 第二百一十七轮（R217）**阅读行距独立、目录悬停开合、中缝不再是两条线**：
   - 用户原话：「阅读页面的行间距与编辑页面的独立分开。目录按钮与字号挨得太近，并且目录改成鼠标聚焦展开，失焦收起。书籍的中间怎么两条竖线。」
   - **阅读行距独立**：`client/src/62-read.js` 原来读 `settings.lineHeight`（和写作页同一个值，2.0 左右在阅读页太挤）。现在读 `settings.readLineHeight`，没设过就回落到旧的写作行距（老用户界面不变样），夹在 1.2–2.6；设置面板里新增「阅读行距 · 2.10」滑杆（1.4–2.6，步长 0.05）。两个页面从此各调各的。
