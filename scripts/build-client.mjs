@@ -292,6 +292,16 @@ if (focusGate.status !== 0) {
   process.exit(1);
 }
 
+// R224: 浅色主题的半小时轮换要按墙上时钟对齐。旧的 setInterval 从面板打开
+// 那一刻起算，重启一次就归零，于是「设了却从不生效」。
+const themeGate = spawnSync(process.execPath, [join(here, 'verify-theme-rotate.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (themeGate.status !== 0) {
+  console.error('build-client: 主题轮换 regressed（又从零计时了 / 错过边界不补 / 池子空了）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

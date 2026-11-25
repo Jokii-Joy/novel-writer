@@ -29,6 +29,7 @@ public static class NwMoyuWin {
 '@
 Add-Type -TypeDefinition $win32
 $script:hostWindow = [NwMoyuWin]::GetForegroundWindow()
+$script:hostTucked = $false
 
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -115,18 +116,24 @@ $win.Add_Loaded({
     if ($line -ge 0) { $box.ScrollToLine([Math]::Max(0, $line - 2)) }
   } catch { }
   $box.Focus() | Out-Null
-  # R223: take the foreground first, then put the writing app away — minimizing a
-  # *foreground* window would hand the activation to whatever is behind it, so the
-  # strip could come up unfocused on the very first keystroke.
+  # R223: ask for the foreground here; the tuck itself waits for Add_Activated —
+  # at Loaded time Activate() can still fail, and minimizing the host while it is
+  # still the foreground window hands the keyboard to some other program.
   try { $win.Activate() | Out-Null } catch { }
-  if ($script:hostWindow -ne [IntPtr]::Zero) {
+  $box.Focus() | Out-Null
+})
+$win.Add_Activated({
+  # R223c: only take the host away once this window really owns the foreground,
+  # then put the caret back in the box (the activation shuffle can drop it).
+  if (-not $script:hostTucked -and $script:hostWindow -ne [IntPtr]::Zero) {
     try {
       if ([NwMoyuWin]::IsWindow($script:hostWindow) -and -not [NwMoyuWin]::IsIconic($script:hostWindow)) {
         [NwMoyuWin]::ShowWindowAsync($script:hostWindow, 6) | Out-Null
       }
     } catch { }
+    $script:hostTucked = $true
+    $box.Focus() | Out-Null
   }
-  $box.Focus() | Out-Null
 })
 
 $win.ShowDialog() | Out-Null

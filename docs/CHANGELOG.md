@@ -1,5 +1,16 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百二十四轮（R224）**纸条一开就有插入点；浅色主题的半小时轮换真的会换**：
+  - 用户原话：「鼠标没聚焦摸鱼框。浅色主题定时轮换不是半个小时吗，怎么没变」。
+  - **问题一：窗口在前台 ≠ 输入框有插入点**。R223 把「最小化宿主」放在了纸条刚显示的那一瞬，而 Windows 的激活权在这一刻还在几个窗口之间倒手：纸条的窗口亮起来了，网页里的 textarea 却还没拿到键盘，于是你看着它在屏幕上，字却打不进去（第一下必须先用鼠标点一下）。修法分三面，原则只有一条——**等前台真的归纸条之后，再去动宿主，动完把键盘要回来**。
+    - Electron 面（`lib/moyu.js`）：新增 `focusStrip()`（`win.focus()` + `win.webContents.focus()`，后者才是把键盘交给网页）；`ready-to-show` 里 `win.show(); focusStrip();` 之后**推迟 160ms** 才 `minimizeHost()`，紧跟着再 `focusStrip()` 一次；`nw-moyu:init` 回复完页面再 `setTimeout(focusStrip, 0)`，因为那一刻页面才刚挂上 textarea。
+    - 纸条网页（`lib/moyu.html`）：补一个 `window.addEventListener('focus', …)`——从别的窗口切回来、或宿主被最小化之后系统把前台还给你，焦点要落回正文而不是悬在这张纸上。
+    - PowerShell 稿纸条（`lib/moyu.ps1`）：把最小化从 `Add_Loaded` 搬到 `Add_Activated`。`Loaded` 时 `Activate()` 可能还没成功（窗口刚创建，前台还在宿主），那一刻最小化宿主等于把键盘交给背后那个程序；`Activated` 只在真正拿到前台时才会触发。用 `$script:hostTucked` 保证只收一次，收完再 `$box.Focus()`。
+  - **问题二：轮换的计时起点错了**。旧实现是 `setInterval(…, 30 * 60 * 1000)`——读起来完全正确，坏在「从面板打开那一刻起算」：桌面版每次重启都归零，而用户一天里重启好几次，那个点几乎永远撞不上，现象就是「设了轮换，可它从来没换过」。改成**对齐墙上时钟的 :00 / :30**：装上就排到下一个边界（`(Math.floor(now / H) + 1) * H`），窗口被挂起或切走错过边界时，`visibilitychange` / `focus` 回到前台立刻补一次，不等下一跳；系统时钟被往回拨导致定时器提前触发时重新排，不空转。
+  - 护栏：`scripts/verify-moyu-focus.mjs` 从 37 项涨到 **45 项**，新增的正是这轮最容易退化的几处——`focusStrip()` 必须同时要窗口与 `webContents`、最小化必须推迟到 `setTimeout` 里且紧跟着 `focusStrip()`、`init` 必须把键盘交给刚挂载的输入框、稿纸条的最小化必须出现在 `Add_Activated` 里且 `Add_Loaded` 里**不许**有 `ShowWindowAsync`、收完宿主必须再 `$box.Focus()`。新增 `scripts/verify-theme-rotate.mjs`（15 项：半小时常量、边界对齐的算式、不许再用裸 `setInterval`、错过边界要补、池子四套、暗色/关闭自动时不轮换、bundle 必须已重建），两个闸都接进 `scripts/build-client.mjs`（失败文案分别是「主题轮换 regressed」与「摸鱼光标接力 regressed」）。
+  - 验收：`node scripts/build-client.mjs` 全绿（verify-typewriter-shake 7、verify-moyu-focus 45、verify-theme-rotate 15、两个冒烟）；`node scripts/verify-all.mjs` **32 个检查 10.6s 全过**；bundle `client/client.js` 1,821,742 B（R223 是 1,820,447 B）；`moyu.ps1 -SelfTest` 往返仍无损。
+  - 生效方式：`client/client.js` 刷新窗口即生效（主题轮换这一半全在客户端，**这次刷新就能看到它在 :00/:30 换**）；`lib/moyu.ps1` 下次打开稿纸条即生效；`lib/moyu.js` 与 `moyu.html` 的焦点修复属宿主端，**要重启一次桌面版**。
+
 - 第二百二十三轮（R223）**摸鱼一开始就把宿主让开，纸条的光标接在正文光标上**：
   - 用户原话：「摸鱼模式打开宿主直接最小化，光标聚焦到编辑页光标所在内容的位置，编辑页没聚焦，就默认聚焦到末尾」。
   - 这是两件不相干的事，凑在一次里是因为它们伤害的是同一种体验：摸鱼本该是「把正在写的那一句抽出来单独放大」，结果一打开纸条，背后那个写满了字的窗口还亮在那儿（分心），纸条里的光标又回头停在开头或者末尾（找位置）。两处都得修。

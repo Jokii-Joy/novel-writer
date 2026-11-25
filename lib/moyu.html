@@ -159,6 +159,12 @@
         });
       }
 
+      // R223c: 宿主被最小化、或者用户点了别的窗口再回来，键盘焦点要落回正文
+      // 而不是悬在这张纸上（窗口在前台 ≠ 输入框有插入点）。
+      window.addEventListener('focus', () => {
+        if (document.activeElement !== editor) editor.focus();
+      });
+
       editor.addEventListener('input', commitInput);
       editor.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {

@@ -4949,7 +4949,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // one. Identity is stable while nothing changes, so panels do not re-render
     // on every tick.
     // R196: 跟随系统 + 系统浅色时，主题在非深色主题里随机抽一套，每半小时换一次。
-    // 之前只有注释没实现：themeLight 从没被写过，系统浅色永远落到 claude。
+    // R224: 「每半小时」按墙上时钟的 :00 / :30 算，不是从面板打开那一刻起的 30 分钟
+    // 倒计时。旧实现是裸 setInterval(30 * 60 * 1000)：桌面版每次重启都从零计时，而
+    // 用户一天里重启好几次，于是几乎永远撞不上那个点 —— 看起来就是「根本不会换」。
+    // 现在装上就排到下一个整/半点；窗口被挂起（休眠、最小化、切走）错过边界时，
+    // 回到前台立刻补一次，不等下一跳。
+    const THEME_ROTATE_MS = 30 * 60 * 1000;
     useEffect(() => {
       if (!autoTheme || systemDark) return undefined;
       const pool = ['claude', 'eye', 'newspaper', 'magazine'];
@@ -4962,10 +4967,33 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         applySettings({ themeLight: pickOne('') });
         return undefined;
       }
-      const timer = window.setInterval(() => {
-        applySettings({ themeLight: pickOne(current) });
-      }, 30 * 60 * 1000);
-      return () => window.clearInterval(timer);
+      let timer = 0;
+      let dueAt = 0;
+      const rotate = () => {
+        applySettings({ themeLight: pickOne(String(settings.themeLight || current)) });
+      };
+      const arm = () => {
+        const now = Date.now();
+        dueAt = (Math.floor(now / THEME_ROTATE_MS) + 1) * THEME_ROTATE_MS;
+        timer = window.setTimeout(() => {
+          if (Date.now() + 500 < dueAt) {
+            arm(); // 系统时钟被往回拨了，或者这一跳提前了
+            return;
+          }
+          rotate();
+        }, Math.max(1000, dueAt - now));
+      };
+      const catchUp = () => {
+        if (document.visibilityState === 'visible' && dueAt > 0 && Date.now() >= dueAt) rotate();
+      };
+      arm();
+      document.addEventListener('visibilitychange', catchUp);
+      window.addEventListener('focus', catchUp);
+      return () => {
+        window.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', catchUp);
+        window.removeEventListener('focus', catchUp);
+      };
     }, [autoTheme, systemDark, settings.themeLight, applySettings]);
     const themeSettings = useMemo(
       () => (settings.theme === effectiveTheme ? settings : Object.assign({}, settings, { theme: effectiveTheme })),
