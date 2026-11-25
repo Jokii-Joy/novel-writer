@@ -392,6 +392,26 @@ check('R108: 首页显示当前加载的构建号', () => {
   assert.ok(src.includes('.nw-welcome-build{'), 'it has its own quiet style');
 });
 
+// R226: 正在创作 只报最近三本。
+// 这一块回答的是「我昨天写到哪了」，不是书库 —— 一旦给它长出「展开全部」，
+// 它看起来就像「全部作品」，于是有人会以为那三本就是全部。所以钉住两件事：
+// 取的是排序后的前三行，而且这张卡里没有折叠按钮。
+check('R226: 正在创作只取最近三本', () => {
+  const src = read('55-welcome.js');
+  assert.ok(
+    src.includes('const novelRows = (Array.isArray(rollups) ? rollups : []).slice(0, HOME_LIMIT);'),
+    '正在创作 no longer slices to HOME_LIMIT',
+  );
+  assert.ok(src.includes('novelRows.map((row) =>'), 'the card no longer renders the sliced rows');
+  assert.ok(!/novelFold/.test(src), 'the fold for 正在创作 is back');
+  assert.ok(!/setNovelOpen/.test(src), 'a 展开全部 toggle for 正在创作 is back');
+  assert.ok(!/moreRow\(novelFold\.hidden/.test(src), 'the 展开全部 row for 正在创作 is back');
+  assert.ok(
+    /\.sort\(\(a, b\) => b\.touched - a\.touched\)/.test(src),
+    'rollupNovels no longer sorts by most recent, so "recent three" would be arbitrary',
+  );
+});
+
 // --- summary ---------------------------------------------------------------
 console.log('');
 if (failed) {

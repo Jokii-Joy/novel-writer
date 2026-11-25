@@ -308,7 +308,7 @@
       return live + '（投稿时：' + (stored || '未命名稿件') + '）';
     };
     // R16 ⑤: each card folds to three rows and remembers its own state.
-    const [novelOpen, setNovelOpen] = NW.React.useState(false);
+    // R226: 正在创作不再折叠 —— 它只报「最近三本」，多余的书在书架上，不在这里。
     const [subsOpen, setSubsOpen] = NW.React.useState(false);
     const [inboxOpen, setInboxOpen] = NW.React.useState(false);
 
@@ -379,9 +379,11 @@
     );
 
     // ---- 正在创作 ---------------------------------------------------------
-    // R16 ⑤: three rows, newest first (rollupNovels already sorts by touched),
-    // and the remainder behind one 「展开全部」 click.
-    const novelFold = foldRows(rollups, novelOpen);
+    // R16 ⑤: three rows, newest first (rollupNovels already sorts by touched).
+    // R226: 只要最近三本，不再有「展开全部」。这一块的用途是「我昨天写到哪了」，
+    // 不是书库；多出来的书从书架进，所以这里连展开按钮一起删掉 —— 一个永远只
+    // 报三行的列表，长出一个「展开全部」反而让人以为这里就是全部作品。
+    const novelRows = (Array.isArray(rollups) ? rollups : []).slice(0, HOME_LIMIT);
     const novelCard = card(
       '正在创作',
       rollups.length === 0
@@ -392,7 +394,7 @@
             NW.h(
               'ul',
               { className: 'nw-welcome-novels' },
-              novelFold.visible.map((row) => {
+              novelRows.map((row) => {
                 // R41 ③: resume goes straight to the chapter the writer left,
                 // not merely to the book — landing on whatever chapter happens
                 // to be first is how a writer loses their place.
@@ -445,7 +447,6 @@
                 );
               }),
             ),
-            moreRow(novelFold.hidden, novelOpen, () => setNovelOpen((v) => !v)),
           ),
       'wide',
     );
