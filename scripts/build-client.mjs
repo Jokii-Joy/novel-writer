@@ -259,6 +259,17 @@ if (noNotes.status !== 0) {
   process.exit(1);
 }
 
+// R221: 摸鱼纸条上没有滚动条、也没有 × 了（三个渲染面：Electron 窗口、PowerShell
+// 稿纸条、画中画小窗）。去掉的是「看得见的那条」和「角落那个叉」，不是关闭与滚动
+// 的能力：Esc 仍然收、PowerShell 那条仍是 Hidden（能滚但不画）、700ms 落盘不动。
+const moyuStrip = spawnSync(process.execPath, [join(here, 'verify-moyu-strip.mjs'), outFile], {
+  stdio: 'inherit',
+});
+if (moyuStrip.status !== 0) {
+  console.error('build-client: 摸鱼纸条 regressed（滚动条或 × 又回来了 / Esc 收不掉了）');
+  process.exit(1);
+}
+
 // R101: the module loader only proves the factory runs; the panel can still
 // throw on its first render (that is exactly how R100 shipped a blank screen —
 // a dependency array read a `const` declared further down). Render App and

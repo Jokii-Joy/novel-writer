@@ -2768,21 +2768,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         style.textContent = [
           'html,body{margin:0;height:100%;overflow:hidden;background:#17171a;color:#e6e2da}',
           'body{font-family:"Noto Serif SC","Songti SC",serif}',
-          'textarea{box-sizing:border-box;width:100%;height:100%;padding:14px 46px 14px 22px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:17px;line-height:1.9}',
-          'button{position:fixed;top:8px;right:10px;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;opacity:.5}',
-          'button:hover{opacity:1;background:rgba(255,255,255,.08)}',
+          'textarea{box-sizing:border-box;width:100%;height:100%;padding:14px 22px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:17px;line-height:1.9;scrollbar-width:none}',
+          'textarea::-webkit-scrollbar{width:0;height:0}',
         ].join('');
         const area = doc.createElement('textarea');
         area.value = text;
         area.spellcheck = false;
         area.setAttribute('aria-label', title || '摸鱼');
-        const close = doc.createElement('button');
-        close.type = 'button';
-        close.textContent = '×';
-        close.title = '收起';
-        close.setAttribute('aria-label', '收起');
-        close.addEventListener('click', () => win.close());
-        doc.body.append(style, area, close);
+        doc.body.append(style, area);
         doc.addEventListener('keydown', (event) => {
           if (event.key === 'Escape') win.close();
         });

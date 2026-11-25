@@ -47,31 +47,12 @@
       transition: opacity .16s ease;
     }
     body:hover #hint { opacity: .62; }
-    #close {
-      -webkit-app-region: no-drag;
-      position: absolute;
-      right: 7px;
-      top: 0;
-      width: 18px;
-      height: 18px;
-      padding: 0;
-      border: 0;
-      border-radius: 4px;
-      background: transparent;
-      color: var(--muted);
-      font: 15px/17px "Segoe UI", sans-serif;
-      cursor: pointer;
-      opacity: 0;
-      transition: opacity .16s ease, color .16s ease, background .16s ease;
-    }
-    body:hover #close { opacity: .7; }
-    #close:hover { opacity: 1; color: #b3261e; background: rgba(179, 38, 30, .08); }
     #editor {
       flex: 1 1 auto;
       width: 100%;
       min-height: 0;
       margin: 0;
-      padding: 0 30px 14px;
+      padding: 0 22px 14px;
       border: 0;
       outline: 0;
       resize: none;
@@ -88,6 +69,7 @@
       user-select: text;
     }
     #editor::selection { background: #cfe2ff; }
+    #editor { scrollbar-width: none; }
     #editor::-webkit-scrollbar { width: 0; height: 0; }
     #editor::placeholder { color: #b8bcc2; }
   </style>
@@ -95,13 +77,11 @@
 <body>
   <div id="drag">
     <span id="hint">Alt+` 收起</span>
-    <button id="close" type="button" title="收起（Alt+`）" aria-label="收起">×</button>
   </div>
   <textarea id="editor" spellcheck="false" placeholder="接着写……"></textarea>
   <script>
     (() => {
       const editor = document.getElementById('editor');
-      const close = document.getElementById('close');
       let alive = true;
 
       function hide() {
@@ -151,7 +131,6 @@
           hide();
         }
       });
-      close.addEventListener('click', hide);
       window.addEventListener('beforeunload', () => {
         try { window.moyu.draft(editor.value); } catch (err) { /* noop */ }
       });

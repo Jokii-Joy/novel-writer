@@ -1,5 +1,17 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百二十一轮（R221）**摸鱼纸条上没有滚动条，也没有 × 了**：
+  - 用户原话：「摸鱼框的滑动条和“x”都删掉。」
+  - 摸鱼纸条有三个渲染面，三面各长了一份自己的滚动条和关闭叉：Electron 窗口（`lib/moyu.html`）、打包桌面版走的 PowerShell/WPF 稿纸条（`lib/moyu.ps1`）、浏览器里的画中画小窗（`client/src/90-app.js` 的 `openMoyuPip`）。这轮三面一起删，免得换一个运行环境又看见它们。
+  - **PowerShell 稿纸条**：`<Window.Resources>` 里那套 8 DIP 的自定义 `ScrollBar` 模板整段删掉（无箭头、6 DIP 圆角滑块那条正是用户觉得碍眼的东西）；`TextBox` 的 `VerticalScrollBarVisibility` 从 `Auto` 改成 `Hidden`——**位置换的是「画不画」，不是「能不能滚」**，长章节照样滚轮跟光标走。右上角那枚 `×` 按钮连同 `$close` 查找与它的点击处理器一起删；右侧内边距从 24 收回到 20，空出来的宽度还给正文。
+  - **Electron 窗口**：`#close` 的样式、`<button id="close">`、`getElementById('close')` 与它的 click 都删；右内边距 30 → 22；顺手补上 `#editor { scrollbar-width: none; }`（原来只藏了 `::-webkit-scrollbar`，Chromium 121+ 一旦有别的规则写死标准属性，那条伪元素就整条失效——R204 在标注卡上踩过同一个坑）。
+  - **画中画**：`button{…}` 那条样式与 `doc.createElement('button')` 一起删，`doc.body.append(style, area)` 只剩正文；textarea 补 `scrollbar-width:none` 与 `::-webkit-scrollbar{width:0;height:0}`，左侧内边距 46 → 22。
+  - 关闭路子没变少：**Esc**（三个面都认）、坞里「摸鱼」那行再点一次（`openMoyu` 在已开时关）、以及 `Alt+\``（仅 Electron 路径）。落盘也不动：PowerShell 那条仍是 700ms 定时 + `Add_Closing`，画中画仍是 `pagehide` 里 `applyMoyuDraft`。
+  - 验证是拿真东西量的：用 WPF 把 `lib/moyu.ps1` 里那段 XAML 真加载起来念结构 —— `children: TextBox, Border`（没有 Button）、`has CloseButton: False`、`vscroll: Hidden`、`resources: 0`；`moyu.ps1 -SelfTest` 往返文本仍正确。`lib/moyu.html` 放进 Chrome 量：`closeButton:false`、`barButtons:0`、`scrollbar-width` 计算值是 `none`、`offsetWidth-clientWidth` 为 0。
+  - 护栏：新增 `scripts/verify-moyu-strip.mjs`（22 项：三面都不许再有 ×，PS 那面必须是 `Hidden` 且没有自定义滚动条样式，Esc / 定时落盘 / 关闭写回必须还在），并接进 `scripts/build-client.mjs` 的闸（smoke 之前）。
+  - 验收：`node scripts/build-client.mjs` 23 道闸全绿、bundle 1,811,693 B；`node scripts/verify-all.mjs` 29 个检查 11.1s 全过；`verify-docs` 44 项通过。
+  - 不用重启桌面版：`moyu.ps1` 每次打开都重新 spawn；`client/client.js` 刷新窗口即生效。
+
 - 第二百二十轮（R220）**灵感便签删掉了**：
   - 用户原话：「灵感功能删掉吧」。
   - 这条功能从 R10 起就在：纸边一张浮着的便签，R11 改成整张纸、R13/R14 又改成跟着章节走的卡片。它是三件里唯一一件「数据自己走」的：落在 IndexedDB 的 `notes` 仓库里，跟着回收站一起进、跟着备份 `dump` 一起出、还跟着文件夹快照（`mirror`）写成 JSON。所以「删」不能只删界面。
