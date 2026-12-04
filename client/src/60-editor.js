@@ -4407,7 +4407,11 @@ const SEL_EMIT_MS = 120;
     function handleKeyDown(ev) {
       const ta = taRef.current;
       if (!ta) return;
-      if (ev.isComposing || composingRef.current) return;
+      // R227: keyCode 229 is the other IME shape — a composition keystroke
+      // reported without isComposing (older Chrome/Safari, some Windows IMEs).
+      // Escape then closed the findbar instead of cancelling the candidate.
+      // onFindKeyDown() has always tested both; this handler only tested one.
+      if (ev.isComposing || ev.keyCode === 229 || composingRef.current) return;
       const meta = ev.ctrlKey || ev.metaKey;
 
       if (ev.key === 'Tab' && !meta && !ev.altKey && !ev.shiftKey) {
@@ -4702,6 +4706,11 @@ const SEL_EMIT_MS = 120;
       scheduleSave();
       if (findRef.current.open) refreshMatches();
       scheduleMeasure(true);
+      // R227: handleInput() stops short of notifyContent() while composing, so
+      // half-composed pinyin never reaches the status line. The commit is real
+      // text though; without this line the shell kept the pre-IME buffer (word
+      // count, 完稿 signature) until the writer typed something else.
+      notifyContent();
     }
 
     function onFindKeyDown(ev, role) {
@@ -4812,10 +4821,6 @@ const SEL_EMIT_MS = 120;
             }
           }
         },
-        /** R117: the phone bar hides the corner capsule, so 段落 needs a door. */
-        openParaNav() {
-          openParaNav();
-        },
         /**
          * R103: put the caret where the writer stopped and make sure it is on
          * screen. "继续写" switches the view while the pane is still laying out,
@@ -4905,14 +4910,35 @@ const SEL_EMIT_MS = 120;
           if (max <= 0) return 0;
           return clampNum((sc.scrollTop || 0) / max, 0, 1);
         },
-        scrollTo(value) {
+        /**
+         * R227/P2-17: pixels, unambiguously.
+         *
+         * The old signature guessed the unit — `|value| <= 1` meant a ratio and
+         * anything else pixels — so 「滚 1px」 scrolled a whole page and a ratio
+         * of exactly 1 could not be told from a 1px request. Pixels are now the
+         * only thing scrollTo() accepts; ratios got their own method below.
+         *
+         * The narrow legacy window stays for the callers still written against
+         * the ratio API: only a fractional value inside (0,1) is a ratio now,
+         * because an integer — 0 or 1 — is exactly the pixel request that used
+         * to be swallowed. New code should never rely on it.
+         */
+        scrollTo(px) {
           // A programmatic scroll is an explicit intent: drop any queued
           // caret-centring, otherwise the pending measure pass would
           // immediately yank the viewport back to the caret.
           pendingCenterRef.current = false;
-          const raw = numOf(value, 0);
-          if (Math.abs(raw) <= 1) setScrollTop(raw * maxScrollTop());
+          const raw = numOf(px, 0);
+          // Integers — 0 and 1 included — are pixels now; only a genuine
+          // fraction is the old ratio spelling.
+          const legacyRatio = raw > 0 && raw < 1;
+          if (legacyRatio) setScrollTop(raw * maxScrollTop());
           else setScrollTop(raw);
+        },
+        /** R227: 0..1 of the scrollable height. The unambiguous ratio API. */
+        scrollToRatio(ratio) {
+          pendingCenterRef.current = false;
+          setScrollTop(clampNum(numOf(ratio, 0), 0, 1) * maxScrollTop());
         },
         setHighlights(list) {
           setHighlights(list);
@@ -5354,14 +5380,22 @@ const SEL_EMIT_MS = 120;
        *   - the textarea path still handles it first (capture fires earlier, so
        *     opening twice is harmless — openFind() is idempotent).
        */
+      // R227: the guards above promise "a dialog on top owns the keyboard", but
+      // only `.nw-modal-mask` was recognised. 完稿预览 / 并排校样 are
+      // role=dialog aria-modal=true overlays with no mask class, so Ctrl+F
+      // opened a find bar hidden underneath the sheet and Ctrl+S saved for a
+      // surface the writer is not looking at.
+      const inDialogShell = (target) => !!(
+        target
+        && typeof target.closest === 'function'
+        && target.closest('.nw-modal-mask, .nw-modal, [aria-modal="true"]')
+      );
       const onFindShortcut = (ev) => {
         if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
         if (String(ev.key || '').toLowerCase() !== 'f') return;
         const target = ev.target;
-        if (target && typeof target.closest === 'function') {
-          if (target.closest('.nw-modal-mask')) return; // a dialog owns the key
-          if (target.closest('.nw-findbar')) return; // already in the find bar
-        }
+        if (inDialogShell(target)) return; // a dialog owns the key
+        if (target && typeof target.closest === 'function' && target.closest('.nw-findbar')) return;
         ev.preventDefault();
         ev.stopPropagation();
         openFind(true);
@@ -5379,8 +5413,7 @@ const SEL_EMIT_MS = 120;
       const onSaveShortcut = (ev) => {
         if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
         if (String(ev.key || '').toLowerCase() !== 's') return;
-        const target = ev.target;
-        if (target && typeof target.closest === 'function' && target.closest('.nw-modal-mask')) return;
+        if (inDialogShell(ev.target)) return;
         ev.preventDefault();
         ev.stopPropagation();
         flushNow();

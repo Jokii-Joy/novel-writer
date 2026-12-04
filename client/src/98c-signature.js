@@ -112,19 +112,21 @@
    压得住 .nw-mark-view-note 自己的 scrollbar-width:none，而且 Chromium 121
    起只要标准属性被写死在别的规则里，::-webkit-scrollbar 那几条就整个不生效，
    于是灰色长条照样冒出来。 */
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note){
+/* P2-7: 编辑器 .nw-scroll 自己有一套 8px 主题滚动条（60-editor.js），这条
+   全局规则的 10px 会把它盖掉，所以同样要排除。 */
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll){
   scrollbar-width:thin;scrollbar-color:color-mix(in srgb, var(--nw-fg) 22%, transparent) transparent;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar{width:10px;height:10px;}
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-track{background:transparent;}
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-thumb{
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar{width:10px;height:10px;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-track{background:transparent;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-thumb{
   background:color-mix(in srgb, var(--nw-fg) 15%, transparent);
   border:3px solid transparent;border-radius:var(--nw-r-pill);background-clip:content-box;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-thumb:hover{
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-thumb:hover{
   background:color-mix(in srgb, var(--nw-fg) 30%, transparent);background-clip:content-box;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-corner{background:transparent;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-corner{background:transparent;}
 
 /* ================================================================= type === */
 /* Numbers that sit in a row and change while you watch them are tabular, so a
@@ -607,7 +609,8 @@
   box-shadow:var(--nw-ring-soft);
   outline:none;
 }
-.nw-input::placeholder,.nw-textarea::placeholder{color:var(--nw-ink-faint);}
+/* P2-7/占位符：颜色由 97-theme.js 的统一规则负责（--nw-fg-soft 保证对比度），
+   这里不要再写第二条 --nw-ink-faint，免得两边抢同一个元素。 */
 
 /* Primary button: ink block with a lit top edge and an accent shadow that only
    shows up on hover. */

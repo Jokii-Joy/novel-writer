@@ -289,36 +289,42 @@
     return dbPromise;
   }
 
+  /** Reads one record; rejects on failure and resolves undefined only when truly absent. */
+  function readOneStrict(storeName, key) {
+    return openDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+          tx.onabort = () => reject(tx.error || new Error('读取中止'));
+        }),
+    );
+  }
+
   /** Reads one record. Resolves undefined when absent or on any failure. */
   function readOne(storeName, key) {
-    return openDb()
-      .then(
-        (db) =>
-          new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readonly');
-            const request = tx.objectStore(storeName).get(key);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-            tx.onabort = () => reject(tx.error || new Error('读取中止'));
-          }),
-      )
-      .catch(() => undefined);
+    return readOneStrict(storeName, key).catch(() => undefined);
+  }
+
+  /** Reads every record of a store; rejects on failure instead of looking empty. */
+  function readAllStrict(storeName) {
+    return openDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).getAll();
+          request.onsuccess = () => resolve(request.result || []);
+          request.onerror = () => reject(request.error);
+          tx.onabort = () => reject(tx.error || new Error('读取中止'));
+        }),
+    );
   }
 
   /** Reads every record of a store. Resolves [] on failure. */
   function readAll(storeName) {
-    return openDb()
-      .then(
-        (db) =>
-          new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readonly');
-            const request = tx.objectStore(storeName).getAll();
-            request.onsuccess = () => resolve(request.result || []);
-            request.onerror = () => reject(request.error);
-            tx.onabort = () => reject(tx.error || new Error('读取中止'));
-          }),
-      )
-      .catch(() => []);
+    return readAllStrict(storeName).catch(() => []);
   }
 
   function readIndex(storeName, indexName, key) {
@@ -396,30 +402,64 @@
       });
   }
 
-  async function encryptionActive() {
+  /**
+   * True when at-rest encryption is *configured*: a password exists and the
+   * `encryption` setting is on. Deliberately independent of the in-memory key,
+   * because a cold key means "locked", not "encryption off" (B5).
+   */
+  async function encryptionConfigured() {
+    if (!NW.crypto || typeof NW.crypto.hasPassword !== 'function') return false;
+    let hasPassword = false;
     try {
-      if (!NW.crypto || typeof NW.crypto.encryptionOn !== 'function') return false;
-      return !!(await NW.crypto.encryptionOn());
+      hasPassword = !!(await NW.crypto.hasPassword());
     } catch (err) {
-      return false;
+      throw new Error('无法确认加密状态：密码状态读取失败');
     }
+    if (!hasPassword) return false;
+    const row = await readOneStrict('settings', SETTINGS_KEY);
+    const stored = row && row.value && typeof row.value === 'object' ? row.value : {};
+    return stored.encryption === true;
   }
 
   function isCipher(value) {
     return typeof value === 'string' && value.slice(0, ENC_PREFIX.length) === ENC_PREFIX;
   }
 
-  /** Encrypts when encryption is active; returns the value to persist. */
+  /**
+   * Encrypts when encryption is configured; returns the value to persist.
+   * B5: never silently downgrade to plaintext — when encryption is on but the
+   * key is cold the write is refused instead of persisting readable text.
+   */
   async function sealContent(content) {
     const text = content == null ? '' : String(content);
     if (!text) return '';
     if (isCipher(text)) return text;
+    let configured = false;
     try {
-      if (await encryptionActive()) return await NW.crypto.encryptText(text);
+      configured = await encryptionConfigured();
     } catch (err) {
-      /* encryption unavailable — fall back to plaintext rather than losing the write */
+      const error = new Error('加密已开启，但无法读取加密设置，本次写入已拒绝，以免明文落盘');
+      error.code = 'encrypt-unavailable';
+      error.cause = err;
+      throw error;
     }
-    return text;
+    if (!configured) return text;
+    try {
+      if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') throw new Error('加密模块不可用');
+      const sealed = await NW.crypto.encryptText(text);
+      if (!isCipher(sealed)) throw new Error('加密结果无效');
+      return sealed;
+    } catch (err) {
+      const error = new Error('正文加密已开启，但当前无法加密（可能已锁定），本次写入已拒绝，以免明文落盘');
+      error.code = 'encrypt-unavailable';
+      error.cause = err;
+      throw error;
+    }
+  }
+
+  function writeFailure(action) {
+    const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+    return new Error(action + '：IndexedDB 写入未完成' + detail);
   }
 
   /**
@@ -433,40 +473,66 @@
     // write-all sequence used to run beside a flush that was still in flight,
     // and the whole-row put could restore the pre-flush body over the text the
     // editor had just saved.
+    try {
+      const report = await encryptAllStrict();
+      return report.done;
+    } catch (err) {
+      // Legacy contract: a count, 0 when nothing could be sealed.
+      return 0;
+    }
+  }
+
+  /** Like encryptAll(), but reports per-row failures instead of collapsing them. */
+  async function encryptAllStrict() {
     return serialise('chapter', encryptAllUnlocked);
   }
 
   async function encryptAllUnlocked() {
-    try {
-      if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') return 0;
-      if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) return 0;
-      const stores = ['chapters', 'versions'];
-      const ops = [];
-      for (let s = 0; s < stores.length; s += 1) {
-        const rows = await readAll(stores[s]);
-        for (let i = 0; i < (rows || []).length; i += 1) {
-          const row = rows[i];
-          const text = row && row.content;
-          if (typeof text !== 'string' || !text || isCipher(text)) continue;
-          let sealed = '';
-          try {
-            sealed = await NW.crypto.encryptText(text);
-          } catch (err) {
-            /* skip this row: never drop content because of a crypto hiccup */
-            continue;
-          }
-          if (!isCipher(sealed)) continue;
-          ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: sealed }) });
-        }
-      }
-      if (!ops.length) return 0;
-      const ok = await writeBatch(ops);
-      if (!ok) return 0;
-      notify();
-      return ops.length;
-    } catch (err) {
-      return 0;
+    const report = { done: 0, failed: 0, skipped: 0 };
+    if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') {
+      const err = new Error('加密模块不可用，无法加密正文');
+      err.code = 'encrypt-unavailable';
+      throw err;
     }
+    if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) {
+      const err = new Error('已锁定，无法加密正文');
+      err.code = 'locked';
+      throw err;
+    }
+    const stores = ['chapters', 'versions'];
+    const ops = [];
+    for (let s = 0; s < stores.length; s += 1) {
+      const rows = await readAllStrict(stores[s]);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const text = row && row.content;
+        if (typeof text !== 'string' || !text || isCipher(text)) {
+          report.skipped += 1;
+          continue;
+        }
+        let sealed = '';
+        try {
+          sealed = await NW.crypto.encryptText(text);
+        } catch (err) {
+          // Count it: a plaintext row left behind with encryption on is exactly
+          // the state the caller must be able to detect (A10).
+          report.failed += 1;
+          continue;
+        }
+        if (!isCipher(sealed)) {
+          report.failed += 1;
+          continue;
+        }
+        ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: sealed }) });
+        report.done += 1;
+      }
+    }
+    if (ops.length) {
+      const ok = await writeBatch(ops);
+      if (!ok) throw writeFailure('加密正文失败');
+    }
+    if (report.done > 0) notify();
+    return report;
   }
 
   /**
@@ -477,39 +543,65 @@
    */
   async function decryptAll() {
     // R99: see encryptAll — same chain, same reason.
+    try {
+      const report = await decryptAllStrict();
+      return report.done;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  /** Like decryptAll(), but reports undecryptable rows instead of collapsing to 0. */
+  async function decryptAllStrict() {
     return serialise('chapter', decryptAllUnlocked);
   }
 
   async function decryptAllUnlocked() {
-    try {
-      if (!NW.crypto || typeof NW.crypto.decryptText !== 'function') return 0;
-      if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) return 0;
-      const stores = ['chapters', 'versions'];
-      const ops = [];
-      for (let s = 0; s < stores.length; s += 1) {
-        const rows = await readAll(stores[s]);
-        for (let i = 0; i < (rows || []).length; i += 1) {
-          const row = rows[i];
-          const text = row && row.content;
-          if (!isCipher(text)) continue;
-          let plain = null;
-          try {
-            plain = await NW.crypto.decryptText(text);
-          } catch (err) {
-            continue; // keep the ciphertext: better unreadable than lost
-          }
-          if (typeof plain !== 'string') continue;
-          ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: plain }) });
-        }
-      }
-      if (!ops.length) return 0;
-      const ok = await writeBatch(ops);
-      if (!ok) return 0;
-      notify();
-      return ops.length;
-    } catch (err) {
-      return 0;
+    const report = { done: 0, failed: 0, skipped: 0 };
+    if (!NW.crypto || typeof NW.crypto.decryptText !== 'function') {
+      const err = new Error('加密模块不可用，无法还原正文');
+      err.code = 'locked';
+      throw err;
     }
+    if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) {
+      const err = new Error('已锁定，无法还原正文');
+      err.code = 'locked';
+      throw err;
+    }
+    const stores = ['chapters', 'versions'];
+    const ops = [];
+    for (let s = 0; s < stores.length; s += 1) {
+      const rows = await readAllStrict(stores[s]);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const text = row && row.content;
+        if (!isCipher(text)) {
+          report.skipped += 1;
+          continue;
+        }
+        let plain = null;
+        try {
+          plain = await NW.crypto.decryptText(text);
+        } catch (err) {
+          // Keep the ciphertext: better unreadable than lost — but tell the
+          // caller, or password rotation would believe every row was restored.
+          report.failed += 1;
+          continue;
+        }
+        if (typeof plain !== 'string') {
+          report.failed += 1;
+          continue;
+        }
+        ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: plain }) });
+        report.done += 1;
+      }
+    }
+    if (ops.length) {
+      const ok = await writeBatch(ops);
+      if (!ok) throw writeFailure('还原正文失败');
+    }
+    if (report.done > 0) notify();
+    return report;
   }
 
   /** Decrypts ciphertext; returns '' when locked/corrupt so plaintext never leaks. */
@@ -631,11 +723,14 @@
     if (!id) return;
     const novel = await readOne('novels', id);
     if (!novel) return;
-    const allChapters = await readAll('chapters');
+    // Strict reads: a failed read used to look like "no chapters" and the book
+    // was deleted while its chapters/annotations stayed orphaned, outside the
+    // trash payload. Abort the delete instead of losing them.
+    const allChapters = await readAllStrict('chapters');
     const chapters = allChapters.filter(function (row) {
       return row && row.novelId === id;
     });
-    const allVersions = await readAll('versions');
+    const allVersions = await readAllStrict('versions');
     const chapterIds = {};
     for (let i = 0; i < chapters.length; i += 1) chapterIds[chapters[i].id] = true;
     const versions = allVersions.filter(function (row) {
@@ -659,7 +754,7 @@
     }
     // R47: same contract as deleteChapter — the book's annotations travel with
     // it into the trash payload so restoring brings them back.
-    const allMarks = await readAll('marks');
+    const allMarks = await readAllStrict('marks');
     const marks = allMarks.filter(function (row) {
       return row && chapterIds[row.chapterId];
     });
@@ -669,7 +764,7 @@
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    const allLore = await readAll('lore');
+    const allLore = await readAllStrict('lore');
     const lore = allLore.filter(function (row) {
       return row && row.novelId === id;
     });
@@ -679,7 +774,7 @@
         ops.push({ store: 'lore', type: 'delete', key: lore[i].id });
       }
     }
-    const allRevisions = await readAll('revisions');
+    const allRevisions = await readAllStrict('revisions');
     const revisions = allRevisions.filter(function (row) {
       return row && chapterIds[row.chapterId];
     });
@@ -689,7 +784,13 @@
         ops.push({ store: 'revisions', type: 'delete', key: revisions[i].id });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: a failed batch leaves the book half-deleted; reporting the trash id
+    // made the UI offer 撤销 for a delete that never happened. Fail loudly.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('删除小说失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
     // R22: same contract as deleteChapter — the id lets the caller offer 撤销.
     return trashItem.id;
@@ -1004,7 +1105,10 @@
 
   async function deleteChapter(id) {
     if (!id) return;
-    const all = await readAll('chapters');
+    // Strict read: with the swallowing readAll, a failed read looked like a
+    // missing chapter and the delete reported success while doing nothing (or,
+    // worse, deleted a chapter without capturing its subtree into the trash).
+    const all = await readAllStrict('chapters');
     const root = all.filter(function (row) {
       return row && row.id === id;
     })[0];
@@ -1020,7 +1124,7 @@
       return idSet[row.id];
     });
 
-    const allVersions = await readAll('versions');
+    const allVersions = await readAllStrict('versions');
     const versions = allVersions.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1044,7 +1148,7 @@
     // go with them. Parked in the trash payload rather than deleted outright:
     // 撤销 puts the text back, and an underline that reappears with it costs
     // nothing while a silently lost one is a small betrayal of the writer.
-    const allMarks = await readAll('marks');
+    const allMarks = await readAllStrict('marks');
     const marks = allMarks.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1054,7 +1158,7 @@
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    const allRevisions = await readAll('revisions');
+    const allRevisions = await readAllStrict('revisions');
     const revisions = allRevisions.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1064,7 +1168,12 @@
         ops.push({ store: 'revisions', type: 'delete', key: revisions[i].id });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: a half-done delete must not return a trash id as if it succeeded.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('删除章节失败：IndexedDB 写入未完成' + detail);
+    }
     if (root.novelId) await touchNovel(root.novelId);
     notify();
     // R22: hand the trash id back so the UI can offer 撤销 on the toast. The
@@ -1101,14 +1210,17 @@
       } catch (e) {
         /* ignore */
       }
-      return;
+      // B2: this used to return quietly, so the caller rendered 「已保存」 while
+      // the buffer was dropped. A refused write is a failed save and must throw.
+      const error = new Error('正文已加密且当前处于锁定状态，本次保存已取消（内容未写入）');
+      error.code = 'locked';
+      throw error;
     }
     const stored = await sealContent(text);
     // The guard above reads the key once; the lock can land before this write
-    // lands. sealContent then falls back to plaintext on purpose (it refuses to
-    // lose a write), which here would replace an unreadable-but-intact ciphertext
-    // with readable text — a silent downgrade of the very thing the password
-    // protects. Shape beats intent: a ciphertext row stays one.
+    // lands. sealContent refuses to persist plaintext while encryption is
+    // configured, but a stale reader could still see a non-encrypted result;
+    // shape beats intent, so a ciphertext row stays one.
     if (isCipher(current.content) && !isCipher(stored)) {
       try {
         if (typeof console !== 'undefined' && console && console.warn) {
@@ -1117,7 +1229,9 @@
       } catch (e) {
         /* ignore */
       }
-      return;
+      const error = new Error('加密状态在保存过程中变化，本次保存已取消（内容未写入）');
+      error.code = 'locked';
+      throw error;
     }
     const words =
       NW.format && typeof NW.format.wordCount === 'function'
@@ -1418,12 +1532,22 @@
         ops.push({ store: key, type: 'put', value: row });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: the trash row was going to be deleted in the same batch; reporting
+    // success on a failed write showed a restored manuscript that was not there.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('恢复失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
   }
 
   async function emptyTrash() {
-    await writeBatch([{ store: 'trash', type: 'clear' }]);
+    const ok = await writeBatch([{ store: 'trash', type: 'clear' }]);
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('清空回收站失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
   }
 
@@ -2005,30 +2129,38 @@
 
   /** Full snapshot of every store, as plain JSON-serialisable records. */
   async function dump() {
-    const novels = await readAll('novels');
-    const chapters = await readAll('chapters');
-    const versions = await readAll('versions');
-    const trash = await readAll('trash');
-    const settingsRow = await readOne('settings', SETTINGS_KEY);
-    const settings =
-      settingsRow && settingsRow.value && typeof settingsRow.value === 'object'
-        ? settingsRow.value
-        : await getSettings();
-    const marks = await readAll('marks');
-    // R73: accepted advice travels with the backup — it is part of the writer's
-    // thinking about the book, not a transient UI state.
-    const revisions = await readAll('revisions');
-    const lore = await readAll('lore');
-    return {
-      novels: novels || [],
-      chapters: chapters || [],
-      versions: versions || [],
-      trash: trash || [],
-      settings: settings || {},
-      marks: marks || [],
-      revisions: revisions || [],
-      lore: lore || [],
-    };
+    // B1: strict reads. `readAll` turned a failed store read into [], and the
+    // backup then claimed the store was empty — restoring it cleared real data
+    // as if that had been intentional. Refuse to emit a snapshot at all.
+    try {
+      const novels = await readAllStrict('novels');
+      const chapters = await readAllStrict('chapters');
+      const versions = await readAllStrict('versions');
+      const trash = await readAllStrict('trash');
+      const settingsRow = await readOneStrict('settings', SETTINGS_KEY);
+      const settings =
+        settingsRow && settingsRow.value && typeof settingsRow.value === 'object'
+          ? settingsRow.value
+          : mergeSettings(DEFAULT_SETTINGS, {});
+      const marks = await readAllStrict('marks');
+      // R73: accepted advice travels with the backup — it is part of the writer's
+      // thinking about the book, not a transient UI state.
+      const revisions = await readAllStrict('revisions');
+      const lore = await readAllStrict('lore');
+      return {
+        novels: novels || [],
+        chapters: chapters || [],
+        versions: versions || [],
+        trash: trash || [],
+        settings: settings || {},
+        marks: marks || [],
+        revisions: revisions || [],
+        lore: lore || [],
+      };
+    } catch (err) {
+      const detail = err && err.message ? '：' + err.message : '';
+      throw new Error('导出备份失败：无法完整读取本地数据' + detail + '。为避免用不完整的备份覆盖书架，本次导出已取消。');
+    }
   }
 
   /**
@@ -2052,15 +2184,22 @@
    */
   function planRestore(snapshot, stores, settingsKey) {
     const data = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    // B1: a backup that knows it is incomplete (e.g. a dump whose store read
+    // failed before dump() started throwing) must never be read as "these
+    // stores are empty". `partial:true` means every store, an array names them.
+    const partial = data.partial;
+    const allPartial = partial === true;
+    const partialStores = Array.isArray(partial) ? partial.map(String) : [];
     const plan = [];
     for (let s = 0; s < stores.length; s += 1) {
       const store = stores[s];
       const raw = Object.prototype.hasOwnProperty.call(data, store) ? data[store] : undefined;
+      const storePartial = allPartial || partialStores.indexOf(store) >= 0;
       // Only a well-formed value counts as "the backup speaks about this store".
       // A malformed one (`marks: null`, `versions: "x"`) must preserve, not wipe.
-      const carried = store === 'settings'
+      const carried = !storePartial && (store === 'settings'
         ? Array.isArray(raw) || (raw != null && typeof raw === 'object')
-        : Array.isArray(raw);
+        : Array.isArray(raw));
       if (!carried) {
         plan.push({ store: store, carried: false, rows: [] });
         continue;
@@ -2108,7 +2247,7 @@
     }
     if (!ops.length) return;
     const ok = await writeBatch(ops);
-    if (!ok) throw new Error('恢复备份失败');
+    if (!ok) throw writeFailure('恢复备份失败');
     notify();
   }
 
@@ -2339,6 +2478,8 @@
     /** Exposed for `scripts/verify-restore.mjs`: pure, no IndexedDB involved. */
     planRestore: planRestore,
     encryptAll: encryptAll,
+    encryptAllStrict: encryptAllStrict,
     decryptAll: decryptAll,
+    decryptAllStrict: decryptAllStrict,
   };
 })();

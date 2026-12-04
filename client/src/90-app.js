@@ -202,6 +202,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      panel that made every child shrink to its text width (the note box came out
      181px inside a 336px panel). Both are pinned back here. */
   align-items:stretch;gap:0;
+  /* B25: .nw-suggest 这个名字同时属于 45-dialogs-css 的校对建议卡（padding 12、
+     圆角、四边框），那套皮肤漏进了整列面板 —— 面板多出内缩和一圈边框，hover
+     还会把四条边一起染色。这里把卡片皮肤清掉，只留分割用的左边线。 */
+  padding:0;border-radius:0;border:0;
   /* R25: the column used to be a fixed 336px, which left a wide blank margin
      between the page and the panel — the page is capped at --nw-width and centred
      inside its column, so the leftover was split on both sides. Now the manuscript
@@ -212,7 +216,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   /* R25: basis 300px, not auto — with an auto basis the max-width becomes the
      flex base, and the paper then had to shrink to make room for a column that
      was mostly empty. The column grows into the leftover instead. */
-  flex:1 1 300px;min-width:300px;max-width:560px;
+  /* B24: basis 必须是 auto 之外的「可被 inline width 覆盖」的值。1 1 300px 的
+     flex-basis 固定成 300px，拖拽写入的 width 永远不参与布局，握把像坏了一样。
+     手动模式改成 0 1 auto（auto 读 width），自动模式仍按 300px 起步。 */
+  flex:1 1 300px;
+  /* B23: 窄屏下面板被 42% 限宽时，300px 的 min-width 会赢过 width/max-width，
+     把稿纸挤到约 90px。min(300px,42%) 让下限跟着容器走。 */
+  min-width:min(300px,42%);max-width:560px;
   /* R25: the auto width stops at 560px so the column never eats the manuscript
      on a wide screen, but a hand-dragged width is an explicit request — the
      grip's own ceiling is 640px, so the cap has to move with it or dragging
@@ -225,7 +235,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 }
 /* R25: once the writer drags the grip the column is no longer "auto", so the
    560px auto cap must not clamp it. The 640px grip ceiling still applies. */
-.nw-suggest[data-manual="1"]{max-width:640px;}
+.nw-suggest[data-manual="1"]{max-width:640px;flex:0 1 auto;}
 /* R19 B2: adviceWidth and its localStorage key have existed since R12, but
    nothing ever called the setter — the column was 336px forever. This grip is
    the missing half: the same pointer-drag idiom as .nw-splitter, mirrored to
@@ -1573,6 +1583,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R187: the browser fallback strip (Document Picture-in-Picture).
     const pipRef = useRef(null);
     const rootRef = useRef(null);
+    // R135: 自动换主题时给根节点挂一小段 data-theme-slow，让纸/墨色一起慢慢
+    // 过渡；手动点主题不走这条路。计时器只负责摘属性，卸载后空转也安全。
+    const themeSlowTimerRef = useRef(0);
     /**
      * R117: whether the studio is in phone layout. The CSS breakpoint alone is
      * not enough here: the dock changes *shape* on a phone (five floating rows +
@@ -1613,6 +1626,71 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // The root node is replaced by the lock screen / boot error screens, so
       // re-measure when one of those hands the panel back.
     }, [ready, bootError, locked]);
+
+    // R239: declared before the drawer effect below, which reads it. Leave it
+    // here — a later `const` would put the effect in the temporal dead zone when
+    // a test runner (or a reused renderer) runs effects synchronously.
+    const showShelf = !immersive && shelfOpen;
+
+    /**
+     * B34: 窄屏目录是浮层，必须能像浮层一样关掉。
+     *
+     * 以前只有一块没有样式的遮罩按钮：抽屉仍按普通列参与布局（没有浮起来），
+     * 点纸面关不掉，Esc 也没人管。这里补三件事——Esc 收起（对话框、菜单和
+     * 搜索框里的 Esc 各自有主，先让它们处理）、打开时焦点进抽屉、关闭还回去。
+     * 视觉上的浮层与遮罩由 98b-responsive.js 的 [data-drawer] / .nw-side-scrim 负责。
+     */
+    useEffect(() => {
+      if (!narrow || !showShelf) return undefined;
+      const side = rootRef.current && rootRef.current.querySelector('.nw-side');
+      if (!side) return undefined;
+      const opener = document.activeElement;
+      if (!side.contains(opener)) {
+        const list = side.querySelectorAll(
+          'button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),' +
+            'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+        );
+        if (list.length) {
+          try {
+            list[0].focus();
+          } catch (err) {
+            /* 焦点拿不到也不能让抽屉开不出来 */
+          }
+        }
+      }
+      const onKey = (ev) => {
+        if (ev.defaultPrevented) return;
+        if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+        if (document.querySelector('.nw-modal-mask')) return;
+        const t = ev.target;
+        if (t && typeof t.closest === 'function' && t.closest('.nw-shelf-menu,[role="menu"],input,textarea,[contenteditable="true"]')) {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        setShelfOpen(false);
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => {
+        window.removeEventListener('keydown', onKey, true);
+        // 抽屉关掉时 React 已经把它从 DOM 上摘下来了，focus 也随之掉回
+        // <body>；所以「还在抽屉里」既要认 contains，也要认「抽屉已经不在
+        // 文档里」——这两种情况都应该把焦点还给打开它的按钮。
+        if (
+          (!side.isConnected || side.contains(document.activeElement)) &&
+          !document.querySelector('.nw-modal-mask') &&
+          opener &&
+          opener.isConnected &&
+          typeof opener.focus === 'function'
+        ) {
+          try {
+            opener.focus();
+          } catch (err) {
+            /* 打开它的控件可能已经卸掉 */
+          }
+        }
+      };
+    }, [narrow, showShelf]);
     const aliveRef = useRef(true);
     /** R82: last chapter-open request; a slower earlier open must not win. */
     const chapterOpenSeqRef = useRef(0);
@@ -1950,8 +2028,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       lsSet(LS_LAST_CHAPTER, JSON.stringify(map));
     }, [activeNovelId, activeChapterId, ready, locked]);
     useEffect(() => {
+      // B40: 窄屏的目录是抽屉，宽度由 CSS 决定，分隔条根本不渲染。若这时还把
+      // shelfWidth 写进 localStorage，之后回到宽屏就会「跳」到一个用户没拖过
+      // 的宽度。窄屏不持久化。
+      if (narrow) return;
       lsSet(LS_WIDTH, shelfWidth);
-    }, [shelfWidth]);
+    }, [shelfWidth, narrow]);
     useEffect(() => {
       lsSet(LS_SHELF_OPEN, shelfOpen ? '1' : '0');
     }, [shelfOpen]);
@@ -3190,7 +3272,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const selectChapter = useCallback(
       async (id) => {
         if (id == null) return;
-        if (activeChapterId != null && String(id) === String(activeChapterId)) return;
+        if (activeChapterId != null && String(id) === String(activeChapterId)) {
+          // B38: 点的是当前章。以前这里直接 return，于是从首页目录点回来时
+          // 页面停在首页 —— 内容早就在，用户却以为按钮坏了。同章也回到写作面。
+          if (view !== 'write') setView('write');
+          return;
+        }
         // R82: two opens can be in flight (shelf search calls "select novel" and
         // "select chapter" back to back). The later request wins; an earlier one
         // that resolves afterwards must not steal the view.
@@ -3225,7 +3312,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           pushToast(errText(err, '打开章节失败'), 'error');
         }
       },
-      [activeChapterId, flushEditor, snapshotVersion, pushToast],
+      [activeChapterId, flushEditor, snapshotVersion, pushToast, view],
     );
 
     // R212: 全书搜索与「跳到命中处」。跳转要跨章，所以走和开章一样的顺序：
@@ -4156,7 +4243,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // neighbour in another novel — or past the end — and deleting a chapter
           // jumped to an unrelated one.
           const siblingBefore = before.filter(
-            (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+            (row) =>
+              row &&
+              novelOf != null &&
+              String(row.novelId) === String(novelOf) &&
+              // P2-10: 「下一章」必须是同一个父节点下的兄弟。只按 novelId 过滤时，
+              // 删掉卷首会落到另一卷的章节上，层级语义直接错位。
+              String(row.parentId == null ? '' : row.parentId) ===
+                String(gone && gone.parentId == null ? '' : gone.parentId),
           );
           const goneIndex = siblingBefore.findIndex((row) => row && String(row.id) === String(id));
           if (kind === 'novel') trashId = await NW.db.deleteNovel(id);
@@ -4173,13 +4267,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // Fall through to the chapter that took its place (the next sibling,
             // else the previous one) — never jump to another book.
             const siblings = (chapterRows || []).filter(
-              (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+              (row) =>
+                row &&
+                novelOf != null &&
+                String(row.novelId) === String(novelOf) &&
+                String(row.parentId == null ? '' : row.parentId) ===
+                  String(gone && gone.parentId == null ? '' : gone.parentId),
             );
             let next = null;
             if (goneIndex >= 0 && siblings.length > 0) {
               next = siblings[Math.min(goneIndex, siblings.length - 1)] || null;
             }
-            if (!next) next = siblings[0] || (chapterRows || [])[0] || null;
+            if (!next) {
+              // 同父兄弟没了（删掉的是独生子或整卷），退到本书里第一个还有的
+              // 章节，而不是任取全局第一行（那可能是别的书）。
+              const bookRows = (chapterRows || []).filter(
+                (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+              );
+              next = siblings[0] || bookRows[0] || null;
+            }
             setActiveChapterId(next ? next.id : null);
             setChapter(next || null);
             if (next) setActiveNovelId(next.novelId);
@@ -4295,6 +4401,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       };
       // Sealing has its own deadline: a 30 MB library on a slow disk may take a
       // while, but it may not hold the lock screen back for ever.
+      // Returns {done,failed}, or -1 when the deadline fired. A10: a plain
+      // count could not tell a completed seal from a partial one.
       const sealWithDeadline = (ms) => new Promise((resolve) => {
         let settled = false;
         const finish = (value) => {
@@ -4303,10 +4411,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           resolve(value);
         };
         const timer = setTimeout(() => finish(-1), ms);
-        Promise.resolve(NW.db.encryptAll()).then(
-          (count) => {
+        Promise.resolve(NW.db.encryptAllStrict()).then(
+          (report) => {
             clearTimeout(timer);
-            finish(Number(count) || 0);
+            finish(report && typeof report === 'object'
+              ? { done: Number(report.done) || 0, failed: Number(report.failed) || 0 }
+              : { done: Number(report) || 0, failed: 0 });
           },
           () => {
             clearTimeout(timer);
@@ -4325,11 +4435,24 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         let sealed = 0;
+        let sealFailed = 0;
         if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
-          sealed = await sealWithDeadline(4000);
+          const report = await sealWithDeadline(4000);
+          if (report === -1) {
+            sealFailed = -1;
+          } else {
+            sealed = report.done;
+            sealFailed = report.failed;
+          }
         }
         dropKey();
-        if (sealed > 0) pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
+        if (sealFailed === -1) {
+          pushToast('加密正文超时，已先上锁；解锁后请再次上锁以完成加密', 'warn');
+        } else if (sealFailed > 0) {
+          pushToast('有 ' + sealFailed + ' 段正文未能加密，已上锁；解锁后请重试', 'error');
+        } else if (sealed > 0) {
+          pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
+        }
       } catch (err) {
         // Even a failing flush ends in the locked state: the key outlives no error.
         dropKey();
@@ -4354,9 +4477,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         await applySettings({ lockEnabled: true, encryption: true });
         let sealed = 0;
         try {
-          sealed = await NW.db.encryptAll();
+          const report = await NW.db.encryptAllStrict();
+          sealed = report.done;
+          if (report.failed > 0) {
+            // A10: the key is about to drop, so a partial seal must be surfaced
+            // now — reporting a clean count would hide plaintext on disk.
+            pushToast('有 ' + report.failed + ' 段正文未能加密，解锁后请重新上锁', 'error');
+          }
         } catch (err) {
-          /* best-effort */
+          pushToast(errText(err, '正文加密失败'), 'error');
         }
         setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
         setChapter(null);
@@ -4365,7 +4494,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setDialog(null);
         return sealed;
       },
-      [applySettings, flushEditor, snapshotVersion],
+      [applySettings, flushEditor, snapshotVersion, pushToast],
     );
 
     /** Turns at-rest encryption on/off for existing rows (requires unlocked). */
@@ -4380,9 +4509,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return false;
         }
         await applySettings({ encryption: !!on });
-        const touched = on ? await NW.db.encryptAll() : await NW.db.decryptAll();
+        let report;
+        try {
+          report = on ? await NW.db.encryptAllStrict() : await NW.db.decryptAllStrict();
+        } catch (err) {
+          // The flag was set optimistically above; a failed rewrite must not
+          // leave the settings claiming a state the rows are not in (A10).
+          await applySettings({ encryption: !on });
+          pushToast(errText(err, on ? '加密正文失败' : '还原正文失败'), 'error');
+          return false;
+        }
         await refreshChapters();
-        pushToast(on ? '已加密 ' + touched + ' 段正文' : '已还原 ' + touched + ' 段正文为明文', 'ok');
+        if (report.failed > 0) {
+          if (!on) {
+            // Rows that cannot be opened must stay sealed: a later plaintext save
+            // would overwrite the only readable copy.
+            await applySettings({ encryption: true });
+            pushToast('有 ' + report.failed + ' 段正文无法解密，已保持加密开启', 'error');
+            return false;
+          }
+          pushToast('有 ' + report.failed + ' 段正文未能加密；下次上锁时会重试', 'error');
+          return true;
+        }
+        pushToast(on ? '已加密 ' + report.done + ' 段正文' : '已还原 ' + report.done + ' 段正文为明文', 'ok');
         return true;
       },
       [applySettings, refreshChapters, pushToast],
@@ -4734,10 +4883,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           && String(ev.key || '').toLowerCase() === 'f';
         const plain = ev.key === 'F11' && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
         if (!chord && !plain) return;
-        ev.preventDefault();
-        ev.stopPropagation();
+        // P2-9: 先判断能不能进 / 退，再吞键。以前先 preventDefault 再在锁屏或
+        // 无章节时 return —— 浏览器里 F11 就这样被这次按键吃掉，却什么都没发生。
         if (locked) return;
         if (!immersiveRef.current && chapterRef.current == null) return;
+        ev.preventDefault();
+        ev.stopPropagation();
         toggleImmersive();
       };
       window.addEventListener('keydown', onKey, true);
@@ -4845,13 +4996,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const exportNow = useCallback(
       async (options) => {
         const opts = options || {};
-        const novel = novels.filter((n) => n && String(n.id) === String(activeNovelId))[0] || {};
-        if (activeNovelId == null) {
+        const target = opts.target && (opts.target.kind === 'chapter' || opts.target.kind === 'novel') ? opts.target : null;
+        const chapterTarget = target && target.kind === 'chapter' ? target : null;
+        const targetNovel =
+          target && target.kind === 'novel'
+            ? novels.filter((n) => n && String(n.id) === String(target.id))[0] || null
+            : chapterTarget && chapterTarget.novelId != null
+              ? novels.filter((n) => n && String(n.id) === String(chapterTarget.novelId))[0] || null
+              : null;
+        // A2: 书卡/章节菜单的「导出」带的是被点的那一部书，而不是当前打开的
+        // 那一部。以前这里无条件用 activeNovelId 和它的整本章节，于是点 A 书
+        // 的导出会得到 B 书。
+        const novelId0 = targetNovel ? targetNovel.id : activeNovelId;
+        let novelId = novelId0;
+        let novel = targetNovel || novels.filter((n) => n && String(n.id) === String(activeNovelId))[0] || {};
+        if (novelId == null) {
           pushToast('请先选择一部小说', 'error');
           return;
         }
+        if (target && target.kind === 'novel' && !targetNovel) {
+          pushToast('找不到要导出的作品', 'error');
+          return;
+        }
         const format = String(opts.format || settings.exportFormat || 'docx');
-        const target = opts.target && opts.target.kind === 'chapter' ? opts.target : null;
         setBusy('正在导出…');
         // R207: two honest states — no total is known while the host builds the
         // document, so the strip slides instead of inventing a percentage.
@@ -4861,16 +5028,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // by a second; exporting without this produced files missing the last
           // sentence the author typed.
           await flushEditor();
+          // A2: 章节目标可能来自另一本书，而导出对话框只回传 {kind,id,title}。
+          // 用它自己的行把 novelId 纠正回来，否则会拿当前书去查、查不到就报
+          // 「找不到要导出的章节」。
+          if (chapterTarget && chapterTarget.id != null) {
+            const own = await NW.db.getChapter(chapterTarget.id).catch(() => null);
+            if (own && own.novelId != null && String(own.novelId) !== String(novelId)) {
+              const ownBook = novels.filter((n) => n && String(n.id) === String(own.novelId))[0];
+              if (ownBook) {
+                novelId = ownBook.id;
+                novel = ownBook;
+              }
+            }
+          }
           // 定稿 wins: the row carries the chosen version's text when one is
           // selected, and the live buffer only for chapters without one.
-          const rows = await NW.db.listChaptersForOutput(activeNovelId);
+          const rows = await NW.db.listChaptersForOutput(novelId);
           let chapters = (rows || [])
             .filter((row) => row && row.id)
             .map((row, index) => ({
               title: row.title || NW.t('章节') + ' ' + (index + 1),
               content: String(row.content || ''),
             }));
-          if (target && target.id != null) {
+          if (chapterTarget && chapterTarget.id != null) {
             const hit = (rows || []).filter((row) => row && String(row.id) === String(target.id))[0];
             if (!hit) {
               pushToast('找不到要导出的章节', 'error');
@@ -4879,7 +5059,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             chapters = [{ title: hit.title || NW.t('章节'), content: String(hit.content || '') }];
           }
           const payload = {
-            title: target ? target.title || novel.title || '未命名小说' : novel.title || '未命名小说',
+            title: chapterTarget ? chapterTarget.title || novel.title || '未命名小说' : novel.title || '未命名小说',
             author: opts.includeMeta === false ? '' : novel.author || '',
             chapters: chapters,
           };
@@ -5215,6 +5395,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         lastRotatedAt = now;
         rememberRotated(now);
         const next = pickOne(String(themeLightRef.current || ''));
+        // R135: 半小时自动轮换是「换一屋子的光」，只有它走 1.2s 的慢过渡。
+        // 96-motion.js 的 [data-theme-slow] 规则需要有人真的挂上这个属性。
+        if (rootRef.current) {
+          rootRef.current.setAttribute('data-theme-slow', '1');
+          clearTimeout(themeSlowTimerRef.current);
+          themeSlowTimerRef.current = setTimeout(() => {
+            themeSlowTimerRef.current = 0;
+            if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
+          }, 1500);
+        }
         applySettings({ themeLight: next, themeRotatedAt: now });
         return true;
       };
@@ -5305,16 +5495,20 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const exportTarget = useCallback(
       (kind, id) => {
         let title = '';
+        let novelId = null;
         if (kind === 'chapter') {
           const row = chapters.filter((c) => c && String(c.id) === String(id))[0];
           title = row ? row.title || '' : '';
+          // A2: 章节可能不在当前打开的书里，导出必须带上它自己的书号。
+          novelId = row && row.novelId != null ? row.novelId : activeNovelId;
         } else {
           const row = novels.filter((n) => n && String(n.id) === String(id))[0];
           title = row ? row.title || '' : '';
+          novelId = id;
         }
-        openDialog('export', { target: { kind: kind, id: id, title: title } });
+        openDialog('export', { target: { kind: kind, id: id, title: title, novelId: novelId } });
       },
-      [chapters, novels, openDialog],
+      [chapters, novels, activeNovelId, openDialog],
     );
 
     /** Collapses/expands the studio's own chapter tree (persisted per browser). */
@@ -5396,7 +5590,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // the shelf header or the dock's 「更多」 group, so the writing column starts
     // at the very top of the panel and the only chrome left is the shelf and the
     // status bar. Immersive still removes those two as well.
-    const showShelf = !immersive && shelfOpen;
+    // (showShelf is declared early, before the narrow-drawer effect that reads it.)
 
     // Floating action dock: bottom-right, collapsed to one round button so it
     // never covers the writing column (the editor reserves right padding).
@@ -5412,7 +5606,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // the floating FAB: a permanent strip would defeat "pure canvas".
           compact: narrow && !immersive,
           shelfOpen: shelfOpen,
-          onShelf: () => setShelfOpen(true),
+          // P2-8: 底部目录键要能开也能关（和 Ctrl+\ 一致），以前只会打开。
+          onShelf: () => setShelfOpen((v) => !v),
           onHome: () => setView('home'),
           onLock: doLock,
           chapter: chapter,
@@ -5503,7 +5698,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         showShelf
           ? h(
               'div',
-              { className: 'nw-side', style: { width: shelfWidth + 'px', flexBasis: shelfWidth + 'px' } },
+              {
+                className: 'nw-side',
+                // B34: 窄屏时它是浮在纸面上的抽屉，宽度交给 98b 的 CSS，
+                // 不能再被 inline 的 shelfWidth 撑开（见 data-drawer 规则）。
+                'data-drawer': narrow ? '1' : undefined,
+                style: { width: shelfWidth + 'px', flexBasis: shelfWidth + 'px' },
+              },
               h(NW.Shelf, {
                 novels: novels,
                 chapters: chapters,
@@ -5572,7 +5773,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               }),
             )
           : null,
-        showShelf
+        showShelf && !narrow
           ? h(NW.Splitter, { width: shelfWidth, onWidth: setShelfWidth, min: 220, max: 640, resetWidth: DEFAULT_WIDTH })
           : null,
         h(
@@ -5909,6 +6110,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // shows through — a book has no file tree and no save indicator.
       readOpen && activeNovelId
         ? h(NW.ReadView, {
+            // R239: a new book means a new reading session. Without a key the
+            // same component instance kept its jumped-to chapter, layout cache
+            // and segment queue from the previous novel when the active book
+            // changed underneath an open reader.
+            key: String(activeNovelId),
             novel: activeNovel,
             chapters: readChapters,
             currentId: chapter ? chapter.id : null,

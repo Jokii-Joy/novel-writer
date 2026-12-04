@@ -72,8 +72,10 @@ ok(/applySettings\(\{ themeLight: next, themeRotatedAt: now \}\)/.test(block),
   'the rotation timestamp is not written into settings, so a new WebView origin forgets it');
 ok(/if \(!force && slot === lastSlot\) return false;/.test(block),
   'visibilitychange + focus can rotate twice for the same :00/:30 slot');
+// The slow-transition attribute marker now sits between the write and the
+// change (R239 wiring), so allow for it — the order is what matters.
 ok(/lastRotatedAt = now;[\s\S]{0,200}rememberRotated\(now\);/.test(block) &&
-   /rememberRotated\(now\);[\s\S]{0,260}applySettings\(/.test(block),
+   /rememberRotated\(now\);[\s\S]{0,700}applySettings\(/.test(block),
   'the timestamp must be written before the theme changes, or a failed write rotates on every render');
 ok(/const tick = \(\) => \{\s*if \(slotOf\(Date\.now\(\)\) !== lastSlot\) rotate\(\);/.test(block),
   'the watcher does not compare the current local slot before rotating');

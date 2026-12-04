@@ -66,5 +66,26 @@
   .nw-suggest-body{padding:0 var(--nw-sp-2) var(--nw-sp-2);}
 }
 
+/* ------------------------------------------------------------ <= 560px -- */
+/* B34: 窄屏目录是一层真正的抽屉。它以前也是一列参与布局的 flex 子项：遮罩
+   按钮没有样式，点纸面关不掉，抽屉本身还按 shelfWidth 挤着正文。这里让它
+   脱离文档流浮在纸面上，并给遮罩一块能看见、能点中的底。 */
+@container nw (max-width: 560px){
+  .nw-side[data-drawer="1"]{
+    position:absolute;left:0;top:0;bottom:0;z-index:var(--nw-z-panel);
+    width:min(84%,300px) !important;
+    max-width:84% !important;
+    flex-basis:auto !important;
+    box-shadow:var(--nw-shadow-2);
+  }
+  .nw-side-scrim{
+    position:absolute;inset:0;z-index:calc(var(--nw-z-panel) - 1);
+    margin:0;padding:0;border:0;border-radius:0;
+    background:color-mix(in srgb, #000 38%, transparent);
+    cursor:pointer;
+  }
+  .nw-side-scrim:focus{outline:none;}
+}
+
 `);
 })();

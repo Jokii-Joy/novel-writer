@@ -1011,6 +1011,12 @@
   background:color-mix(in srgb, var(--nw-danger) 10%, transparent);
 }
 .nw-welcome-subdel:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
+/* B39: 触屏没有 hover。收件箱的删除按钮靠 :hover 显形，在手机上就永远点不到；
+   只看得到、点不到比没有还糟。触屏一律常显。 */
+@media (hover: none){
+  .nw-welcome-subdel{opacity:1;pointer-events:auto;}
+  .nw-welcome-subarrow{opacity:1;transform:none;}
+}
 
 /* R16 ⑤: the fold footer shared by all three cards. */
 .nw-welcome-more{

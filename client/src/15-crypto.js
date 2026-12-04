@@ -31,11 +31,13 @@
   // collapses the concurrent calls the boot screen and the settings panel make.
   let pushedSignature = '';
   let hydratePromise = null;
+  let lastPushError = null;
 
   function hostCrypto() {
     return NW.io && NW.io.crypto ? NW.io.crypto : null;
   }
 
+  /** Mirrors salt/iterations/verifier to the host. Returns false when unavailable or failed. */
   async function pushMeta(salt, iter, verifier) {
     const io = hostCrypto();
     if (!io || typeof io.save !== 'function') return false;
@@ -44,8 +46,10 @@
     try {
       await io.save({ salt, iterations: iter, verifier });
       pushedSignature = signature;
+      lastPushError = null;
       return true;
     } catch (err) {
+      lastPushError = err;
       return false;
     }
   }
@@ -262,7 +266,19 @@
       // R80: mirror the verifier to the host. localStorage lives in the WebView
       // profile and a host reinstall can replace it; DSH_HOME survives. Losing
       // this means the ciphertext can never be opened again.
-      await pushMeta(b64Encode(salt), iter, verifier);
+      const io = hostCrypto();
+      const mirrorAttempted = !!(io && typeof io.save === 'function');
+      const mirrored = await pushMeta(b64Encode(salt), iter, verifier);
+      if (!mirrored && mirrorAttempted) {
+        // B4: the password is already active on this device — keep it usable —
+        // but a host backup failure must not be reported as success. The caller
+        // shows the failure; retrying setPassword re-attempts the mirror.
+        const detail = lastPushError && lastPushError.message ? '：' + lastPushError.message : '';
+        const error = new Error('密码已在本机生效，但宿主备份写入失败' + detail + '；重装宿主后可能无法解锁，请重试保存密码');
+        error.code = 'host-mirror';
+        error.localOnly = true;
+        throw error;
+      }
     } catch (err) {
       throw err instanceof Error ? err : new Error('设置密码失败');
     }
@@ -332,8 +348,11 @@
   /**
    * Rotates the password, but only after the current one is proven.
    * Returns false and changes NOTHING when oldPassword is wrong (or when the
-   * new password is invalid / WebCrypto fails). Does not touch IndexedDB —
-   * callers must decryptAll() before and encryptAll() after the rotation.
+   * new password is invalid / WebCrypto fails). Throws the host-mirror error
+   * from setPassword() when the new password took effect locally but the host
+   * backup failed — callers must surface that instead of "wrong password".
+   * Does not touch IndexedDB — callers must decryptAll() before and
+   * encryptAll() after the rotation.
    */
   async function changePassword(oldPassword, newPassword) {
     try {
@@ -343,6 +362,7 @@
       await setPassword(newPassword);
       return true;
     } catch (err) {
+      if (err && err.code === 'host-mirror') throw err;
       return false;
     }
   }

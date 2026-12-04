@@ -42,22 +42,24 @@
   outline:2px solid var(--nw-brand);outline-offset:2px;
   box-shadow:var(--nw-ring-soft);
 }
-/* The primary button is the only saturated surface in the shell. In the light
-   palettes the brand is near-black ink, so the label is the paper colour —
-   color:var(--nw-bg) is exactly the contrast 40-ui's hard-coded #fff was
-   standing in for, and it stays correct when the brand turns light at night. */
+/* The primary button is the only saturated surface in the shell. The brand is
+   an accent colour in every palette (terracotta at night, brass by day), so the
+   label must come from --nw-on-brand — the paper colour this rule used to reach
+   for only works when the brand is near-black ink, which none of them are.
+   claude: on-brand 4.54:1, eye 6.38:1, night 8.72:1, newspaper 8.45:1. */
 .nw-btn[data-kind="primary"]{
-  color:var(--nw-bg);border-color:transparent;font-weight:600;
+  color:var(--nw-on-brand,#fff);border-color:transparent;font-weight:600;
   background:var(--nw-brand);
   box-shadow:0 1px 2px color-mix(in srgb, var(--nw-brand) 26%, transparent);
 }
 .nw-btn[data-kind="primary"]:hover:not(:disabled){
-  background:color-mix(in srgb, var(--nw-bg) 10%, var(--nw-brand));
-  border-color:transparent;color:var(--nw-bg);filter:none;
+  background:color-mix(in srgb, var(--nw-fg) 8%, var(--nw-brand));
+  border-color:transparent;color:var(--nw-on-brand,#fff);filter:none;
   box-shadow:0 6px 18px color-mix(in srgb, var(--nw-brand) 26%, transparent);
 }
 .nw-btn[data-kind="primary"]:active:not(:disabled){
-  background:color-mix(in srgb, var(--nw-bg) 4%, var(--nw-brand));
+  background:color-mix(in srgb, var(--nw-fg) 4%, var(--nw-brand));
+  color:var(--nw-on-brand,#fff);
 }
 .nw-btn[data-kind="danger"]{
   color:var(--nw-danger);
@@ -105,7 +107,10 @@
 .nw-btn[data-active="1"]{
   background:color-mix(in srgb, var(--nw-brand) 9%, var(--nw-surface-1));
   border-color:color-mix(in srgb, var(--nw-brand) 28%, var(--nw-line));
-  color:var(--nw-brand);font-weight:600;box-shadow:none;
+  /* 反选态原来直接用品牌色当文字：claude 3.55:1、eye 4.15:1 都不到 4.5。
+     混入 28% 正文色后五个主题均 ≥5.2:1，选中态仍能读出品牌味。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
+  font-weight:600;box-shadow:none;
 }
 .nw-toolbar .nw-btn[data-active="1"]{
   box-shadow:inset 0 -2px 0 color-mix(in srgb, var(--nw-brand) 78%, transparent);
@@ -140,7 +145,12 @@
   border-color:var(--nw-brand);outline:none;
   box-shadow:var(--nw-ring-soft);
 }
-.nw-input::placeholder,.nw-textarea::placeholder{color:var(--nw-fg-soft);opacity:.66;}
+/* 占位符此前是 fg-soft 再乘 .66：claude 实际对比度只有 2.46:1，五个主题全不达
+   4.5。Firefox 的 UA 默认还给 ::placeholder 叠 opacity，所以这里必须显式写回 1。
+   选择器带上 .nw-root 是为了压过 50-shelf / 60-editor / 98c 里同层的覆盖规则
+   （98c:610 的 ink-faint 单独也只有 3.1:1，若那边也修，可删其一）。 */
+.nw-root .nw-input::placeholder,
+.nw-root .nw-textarea::placeholder{color:var(--nw-fg-soft);opacity:1;}
 .nw-input[type="range"]{
   height:26px;min-height:26px;padding:0;border:0;background:transparent;
   box-shadow:none;accent-color:var(--nw-brand);
@@ -204,6 +214,9 @@
 .nw-rowitem:hover{background:var(--nw-surface-2);}
 .nw-rowitem[data-active="1"]{
   background:color-mix(in srgb, var(--nw-brand) 7%, var(--nw-surface-2));
+  /* 40-ui 的选中行文字直接用品牌色，claude 3.45:1、eye 4.08:1 不达标；
+     混 28% 正文色后五个主题 ≥5.17，40-ui 那条声明就只剩无害后备作用。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
   box-shadow:inset 3px 0 0 var(--nw-brand);
 }
 .nw-rowitem .nw-rowmeta{font-size:var(--nw-fs-micro);}
@@ -288,14 +301,17 @@
 .nw-toast-act{
   flex:0 0 auto;height:24px;padding:0 10px;margin-left:var(--nw-sp-0);
   border-radius:var(--nw-r-pill);border:1px solid var(--nw-line-strong);
-  background:transparent;color:var(--nw-brand);
+  background:transparent;
+  /* 品牌色直接当小字在浅色 toast 底上只有 3.97:1（claude）。混入 28% 正文色后
+     五个主题 ≥5.4:1；悬停是实底，改用 on-brand。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
   font-family:inherit;font-size:var(--nw-fs-tiny);font-weight:600;cursor:pointer;
   /* R99: the toast lane is pointer-events:none so it never blocks the page;
      the undo action has to opt back in or the mouse goes straight through it. */
   pointer-events:auto;
   transition:background var(--nw-dur) var(--nw-ease),color var(--nw-dur) var(--nw-ease);
 }
-.nw-toast-act:hover{background:var(--nw-brand);color:var(--nw-panel);}
+.nw-toast-act:hover{background:var(--nw-brand);color:var(--nw-on-brand,#fff);}
 .nw-toast-act:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
 
 /* ============================================================ empty state ===
@@ -469,6 +485,12 @@
   .nw-root *,.nw-root *::before,.nw-root *::after{
     animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important;scroll-behavior:auto !important;
+  }
+  /* P2-4: 加载指示器靠持续旋转表达「还在跑」，一起冻住会像卡死。
+     96-motion 已给过豁免，但这里的 universal kill 注入更晚，门锁转圈
+     （.nw-lock-spin 同特异性）会被盖掉，所以这里再补一次。 */
+  .nw-root .nw-spin,.nw-lock-spin{
+    animation-duration:1.6s !important;animation-iteration-count:infinite !important;
   }
 }
 `);

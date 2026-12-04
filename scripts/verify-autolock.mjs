@@ -222,7 +222,8 @@ check('doLock 有看门狗：落盘/加密卡住也必须落到锁屏', () => {
 
 check('加密（encryptAll）有截止时间，不能拖住锁定', () => {
   assert.ok(lockBlock.includes('const sealWithDeadline = (ms) =>'));
-  assert.ok(lockBlock.includes('sealed = await sealWithDeadline(4000);'));
+  assert.ok(lockBlock.includes('const report = await sealWithDeadline(4000);'));
+  assert.ok(lockBlock.includes('if (report === -1)'));
   assert.ok(lockBlock.includes('setTimeout(() => finish(-1), ms)'));
 });
 

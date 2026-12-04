@@ -1,5 +1,16 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百三十九轮（R239）**全量审计收口：《AUDIT-R226》的 A/B 清单与 17 项 P2 一次修完，另补掉审计后新发现的缺陷**：
+  - 依据 `docs/AUDIT-R226.md` 的 A/B 清单与八条并行审计通道，本轮把「会丢稿 / 会写坏库 / 会卡死交互」的问题全部落地；除清单外还修掉了审计后新暴露的缺陷（IMAP 从未真的发 `STARTTLS`、镜像在快照写入前就删书、窄屏抽屉的 `showShelf` 进入暂时性死区等）。新增 8 个 `verify-*-audit.mjs`，`verify-all` 从 33 项增至 **41 项全绿**，`build-client` EXIT 0。
+  - **数据与导入**：`A10/B18` 改密根因是 `setPassword` 的修改分支只做纯校验 `verifyPassword`（它不派生、不缓存 key），随后 `decryptAll` 因 key 冷返回 0，却仍然换掉了 key，旧密文从此打不开。现在三个入口（设置 / 修改 / 清除密码）都先 `unlock(old)` 再 `decryptAllStrict()`，失败段数 > 0 立即中止且不换 key；`encryptAllStrict` / `decryptAllStrict` 返回 `{done,failed,skipped}`，写盘失败会抛而不是折成 0。`A7` 导入按字节判定 UTF-8（含 BOM），失败回退 `gb18030`，再用 U+FFFD 比例二次确认，GBK 小说不再整本乱码。`B1` 新增 `readOneStrict` / `readAllStrict`，备份与恢复读不出来就报错，而不是产出空备份。`B2` 冷 key 保存明确抛 `code:'locked'`，不再静默丢一次编辑。`B3` 删除 / 恢复 / 清空都检查 `writeBatch` 结果。`B4` 宿主镜像失败回传 `host-mirror` 并保留 `localOnly`。`B5` 配置了加密但派生不可用时绝不明文落盘。
+  - **导出与投稿**：`A8` docx 封面扩展名决定 rels、part 与 `[Content_Types].xml`，JPEG/GIF 不再写成 `cover.png`；`A9` epub 导入在无 `<p>` 时把 `div/br` 卸成真段落；`B7` `export.all` 去掉多余 Buffer 拷贝并加 256MB 上限（`export-too-large`）；`B8` zip 解压加 512MB 累计预算。`B14/B15` 投稿附件限 8 个 / 单个 16MB / 合计 32MB，选中文件即锁定发送；`B12` 空正文不发；服务端 `submit.send` 同样校验空正文与附件限额，宿主调用也拦得住。`A3` 发送前清空上次准备的预览，换了书不会把旧正文邮出去；`A4` 接受 / 忽略写入失败回滚界面计数。
+  - **邮件与 LAN**：`B41` SMTP 信封改用裸 addr-spec，`From:` 保留笔名；`B42` TLS 重试在新 socket 上重建 EHLO/STARTTLS，并补上 IMAP 从未发送 `STARTTLS` 的根因；`B43` LAN 删除标记优先于密文修复；`B44` 设置读取失败拒绝写入、坏文件备份 `.bak` 后重建；`B45` 新快照落地后才删旧格式；`B46` 显式等于默认值的期刊覆盖项会真正删除；`B47` 超限请求先排空再回 413；`B48` 镜像重建前先 stat，空的 `.docx` 会重写。
+  - **编辑器 / 阅读 / 朗读**：`A5` 朗读卸载时取消定时器并 stop/deactivate 引擎；`B29` 系统语音与在线语音共用 `speechParagraphs()` 索引；`B22` 批注锚点扩到 24 字符上下文；`B26` 括号扫描器不再把引号里的括号算进去；`P2-17` 编辑器 `scrollTo` 只认像素、新增 `scrollToRatio`，跳转不再把一两像素当比例。`ReadView` 以 `activeNovelId` 作 key，后台换书不会把上一本的跳转与排版缓存带过来。
+  - **交互与可达性**：17 项 P2 全部落地，包括书卡不再是嵌套按钮、菜单只响应键盘激活才搬焦点、滑块补齐 `aria-valuenow`、减弱动效只豁免真加载环、锁屏焦点环与占位符对比度、`Modal` 的关闭按钮不再把位置参数当 props、窄屏建议栏 / 抽屉 / Esc / 滚动条，以及 `B23`–`B40` 的移动端与焦点问题；`B49` 焦点栈修好对话框叠对话框。
+  - **宿主与摸鱼**：窄屏目录成为真正的浮层（遮罩、Esc、焦点归还）；摸鱼窗退出由 PowerShell 监视父进程并把最后 280ms 草稿落盘，`dispose` 真正结束子进程，空稿不会覆盖整章；页面加载失败 / 崩溃也会先取回正文再关窗。
+  - 版本号同步为 **1.10.0**（`package.json` / `client/src/00-boot.js` / `index.js` / `head-client.js` / `lib/routes.js` / README 徽章）。
+  - 生效方式：客户端改动刷新面板即可；`lib/` 改动需重启 DSH 宿主（或重载插件）后生效。
+
 - 第二百三十八轮（R238）**自动锁屏先盖住正文，不再「看到内容才锁」**：
   - 用户反馈：「自动锁屏太慢，有时候我打开，看到里面的内容了，才锁屏。」
   - 根因不在密码校验，而在锁屏出现的时机：`doLock` 在 `setLocked(true)` 之前要先 `flushEditor()`、拍快照、`encryptAll()`（加密有 4 秒截止、另有 6 秒看门狗）。这段时间 React 仍在渲染正文，于是窗口恢复后先看到稿子，1–6 秒后锁屏才盖上。自动锁检查又是 5 秒一跳，最坏再晚 5 秒。

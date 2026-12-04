@@ -198,9 +198,9 @@ check('夜间改成暖铜：锁屏、按钮、焦点和正文高亮都不再借�
   }
 });
 
-check('密码框只保留主题色下划线，不出现原生焦点方框', () => {
-  assert.ok(cssSrc.includes('.nw-lock-input:focus-visible{outline:none;}'), 'focus outline is suppressed for the underlined field');
-  assert.ok(cssSrc.includes('.nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}'), 'focus paints the underline');
+check('密码框鼠标聚焦保留下划线，键盘聚焦有可见焦点环', () => {
+  assert.ok(cssSrc.includes('.nw-lock-input:focus-visible{outline:2px solid var(--nw-brand);outline-offset:3px;border-bottom-color:var(--nw-brand);}'), 'keyboard focus paints a visible ring');
+  assert.ok(cssSrc.includes('.nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}'), 'mouse focus paints the underline');
 });
 
 check('窄面板分层收：先关灯、再减书、最后撤掉整间房', () => {

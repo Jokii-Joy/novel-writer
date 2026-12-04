@@ -22,14 +22,19 @@
     if (translate) {
       try {
         const hit = translate(key);
-        if (hit !== undefined && hit !== null && hit !== '') out = hit;
+        // 翻译服务正常只回字符串；但它可能是宿主注入的实现，字典被写坏时
+        // 会回对象/数组。非字符串直接不要，否则 React 渲染对象子节点会崩。
+        if (typeof hit === 'string' && hit !== '') out = hit;
       } catch (err) {
         out = key;
       }
     }
     if (args.length > 0) {
       for (let i = 0; i < args.length; i += 1) {
-        out = String(out).replace(new RegExp('\\{' + i + '\\}', 'g'), String(args[i]));
+        // 替换值不能直接当 replacement 字符串传。参数里一旦出现 `$&`
+        // 或 `$'`（模型名、错误文本都可能带 `$`），String.replace 会把它当
+        // 替换模式展开，把插值符又吐回来。用函数形式即可按字面量处理。
+        out = String(out).replace(new RegExp('\\{' + i + '\\}', 'g'), () => String(args[i]));
       }
     }
     return out;
@@ -71,6 +76,9 @@
   NW.fmtDate = function fmtDate(ms) {
     if (!ms) return '';
     const d = new Date(ms);
+    // 坏时间戳（字符串解析失败、负数溢出）会让下面所有 getter 返回 NaN，
+    // 直接渲染成「NaN年NaN月NaN日」。宁可不显示日期，也不要坏数据。
+    if (Number.isNaN(d.getTime())) return '';
     const now = new Date();
     const sameDay =
       d.getFullYear() === now.getFullYear() &&

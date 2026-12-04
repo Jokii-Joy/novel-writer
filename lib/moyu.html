@@ -2,6 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <!-- R239: 纸条只渲染本地 moyu.html，不拉任何远程资源。把能力限死在自己的
+       内联样式/脚本上，即使将来误加了外链也不会真的发请求。 -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>文档1 - Word</title>
   <style>
@@ -83,19 +87,24 @@
     (() => {
       const editor = document.getElementById('editor');
       let alive = true;
+      // R239: 窗口在 ready-to-show 就显示并抢到键盘了，而 init() 还在等宿主。
+      // 这段时间输入框是空的：手快先敲一个字再按 Esc，就会把空串（或半截字）
+      // 当成整章提交，客户端 poll 到 '' 直接用空白覆盖章节。ready 之前一律不
+      // 发草稿，hide 也只发 undefined（= 文本没变，宿主持有原文）。
+      let ready = false;
 
       function hide() {
         if (!alive) return;
         alive = false;
         try {
-          window.moyu.hide(editor.value);
+          window.moyu.hide(ready ? editor.value : undefined);
         } catch (err) {
           window.close();
         }
       }
 
       function commitInput() {
-        if (!alive) return;
+        if (!alive || !ready) return;
         try {
           window.moyu.draft(editor.value);
         } catch (err) {
@@ -152,7 +161,16 @@
           }
           if (state && typeof state.caret === 'number') caret = state.caret;
         } catch (err) {
-          editor.value = '';
+          // R239: 读不到正文时不能留一个空输入框给用户敲 —— 敲进去的每个字都
+          // 会被当成整章覆盖。直接关掉纸条：宿主没收到 ready，会保留原文提交。
+          alive = false;
+          try {
+            if (window.moyu) window.moyu.hide();
+            else window.close();
+          } catch (closeErr) {
+            window.close();
+          }
+          return;
         }
         const len = editor.value.length;
         // R223: inherit the manuscript's caret when one was sent. R230/R230b: the
@@ -172,6 +190,8 @@
             else editor.scrollTop = editor.scrollHeight;
           }
         });
+        // R239: 正文已经就位，此后输入才算「对稿子的修改」。
+        ready = true;
       }
 
       // R223c: 宿主被最小化、或者用户点了别的窗口再回来，键盘焦点要落回正文
@@ -202,6 +222,8 @@
         }
       });
       window.addEventListener('beforeunload', () => {
+        // R239: 初始化没完成就被销毁/重载时，不要把空输入框当成一次修改发出去。
+        if (!ready) return;
         try { window.moyu.draft(editor.value); } catch (err) { /* noop */ }
       });
       init();

@@ -173,7 +173,23 @@
       setChecked([]);
       setNote('');
       setSaving(false);
+      // R227: a failure from the previous chapter says nothing about this one.
+      setSaveError('');
     }, [p.chapterId]);
+
+    // R227: the slip is a dialog like the preview and the proof desk, so Esc
+    // closes it as well — the scrim only helps a pointer. Capture phase because
+    // the note input sits inside and would otherwise see the key first.
+    useEffect(() => {
+      if (!p.open) return undefined;
+      const onKey = (ev) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        p.onClose();
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
+    }, [p.open, p.onClose]);
 
     if (!p.open) return null;
 
@@ -188,7 +204,9 @@
     };
 
     const capture = async () => {
-      if (saving) return;
+      // R227: the button is disabled while the shell is busy, but Enter in the
+      // note field called this directly — two captures could race.
+      if (saving || p.busy) return;
       setSaving(true);
       setSaveError('');
       try {
@@ -208,7 +226,7 @@
       const label = labelOf(row, index, rows.length);
       return NW.h(
         'article',
-        { key: id || String(index), className: 'nw-folio-item' + (isFinal ? ' is-final' : '') + (isChecked ? ' is-checked' : '') },
+        { key: id || String(index), role: 'listitem', className: 'nw-folio-item' + (isFinal ? ' is-final' : '') + (isChecked ? ' is-checked' : '') },
         NW.h(
           'label',
           { className: 'nw-folio-check' },

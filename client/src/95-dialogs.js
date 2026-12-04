@@ -82,6 +82,14 @@
 
   function rangeInput(props) {
     const p = props || {};
+    const valueOf = (ev) => {
+      const raw = ev && ev.target ? ev.target.value : 0;
+      return Number(raw);
+    };
+    // B19: 拖动时只改本地预览，松手 / 键盘调整结束 / 失焦才落盘。
+    const commit = (ev) => {
+      if (typeof p.onCommit === 'function') p.onCommit(valueOf(ev));
+    };
     return h('input', {
       type: 'range',
       className: 'nw-input nw-range',
@@ -92,9 +100,11 @@
       style: p.style || { padding: 0, width: '100%' },
       'aria-label': p.ariaLabel || p.label || undefined,
       onChange: (ev) => {
-        const raw = ev && ev.target ? ev.target.value : 0;
-        if (typeof p.onChange === 'function') p.onChange(Number(raw));
+        if (typeof p.onChange === 'function') p.onChange(valueOf(ev));
       },
+      onPointerUp: commit,
+      onKeyUp: commit,
+      onBlur: commit,
     });
   }
 
@@ -949,9 +959,22 @@
         } else {
           await NW.crypto.setPassword(pw1);
           if (typeof p.onSettings === 'function') await p.onSettings({ lockEnabled: true, encryption: true });
-          await NW.db.encryptAll();
-          NW.crypto.lock();
-          if (typeof p.onToast === 'function') p.onToast('密码已设置，书房已加密保护', 'ok');
+          // R239: report partial seals instead of collapsing to a count (A10).
+          // Locking still happens: the key must not outlive a failed seal, and
+          // the rows that did seal are the important ones.
+          let report = { done: 0, failed: 0 };
+          try {
+            report = await NW.db.encryptAllStrict();
+          } finally {
+            NW.crypto.lock();
+          }
+          if (typeof p.onToast === 'function') {
+            if (report.failed > 0) {
+              p.onToast('密码已设置，但有 ' + report.failed + ' 段正文未能加密，解锁后请重试', 'error');
+            } else {
+              p.onToast('密码已设置，书房已加密保护', 'ok');
+            }
+          }
         }
         if (typeof p.onClose === 'function') p.onClose();
       } catch (err) {
@@ -1033,8 +1056,24 @@
     // The target decides everything below: the chapter tree can ask to export a
     // chapter other than the one currently open, and silently exporting the open
     // chapter instead is exactly the bug this branch used to have.
+    // R101 (A2): 从书架打开「导出」时带走的是那一本，不是当前打开的书。
+    const requestedNovel =
+      defaultTarget.kind === 'novel' && (defaultTarget.id || defaultTarget.title)
+        ? defaultTarget
+        : null;
     const hasChapter = !!(defaultTarget.kind === 'chapter' && defaultTarget.id);
-    const target = hasChapter ? defaultTarget : { kind: 'novel', id: String(novel.id || ''), title: novelTitle };
+    const target = hasChapter
+      ? defaultTarget
+      : requestedNovel
+        ? {
+            kind: 'novel',
+            id: String(requestedNovel.id || novel.id || ''),
+            title: String(
+              requestedNovel.title ||
+                (String(requestedNovel.id || '') === String(novel.id || '') ? novelTitle : '所选作品'),
+            ),
+          }
+        : { kind: 'novel', id: String(novel.id || ''), title: novelTitle };
     const [scope, setScope] = useState(target.kind === 'chapter' ? 'chapter' : 'novel');
     const [finalHint, setFinalHint] = useState('');
 
@@ -1046,17 +1085,19 @@
     // scaffolding, not structure. Default to continuous when the book has a
     // single chapter — the user can still force chapter headings back on.
     const chapterCount = Array.isArray(p.chapters)
-      ? p.chapters.filter((row) => row && String(row.novelId || '') === String(novel.id || '')).length
+      ? p.chapters.filter((row) => row && String(row.novelId || '') === String(target.kind === 'novel' ? target.id || novel.id : novel.id || '')).length
       : 0;
     const [continuous, setContinuous] = useState(chapterCount <= 1);
 
     // Chapter titles already read like "第一章 归途", so never wrap them in
     // another "第 … 章" here or the sentence stutters.
     const chapterLabel = String((target.kind === 'chapter' && target.title) || (chapter && chapter.title) || '当前章');
+    // A2: 导出的是 request 指定的书时，提示语必须写那一本的书名。
+    const targetTitle = target.kind === 'novel' ? String(target.title || novelTitle) : novelTitle;
     const headline =
       scope === 'chapter'
         ? '将导出《' + novelTitle + '》的「' + chapterLabel + '」。'
-        : '将导出《' + novelTitle + '》的全部章节。';
+        : '将导出《' + targetTitle + '》的全部章节。';
 
     // Tell the writer which body will actually leave the app: a chapter with a
     // 定稿 exports that version, not the unsaved buffer behind the modal.
@@ -1081,7 +1122,7 @@
           if (alive) setFinalHint('本章使用付印稿' + (label ? '「' + label + '」' : '') + '。');
           return;
         }
-        const rows = await NW.db.listChapters(novel.id);
+        const rows = await NW.db.listChapters(target.id || novel.id);
         const count = (rows || []).filter((row) => row && row.finalVersionId != null).length;
         if (alive) {
           setFinalHint(count
@@ -1107,7 +1148,7 @@
           target:
             scope === 'chapter' && hasChapter
               ? { kind: 'chapter', id: String(target.id), title: String(target.title || chapterLabel) }
-              : { kind: 'novel', id: String(novel.id || ''), title: novelTitle },
+              : { kind: 'novel', id: String(target.id || novel.id || ''), title: String(targetTitle) },
           includeMeta: !!includeMeta,
           appendOn: !!appendOn,
           appendText: appendOn ? trimmedAppend.slice(0, APPEND_LIMIT) : '',
@@ -1750,9 +1791,12 @@
     const settings = p.settings || {};
     const [draft, setDraft] = useState(() => Object.assign({}, settings));
     const set = (key, value) => {
-      const next = Object.assign({}, draft, { [key]: value });
-      setDraft(next);
+      setDraft((prev) => Object.assign({}, prev, { [key]: value }));
       if (typeof p.onSettings === 'function') p.onSettings({ [key]: value });
+    };
+    // B19: 滑杆拖动期间只更新预览，不写设置；松手时再走 set 落盘。
+    const setLive = (key, value) => {
+      setDraft((prev) => Object.assign({}, prev, { [key]: value }));
     };
     const [models, setModels] = useState(null);
     const [pwState, setPwState] = useState({ has: false, value: '', oldValue: '', nextValue: '', error: '' });
@@ -1811,8 +1855,10 @@
     // The host passes these callbacks in, but a dialog can be rendered in a
     // harness build that omits one of them; degrade instead of throwing.
     const applySettings = async (patch) => {
-      if (typeof p.onSettings === 'function') return p.onSettings(patch);
+      // B17: 无论宿主接不接 onSettings，本地 draft 都要合并这次改动，否则
+      // 设完/清掉密码后，自动锁与加密开关仍显示旧状态。
       setDraft((prev) => Object.assign({}, prev, patch || {}));
+      if (typeof p.onSettings === 'function') return p.onSettings(patch);
       return null;
     };
     const notify = (message, kind) => {
@@ -2032,13 +2078,34 @@
           // sealed row while the current key is still usable. Both steps have
           // to happen before setPassword() swaps the key, otherwise the library
           // becomes ciphertext that nothing can read.
-          const ok = await NW.crypto.verifyPassword(oldValue);
-          if (!ok) {
+          // R239/A10: verifyPassword is a pure check and leaves the key cold;
+          // decryptAll() would then report 0 while every row is still sealed by
+          // the old key, and the rotation would lose the library. Unlock first.
+          const opened = await NW.crypto.unlock(oldValue);
+          if (!opened) {
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
           }
-          restored = await NW.db.decryptAll();
-          const changed = await NW.crypto.changePassword(oldValue, nextValue);
+          const openedReport = await NW.db.decryptAllStrict();
+          restored = openedReport.done;
+          if (openedReport.failed > 0) {
+            setPwState((prev) => Object.assign({}, prev, {
+              error: '有 ' + openedReport.failed + ' 段正文无法解密，已取消修改密码',
+            }));
+            return;
+          }
+          let changed = false;
+          try {
+            changed = await NW.crypto.changePassword(oldValue, nextValue);
+          } catch (err) {
+            // host-mirror: the new password already took effect locally. Re-seal
+            // with it before surfacing the error, or the rows just decrypted stay
+            // plaintext while the UI still says encryption is on.
+            if (err && err.code === 'host-mirror') {
+              try { await NW.db.encryptAllStrict(); } catch (sealErr) { /* the error wins */ }
+            }
+            throw err;
+          }
           if (!changed) {
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
@@ -2047,9 +2114,14 @@
           await NW.crypto.setPassword(nextValue);
         }
         await applySettings({ lockEnabled: true, encryption: true });
-        const sealed = await NW.db.encryptAll();
+        const sealReport = await NW.db.encryptAllStrict();
+        const sealed = sealReport.done;
         setPwState({ has: true, value: '', oldValue: '', nextValue: '', error: '' });
-        notify(changing ? '密码已更新，正文已重新加密' : '密码已设置，正文已加密', 'ok');
+        if (sealReport.failed > 0) {
+          notify('有 ' + sealReport.failed + ' 段正文未能加密，请解锁后重试', 'error');
+        } else {
+          notify(changing ? '密码已更新，正文已重新加密' : '密码已设置，正文已加密', 'ok');
+        }
         if (changing && sealed !== restored) {
           notify('已加密 ' + sealed + ' 段正文', 'info');
         }
@@ -2075,7 +2147,16 @@
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
           return;
         }
-        const restored = await NW.db.decryptAll();
+        // R239/A10: never clear the password when a row failed to open —
+        // clearing drops the key and leaves that ciphertext unreadable forever.
+        const openReport = await NW.db.decryptAllStrict();
+        const restored = openReport.done;
+        if (openReport.failed > 0) {
+          setPwState((prev) => Object.assign({}, prev, {
+            error: '有 ' + openReport.failed + ' 段正文无法解密，已取消清除密码',
+          }));
+          return;
+        }
         const ok = await NW.crypto.clearPassword(pwState.value);
         if (!ok) {
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
@@ -2491,16 +2572,16 @@
               { className: 'nw-grid2' },
               NW.ui.field({
                 label: NW.t('字号') + ' · ' + (draft.fontSize || 20) + 'px',
-                children: rangeInput({ value: draft.fontSize || 20, min: 14, max: 28, step: 1, onChange: (v) => set('fontSize', v) }),
+                children: rangeInput({ value: draft.fontSize || 20, min: 14, max: 28, step: 1, onChange: (v) => setLive('fontSize', v), onCommit: (v) => set('fontSize', v) }),
               }),
               NW.ui.field({
                 label: NW.t('行距') + ' · ' + (draft.lineHeight || 2.0),
-                children: rangeInput({ value: draft.lineHeight || 2.0, min: 1.4, max: 2.8, step: 0.1, onChange: (v) => set('lineHeight', v) }),
+                children: rangeInput({ value: draft.lineHeight || 2.0, min: 1.4, max: 2.8, step: 0.1, onChange: (v) => setLive('lineHeight', v), onCommit: (v) => set('lineHeight', v) }),
               }),
             ),
             NW.ui.field({
               label: NW.t('页宽') + ' · ' + (draft.pageWidth || 760) + 'px',
-              children: rangeInput({ value: draft.pageWidth || 760, min: 560, max: 1000, step: 20, onChange: (v) => set('pageWidth', v) }),
+              children: rangeInput({ value: draft.pageWidth || 760, min: 560, max: 1000, step: 20, onChange: (v) => setLive('pageWidth', v), onCommit: (v) => set('pageWidth', v) }),
             }),
             // R219：阅读时的字号、行距、栏数、字体都搬到了阅读页上方的设置面板
             // 里——读书时它们就在书上头，不用退出阅读、翻到设置里再找一遍。
@@ -2518,7 +2599,7 @@
               { className: 'nw-grid2' },
               NW.ui.field({
                 label: NW.t('光标粗细') + ' · ' + (draft.caretWidth || 3) + 'px',
-                children: rangeInput({ value: draft.caretWidth || 3, min: 1, max: 8, step: 1, onChange: (v) => set('caretWidth', v) }),
+                children: rangeInput({ value: draft.caretWidth || 3, min: 1, max: 8, step: 1, onChange: (v) => setLive('caretWidth', v), onCommit: (v) => set('caretWidth', v) }),
               }),
               NW.ui.field({
                 label: NW.t('光标颜色'),
@@ -3252,6 +3333,8 @@
     const [genreTouched, setGenreTouched] = useState(false);
     const [workRows, setWorkRows] = useState(null);
     const [workBusy, setWorkBusy] = useState(false);
+    // B11: 记住 workRows 属于哪本书/哪个范围，换书后旧手稿绝不能再被拿去生成邮件。
+    const workKeyRef = useRef('');
     /** Ranked journal candidates for this manuscript (`[{journal, score, reasons, match?}]`). */
     const [recos, setRecos] = useState(null);
     /** `'model' | 'rules'` + optional note — surfaced so the card never overclaims. */
@@ -3287,6 +3370,8 @@
     /** Editable attachment rows: `{filename, mime, base64, source}`. */
     const [attachRows, setAttachRows] = useState([]);
     const [attachBusy, setAttachBusy] = useState('');
+    /** Bumped on discard, so an in-flight picker cannot repopulate the old letter. */
+    const attachRunRef = useRef(0);
     const [fullBody, setFullBody] = useState(false);
     const [sending, setSending] = useState(false);
     const [sendError, setSendError] = useState('');
@@ -3338,29 +3423,78 @@
       }
     };
 
+    // B14/B15: 附件上限先在浏览器侧挡住，别把 100 MB 的扫描件塞进 base64 邮件。
+    const ATTACH_LIMIT_COUNT = 8;
+    const ATTACH_LIMIT_BYTES = 16 * 1024 * 1024;
+    const ATTACH_TOTAL_BYTES = 32 * 1024 * 1024;
+    const ATTACH_EXTS = ['doc', 'docx', 'pdf', 'rtf', 'txt', 'md', 'odt'];
     const addAttachmentFiles = async () => {
       if (!(NW.io && NW.io.pickFiles)) return;
+      const run = attachRunRef.current + 1;
+      attachRunRef.current = run;
       setAttachBusy('读取文件…');
       try {
-        const files = await NW.io.pickFiles();
+        const files = await NW.io.pickFiles(ATTACH_EXTS.map((ext) => '.' + ext).join(','));
         const rows = [];
+        const skipped = [];
+        const existing = Array.isArray(attachRows) ? attachRows.length : 0;
+        let totalBytes = 0;
         for (let i = 0; i < files.length; i += 1) {
           const file = files[i];
           if (!file) continue;
+          const filename = String(file.name || '附件');
+          const ext = (filename.split('.').pop() || '').toLowerCase();
+          if (existing + rows.length >= ATTACH_LIMIT_COUNT) {
+            skipped.push(filename + '：最多 ' + ATTACH_LIMIT_COUNT + ' 个附件');
+            continue;
+          }
+          if (ATTACH_EXTS.indexOf(ext) < 0) {
+            skipped.push(filename + '：只支持 ' + ATTACH_EXTS.join('/') + ' 文档');
+            continue;
+          }
+          if (Number(file.size) > ATTACH_LIMIT_BYTES) {
+            skipped.push(filename + '：超过 16 MB');
+            continue;
+          }
           const base64 = await fileToBase64(file);
-          if (!base64) continue;
+          if (!base64) {
+            skipped.push(filename + '：读取失败');
+            continue;
+          }
+          const bytes = Number(file.size) || Math.floor(base64.length * 0.75);
+          if (bytes > ATTACH_LIMIT_BYTES) {
+            skipped.push(filename + '：超过 16 MB');
+            continue;
+          }
+          if (totalBytes + bytes > ATTACH_TOTAL_BYTES) {
+            skipped.push(filename + '：附件总大小超过 32 MB');
+            continue;
+          }
+          totalBytes += bytes;
           rows.push({
-            filename: String(file.name || '附件'),
+            filename: filename,
             mime: String(file.type || 'application/octet-stream'),
             base64: base64,
             source: 'local',
           });
         }
+        // The journal/book may have changed while the picker and FileReader were
+        // running: dropping these rows is the whole point of the token.
+        if (run !== attachRunRef.current) return;
         if (rows.length) setAttachRows((prev) => prev.concat(rows));
+        if (skipped.length && typeof p.onToast === 'function') {
+          const head = skipped.slice(0, 3).join('；');
+          p.onToast(
+            '已跳过 ' + skipped.length + ' 个文件：' + head + (skipped.length > 3 ? ' 等' : ''),
+            'warn',
+          );
+        }
       } catch (err) {
-        if (typeof p.onToast === 'function') p.onToast(errText(err, '读取附件失败'), 'error');
+        if (run === attachRunRef.current && typeof p.onToast === 'function') {
+          p.onToast(errText(err, '读取附件失败'), 'error');
+        }
       } finally {
-        setAttachBusy('');
+        if (run === attachRunRef.current) setAttachBusy('');
       }
     };
 
@@ -3467,18 +3601,26 @@
     // Step 1 already needs the word count (it drives the genre band and every
     // later address lookup), so this runs from the first render and re-runs
     // whenever the chosen book or scope changes.
+    const workKey = String(novelId || '') + '|' + scope + '|' + pickedIds.join(',');
+    const workRowsReady = !!workRows && workKeyRef.current === workKey;
     useEffect(() => {
       let alive = true;
+      // B11: 换书/换范围时先清掉上一份 workRows，避免下一步拿旧手稿生成。
+      if (workKeyRef.current !== workKey) setWorkRows(null);
       setWorkBusy(true);
       collectWork()
         .then((rows) => {
           if (!alive) return;
           setWorkRows(rows);
+          workKeyRef.current = workKey;
           const count = rows.reduce((sum, row) => sum + countCharsOf(row.content), 0);
           if (!genreTouched) setGenre(suggestGenreOf(count));
         })
         .catch(() => {
-          if (alive) setWorkRows([]);
+          if (alive) {
+            setWorkRows([]);
+            workKeyRef.current = workKey;
+          }
         })
         .finally(() => {
           if (alive) setWorkBusy(false);
@@ -3487,9 +3629,9 @@
         alive = false;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [novelId, scope, pickedIds.join(','), chapters.length]);
+    }, [workKey, chapters.length]);
 
-    const workCount = (workRows || []).reduce((sum, row) => sum + countCharsOf(row.content), 0);
+    const workCount = (workRowsReady ? workRows : []).reduce((sum, row) => sum + countCharsOf(row.content), 0);
     const recommendedGenre = suggestGenreOf(workCount);
 
     // R27 ③: hand the opening of the manuscript to the model and let it judge
@@ -3499,9 +3641,11 @@
     // whether a model actually read this manuscript.
     useEffect(() => {
       let alive = true;
-      if (workRows == null || !(NW.io && NW.io.journals && NW.io.journals.recommend)) return undefined;
+      if (!workRowsReady || !(NW.io && NW.io.journals && NW.io.journals.recommend)) return undefined;
       const rows = workRows || [];
       const count = rows.reduce((sum, row) => sum + countCharsOf(row.content), 0);
+      // B16: 第一步选的体裁要参与推荐，不能又退回按字数猜。
+      const queryGenre = genre || suggestGenreOf(count);
       // First ~2400 characters of the piece: enough for voice and subject, cheap
       // enough to run on every entry to step 2. `textOfChapter` already handles
       // the "content was dropped by the lock" case by reading it back from IDB.
@@ -3509,7 +3653,7 @@
       setRecoBusy(true);
       NW.io.journals
         .recommend(
-          { wordCount: count, genre: suggestGenreOf(count), title: String((activeNovel && activeNovel.title) || '') },
+          { wordCount: count, genre: queryGenre, title: String((activeNovel && activeNovel.title) || '') },
           6,
           { excerpt, provider: settings.submitProvider, model: settings.submitModel },
         )
@@ -3530,7 +3674,7 @@
         alive = false;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [workRows]);
+    }, [workRows, workRowsReady, genre]);
 
     // R6: resolve the inbox for this exact manuscript. Same journal, same genre,
     // different length can mean a different address, so this re-runs whenever the
@@ -3641,8 +3785,13 @@
       setPreparing(true);
       setPrepareError('');
       try {
-        const rows = workRows || (await collectWork());
+        if (workBusy) throw new Error('正在统计字数，请稍候');
+        const rows = workRowsReady && workRows ? workRows : await collectWork();
         if (!rows.length) throw new Error('请先选择要投稿的稿件');
+        if (!workRowsReady) {
+          setWorkRows(rows);
+          workKeyRef.current = workKey;
+        }
         const preparePayload = {
           journal: selected
             ? { id: selected.id, name: selected.name, email: selected.email || '', requirements: selected.requirements || [] }
@@ -3744,6 +3893,7 @@
     // the previous journal's mail. The token forces that re-generation even
     // though `step` stayed at 3.
     const [prepareToken, setPrepareToken] = useState(0);
+    const autoPickedRef = useRef(false);
     const discardPrepared = useCallback(() => {
       // Bumped so any preparation still in flight knows its answer is obsolete.
       prepareRunRef.current += 1;
@@ -3754,6 +3904,16 @@
       setSent(null);
       setSendError('');
       setPrepareError('');
+      // A3: 换刊/换书后，旧 mail 的主题、正文、收件人与附件也必须一起作废，
+      // 否则下一步仍能把上一封准备好的信发出去。
+      setSubject('');
+      setBody('');
+      setToDraft('');
+      setAttachRows([]);
+      // A file already being read belongs to the discarded letter: invalidate it
+      // and release the "reading" state it would otherwise hold forever.
+      attachRunRef.current += 1;
+      setAttachBusy('');
       setPrepareToken((n) => n + 1);
     }, []);
 
@@ -3770,9 +3930,12 @@
     useEffect(() => {
       if (step !== 3) return undefined;
       if (selectedId) return undefined;
+      // B13: 只自动挑一次；作者主动选「（未选择）」后不能再被抢回去。
+      if (autoPickedRef.current) return undefined;
       if (!recos || recos.length === 0) return undefined;
       const first = recos[0] && recos[0].journal;
       if (!first || !first.id) return undefined;
+      autoPickedRef.current = true;
       setSelectedId(String(first.id));
       return undefined;
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3781,10 +3944,12 @@
     useEffect(() => {
       if (step !== 3 || sent) return undefined;
       if (prepared || preparing) return undefined;
+      // B11: 字数没统计完就生成，会把上一本书的稿件带进来。
+      if (workBusy || !workRowsReady) return undefined;
       runPrepare();
       return undefined;
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [step, prepareToken]);
+    }, [step, prepareToken, workBusy, workRowsReady]);
 
     // ---------------------------------------------------------------- send ---
     const toAddress = String(toDraft || suggestedTo || '').trim();
@@ -3824,6 +3989,23 @@
       }
       if (!String(subject || '').trim()) {
         setSendError('邮件主题为空，请先补上。');
+        return;
+      }
+      // A3/B12/B15: 没准备好的信、正在读的附件、空正文，一律不许发。
+      if (attachBusy) {
+        setSendError('附件还在读取，请等它读完再发送。');
+        return;
+      }
+      if (!prepared) {
+        setSendError('邮件还没有准备好，请先按期刊要求生成。');
+        return;
+      }
+      if (prepareError) {
+        setSendError(prepareError);
+        return;
+      }
+      if (!String(body || '').trim()) {
+        setSendError('邮件正文为空，请先补上。');
         return;
       }
       setSending(true);
@@ -3924,7 +4106,12 @@
       { value: 3, label: '③ 邮件预览' },
     ];
 
-    const canNext = step === 1 ? !!novelId && workCount > 0 : step === 2 ? !!selected : true;
+    const canNext =
+      step === 1
+        ? !!novelId && workRowsReady && !workBusy && workCount > 0
+        : step === 2
+          ? !!selected
+          : true;
 
     const next = () => {
       if (step === 1 && !novelId) {
@@ -3933,6 +4120,11 @@
       }
       if (step === 1 && workCount <= 0) {
         if (typeof p.onToast === 'function') p.onToast('所选稿件没有内容', 'info');
+        return;
+      }
+      // B11: 还在统计/统计结果属于上一本书时，不能进入下一步。
+      if (step === 1 && (workBusy || !workRowsReady)) {
+        if (typeof p.onToast === 'function') p.onToast('正在统计这本书的字数，请稍候', 'info');
         return;
       }
       if (step === 2 && !selected) {
@@ -4384,6 +4576,8 @@
             'div',
             { className: 'nw-lock-error', role: 'alert' },
             prepareError,
+            // A3: 重新生成失败时，之前那条发送错误也不能被这次失败盖掉。
+            sendError ? h('div', { style: { marginTop: '8px' } }, sendError) : null,
             h(
               'div',
               { className: 'nw-inline', style: { marginTop: '8px' } },
@@ -4714,9 +4908,13 @@
           children: NW.t('完成'),
         }),
       );
-    } else if (preparing || (!prepared && !prepareError && step >= 3)) {
-      // R32 ①: step 3 shows the progress panel, so the only honest action is 取消.
+    } else if (preparing || (step >= 3 && (!prepared || prepareError))) {
+      // R32 ① / A3: step 3 shows the progress or the prepare error, so 确认投稿
+      // must not appear here at all — there is no letter to send.
       footer.push(closeBtn(p));
+      if (!preparing && prepareError && step > 1) {
+        footer.push(NW.ui.btn({ onClick: back, disabled: sending, children: '上一步' }));
+      }
     } else {
       footer.push(closeBtn(p));
       if (step > 1) footer.push(NW.ui.btn({ onClick: back, disabled: sending, children: '上一步' }));
@@ -4727,7 +4925,15 @@
           NW.ui.btn({
             kind: 'primary',
             onClick: doSend,
-            disabled: sending || preparing || !smtp.configured || !toAddress,
+            disabled:
+              sending ||
+              preparing ||
+              !!attachBusy ||
+              !prepared ||
+              !!prepareError ||
+              !String(body || '').trim() ||
+              !smtp.configured ||
+              !toAddress,
             children: sending ? '发送中…' : '确认投稿',
           }),
         );

@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       React,
       h,
       CSS_PARTS: [],
-      version: '1.9.0',
+      version: '1.10.0',
     };
     NW.ReactDOM = null;
 
@@ -269,6 +269,9 @@ window.__ModuleLoader__.load({
 }
 
 @media (prefers-reduced-motion: reduce){
+  /* 根节点自己的背景/墨色过渡不在这条 * 选择器的覆盖范围里，主题慢速过渡
+     （data-theme-slow）因此会在减弱动效时仍然拖 1.2 秒。把根节点也列进来。 */
+  .nw-root,
   .nw-root *,.nw-root *::before,.nw-root *::after{
     animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important;scroll-behavior:auto !important;
@@ -329,6 +332,11 @@ window.__ModuleLoader__.load({
       role: 'separator',
       'aria-orientation': 'vertical',
       'aria-label': '调整目录宽度',
+      // P2-6: 可聚焦的 separator 必须报出当前值，否则读屏只知道「分隔条」。
+      // auto 模式（props.width 为空）报重置宽度，和第一次按方向键的起点一致。
+      'aria-valuemin': min,
+      'aria-valuemax': max,
+      'aria-valuenow': Math.max(min, Math.min(max, Number(props.width) || props.resetWidth || 272)),
       'data-drag': dragging ? '1' : '0',
       tabIndex: 0,
       title: '拖拽调整目录宽度（双击重置）',
@@ -338,8 +346,17 @@ window.__ModuleLoader__.load({
       },
       onDoubleClick: () => onWidth(props.resetWidth ?? 272),
       onKeyDown: (ev) => {
-        if (ev.key === 'ArrowLeft') onWidth(Math.max(min, (props.width ?? 272) - 16));
-        if (ev.key === 'ArrowRight') onWidth(Math.min(max, (props.width ?? 272) + 16));
+        // P2-6: auto 模式没有 props.width，以前键盘起点和 aria-valuenow 不一致，
+        // 第一次按方向键会跳一下；现在两边都从同一个数起算。
+        const base = Math.max(min, Math.min(max, Number(props.width) || props.resetWidth || 272));
+        if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          onWidth(Math.max(min, base - 16));
+        }
+        if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          onWidth(Math.min(max, base + 16));
+        }
       },
     });
   };
@@ -370,14 +387,19 @@ window.__ModuleLoader__.load({
     if (translate) {
       try {
         const hit = translate(key);
-        if (hit !== undefined && hit !== null && hit !== '') out = hit;
+        // 翻译服务正常只回字符串；但它可能是宿主注入的实现，字典被写坏时
+        // 会回对象/数组。非字符串直接不要，否则 React 渲染对象子节点会崩。
+        if (typeof hit === 'string' && hit !== '') out = hit;
       } catch (err) {
         out = key;
       }
     }
     if (args.length > 0) {
       for (let i = 0; i < args.length; i += 1) {
-        out = String(out).replace(new RegExp('\\{' + i + '\\}', 'g'), String(args[i]));
+        // 替换值不能直接当 replacement 字符串传。参数里一旦出现 `$&`
+        // 或 `$'`（模型名、错误文本都可能带 `$`），String.replace 会把它当
+        // 替换模式展开，把插值符又吐回来。用函数形式即可按字面量处理。
+        out = String(out).replace(new RegExp('\\{' + i + '\\}', 'g'), () => String(args[i]));
       }
     }
     return out;
@@ -419,6 +441,9 @@ window.__ModuleLoader__.load({
   NW.fmtDate = function fmtDate(ms) {
     if (!ms) return '';
     const d = new Date(ms);
+    // 坏时间戳（字符串解析失败、负数溢出）会让下面所有 getter 返回 NaN，
+    // 直接渲染成「NaN年NaN月NaN日」。宁可不显示日期，也不要坏数据。
+    if (Number.isNaN(d.getTime())) return '';
     const now = new Date();
     const sameDay =
       d.getFullYear() === now.getFullYear() &&
@@ -730,36 +755,42 @@ window.__ModuleLoader__.load({
     return dbPromise;
   }
 
+  /** Reads one record; rejects on failure and resolves undefined only when truly absent. */
+  function readOneStrict(storeName, key) {
+    return openDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+          tx.onabort = () => reject(tx.error || new Error('读取中止'));
+        }),
+    );
+  }
+
   /** Reads one record. Resolves undefined when absent or on any failure. */
   function readOne(storeName, key) {
-    return openDb()
-      .then(
-        (db) =>
-          new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readonly');
-            const request = tx.objectStore(storeName).get(key);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-            tx.onabort = () => reject(tx.error || new Error('读取中止'));
-          }),
-      )
-      .catch(() => undefined);
+    return readOneStrict(storeName, key).catch(() => undefined);
+  }
+
+  /** Reads every record of a store; rejects on failure instead of looking empty. */
+  function readAllStrict(storeName) {
+    return openDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).getAll();
+          request.onsuccess = () => resolve(request.result || []);
+          request.onerror = () => reject(request.error);
+          tx.onabort = () => reject(tx.error || new Error('读取中止'));
+        }),
+    );
   }
 
   /** Reads every record of a store. Resolves [] on failure. */
   function readAll(storeName) {
-    return openDb()
-      .then(
-        (db) =>
-          new Promise((resolve, reject) => {
-            const tx = db.transaction(storeName, 'readonly');
-            const request = tx.objectStore(storeName).getAll();
-            request.onsuccess = () => resolve(request.result || []);
-            request.onerror = () => reject(request.error);
-            tx.onabort = () => reject(tx.error || new Error('读取中止'));
-          }),
-      )
-      .catch(() => []);
+    return readAllStrict(storeName).catch(() => []);
   }
 
   function readIndex(storeName, indexName, key) {
@@ -837,30 +868,64 @@ window.__ModuleLoader__.load({
       });
   }
 
-  async function encryptionActive() {
+  /**
+   * True when at-rest encryption is *configured*: a password exists and the
+   * `encryption` setting is on. Deliberately independent of the in-memory key,
+   * because a cold key means "locked", not "encryption off" (B5).
+   */
+  async function encryptionConfigured() {
+    if (!NW.crypto || typeof NW.crypto.hasPassword !== 'function') return false;
+    let hasPassword = false;
     try {
-      if (!NW.crypto || typeof NW.crypto.encryptionOn !== 'function') return false;
-      return !!(await NW.crypto.encryptionOn());
+      hasPassword = !!(await NW.crypto.hasPassword());
     } catch (err) {
-      return false;
+      throw new Error('无法确认加密状态：密码状态读取失败');
     }
+    if (!hasPassword) return false;
+    const row = await readOneStrict('settings', SETTINGS_KEY);
+    const stored = row && row.value && typeof row.value === 'object' ? row.value : {};
+    return stored.encryption === true;
   }
 
   function isCipher(value) {
     return typeof value === 'string' && value.slice(0, ENC_PREFIX.length) === ENC_PREFIX;
   }
 
-  /** Encrypts when encryption is active; returns the value to persist. */
+  /**
+   * Encrypts when encryption is configured; returns the value to persist.
+   * B5: never silently downgrade to plaintext — when encryption is on but the
+   * key is cold the write is refused instead of persisting readable text.
+   */
   async function sealContent(content) {
     const text = content == null ? '' : String(content);
     if (!text) return '';
     if (isCipher(text)) return text;
+    let configured = false;
     try {
-      if (await encryptionActive()) return await NW.crypto.encryptText(text);
+      configured = await encryptionConfigured();
     } catch (err) {
-      /* encryption unavailable — fall back to plaintext rather than losing the write */
+      const error = new Error('加密已开启，但无法读取加密设置，本次写入已拒绝，以免明文落盘');
+      error.code = 'encrypt-unavailable';
+      error.cause = err;
+      throw error;
     }
-    return text;
+    if (!configured) return text;
+    try {
+      if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') throw new Error('加密模块不可用');
+      const sealed = await NW.crypto.encryptText(text);
+      if (!isCipher(sealed)) throw new Error('加密结果无效');
+      return sealed;
+    } catch (err) {
+      const error = new Error('正文加密已开启，但当前无法加密（可能已锁定），本次写入已拒绝，以免明文落盘');
+      error.code = 'encrypt-unavailable';
+      error.cause = err;
+      throw error;
+    }
+  }
+
+  function writeFailure(action) {
+    const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+    return new Error(action + '：IndexedDB 写入未完成' + detail);
   }
 
   /**
@@ -874,40 +939,66 @@ window.__ModuleLoader__.load({
     // write-all sequence used to run beside a flush that was still in flight,
     // and the whole-row put could restore the pre-flush body over the text the
     // editor had just saved.
+    try {
+      const report = await encryptAllStrict();
+      return report.done;
+    } catch (err) {
+      // Legacy contract: a count, 0 when nothing could be sealed.
+      return 0;
+    }
+  }
+
+  /** Like encryptAll(), but reports per-row failures instead of collapsing them. */
+  async function encryptAllStrict() {
     return serialise('chapter', encryptAllUnlocked);
   }
 
   async function encryptAllUnlocked() {
-    try {
-      if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') return 0;
-      if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) return 0;
-      const stores = ['chapters', 'versions'];
-      const ops = [];
-      for (let s = 0; s < stores.length; s += 1) {
-        const rows = await readAll(stores[s]);
-        for (let i = 0; i < (rows || []).length; i += 1) {
-          const row = rows[i];
-          const text = row && row.content;
-          if (typeof text !== 'string' || !text || isCipher(text)) continue;
-          let sealed = '';
-          try {
-            sealed = await NW.crypto.encryptText(text);
-          } catch (err) {
-            /* skip this row: never drop content because of a crypto hiccup */
-            continue;
-          }
-          if (!isCipher(sealed)) continue;
-          ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: sealed }) });
-        }
-      }
-      if (!ops.length) return 0;
-      const ok = await writeBatch(ops);
-      if (!ok) return 0;
-      notify();
-      return ops.length;
-    } catch (err) {
-      return 0;
+    const report = { done: 0, failed: 0, skipped: 0 };
+    if (!NW.crypto || typeof NW.crypto.encryptText !== 'function') {
+      const err = new Error('加密模块不可用，无法加密正文');
+      err.code = 'encrypt-unavailable';
+      throw err;
     }
+    if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) {
+      const err = new Error('已锁定，无法加密正文');
+      err.code = 'locked';
+      throw err;
+    }
+    const stores = ['chapters', 'versions'];
+    const ops = [];
+    for (let s = 0; s < stores.length; s += 1) {
+      const rows = await readAllStrict(stores[s]);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const text = row && row.content;
+        if (typeof text !== 'string' || !text || isCipher(text)) {
+          report.skipped += 1;
+          continue;
+        }
+        let sealed = '';
+        try {
+          sealed = await NW.crypto.encryptText(text);
+        } catch (err) {
+          // Count it: a plaintext row left behind with encryption on is exactly
+          // the state the caller must be able to detect (A10).
+          report.failed += 1;
+          continue;
+        }
+        if (!isCipher(sealed)) {
+          report.failed += 1;
+          continue;
+        }
+        ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: sealed }) });
+        report.done += 1;
+      }
+    }
+    if (ops.length) {
+      const ok = await writeBatch(ops);
+      if (!ok) throw writeFailure('加密正文失败');
+    }
+    if (report.done > 0) notify();
+    return report;
   }
 
   /**
@@ -918,39 +1009,65 @@ window.__ModuleLoader__.load({
    */
   async function decryptAll() {
     // R99: see encryptAll — same chain, same reason.
+    try {
+      const report = await decryptAllStrict();
+      return report.done;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  /** Like decryptAll(), but reports undecryptable rows instead of collapsing to 0. */
+  async function decryptAllStrict() {
     return serialise('chapter', decryptAllUnlocked);
   }
 
   async function decryptAllUnlocked() {
-    try {
-      if (!NW.crypto || typeof NW.crypto.decryptText !== 'function') return 0;
-      if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) return 0;
-      const stores = ['chapters', 'versions'];
-      const ops = [];
-      for (let s = 0; s < stores.length; s += 1) {
-        const rows = await readAll(stores[s]);
-        for (let i = 0; i < (rows || []).length; i += 1) {
-          const row = rows[i];
-          const text = row && row.content;
-          if (!isCipher(text)) continue;
-          let plain = null;
-          try {
-            plain = await NW.crypto.decryptText(text);
-          } catch (err) {
-            continue; // keep the ciphertext: better unreadable than lost
-          }
-          if (typeof plain !== 'string') continue;
-          ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: plain }) });
-        }
-      }
-      if (!ops.length) return 0;
-      const ok = await writeBatch(ops);
-      if (!ok) return 0;
-      notify();
-      return ops.length;
-    } catch (err) {
-      return 0;
+    const report = { done: 0, failed: 0, skipped: 0 };
+    if (!NW.crypto || typeof NW.crypto.decryptText !== 'function') {
+      const err = new Error('加密模块不可用，无法还原正文');
+      err.code = 'locked';
+      throw err;
     }
+    if (typeof NW.crypto.isUnlocked === 'function' && !NW.crypto.isUnlocked()) {
+      const err = new Error('已锁定，无法还原正文');
+      err.code = 'locked';
+      throw err;
+    }
+    const stores = ['chapters', 'versions'];
+    const ops = [];
+    for (let s = 0; s < stores.length; s += 1) {
+      const rows = await readAllStrict(stores[s]);
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const text = row && row.content;
+        if (!isCipher(text)) {
+          report.skipped += 1;
+          continue;
+        }
+        let plain = null;
+        try {
+          plain = await NW.crypto.decryptText(text);
+        } catch (err) {
+          // Keep the ciphertext: better unreadable than lost — but tell the
+          // caller, or password rotation would believe every row was restored.
+          report.failed += 1;
+          continue;
+        }
+        if (typeof plain !== 'string') {
+          report.failed += 1;
+          continue;
+        }
+        ops.push({ store: stores[s], type: 'put', value: Object.assign({}, row, { content: plain }) });
+        report.done += 1;
+      }
+    }
+    if (ops.length) {
+      const ok = await writeBatch(ops);
+      if (!ok) throw writeFailure('还原正文失败');
+    }
+    if (report.done > 0) notify();
+    return report;
   }
 
   /** Decrypts ciphertext; returns '' when locked/corrupt so plaintext never leaks. */
@@ -1072,11 +1189,14 @@ window.__ModuleLoader__.load({
     if (!id) return;
     const novel = await readOne('novels', id);
     if (!novel) return;
-    const allChapters = await readAll('chapters');
+    // Strict reads: a failed read used to look like "no chapters" and the book
+    // was deleted while its chapters/annotations stayed orphaned, outside the
+    // trash payload. Abort the delete instead of losing them.
+    const allChapters = await readAllStrict('chapters');
     const chapters = allChapters.filter(function (row) {
       return row && row.novelId === id;
     });
-    const allVersions = await readAll('versions');
+    const allVersions = await readAllStrict('versions');
     const chapterIds = {};
     for (let i = 0; i < chapters.length; i += 1) chapterIds[chapters[i].id] = true;
     const versions = allVersions.filter(function (row) {
@@ -1100,7 +1220,7 @@ window.__ModuleLoader__.load({
     }
     // R47: same contract as deleteChapter — the book's annotations travel with
     // it into the trash payload so restoring brings them back.
-    const allMarks = await readAll('marks');
+    const allMarks = await readAllStrict('marks');
     const marks = allMarks.filter(function (row) {
       return row && chapterIds[row.chapterId];
     });
@@ -1110,7 +1230,7 @@ window.__ModuleLoader__.load({
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    const allLore = await readAll('lore');
+    const allLore = await readAllStrict('lore');
     const lore = allLore.filter(function (row) {
       return row && row.novelId === id;
     });
@@ -1120,7 +1240,7 @@ window.__ModuleLoader__.load({
         ops.push({ store: 'lore', type: 'delete', key: lore[i].id });
       }
     }
-    const allRevisions = await readAll('revisions');
+    const allRevisions = await readAllStrict('revisions');
     const revisions = allRevisions.filter(function (row) {
       return row && chapterIds[row.chapterId];
     });
@@ -1130,7 +1250,13 @@ window.__ModuleLoader__.load({
         ops.push({ store: 'revisions', type: 'delete', key: revisions[i].id });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: a failed batch leaves the book half-deleted; reporting the trash id
+    // made the UI offer 撤销 for a delete that never happened. Fail loudly.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('删除小说失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
     // R22: same contract as deleteChapter — the id lets the caller offer 撤销.
     return trashItem.id;
@@ -1445,7 +1571,10 @@ window.__ModuleLoader__.load({
 
   async function deleteChapter(id) {
     if (!id) return;
-    const all = await readAll('chapters');
+    // Strict read: with the swallowing readAll, a failed read looked like a
+    // missing chapter and the delete reported success while doing nothing (or,
+    // worse, deleted a chapter without capturing its subtree into the trash).
+    const all = await readAllStrict('chapters');
     const root = all.filter(function (row) {
       return row && row.id === id;
     })[0];
@@ -1461,7 +1590,7 @@ window.__ModuleLoader__.load({
       return idSet[row.id];
     });
 
-    const allVersions = await readAll('versions');
+    const allVersions = await readAllStrict('versions');
     const versions = allVersions.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1485,7 +1614,7 @@ window.__ModuleLoader__.load({
     // go with them. Parked in the trash payload rather than deleted outright:
     // 撤销 puts the text back, and an underline that reappears with it costs
     // nothing while a silently lost one is a small betrayal of the writer.
-    const allMarks = await readAll('marks');
+    const allMarks = await readAllStrict('marks');
     const marks = allMarks.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1495,7 +1624,7 @@ window.__ModuleLoader__.load({
         ops.push({ store: 'marks', type: 'delete', key: marks[i].id });
       }
     }
-    const allRevisions = await readAll('revisions');
+    const allRevisions = await readAllStrict('revisions');
     const revisions = allRevisions.filter(function (row) {
       return row && idSet[row.chapterId];
     });
@@ -1505,7 +1634,12 @@ window.__ModuleLoader__.load({
         ops.push({ store: 'revisions', type: 'delete', key: revisions[i].id });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: a half-done delete must not return a trash id as if it succeeded.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('删除章节失败：IndexedDB 写入未完成' + detail);
+    }
     if (root.novelId) await touchNovel(root.novelId);
     notify();
     // R22: hand the trash id back so the UI can offer 撤销 on the toast. The
@@ -1542,14 +1676,17 @@ window.__ModuleLoader__.load({
       } catch (e) {
         /* ignore */
       }
-      return;
+      // B2: this used to return quietly, so the caller rendered 「已保存」 while
+      // the buffer was dropped. A refused write is a failed save and must throw.
+      const error = new Error('正文已加密且当前处于锁定状态，本次保存已取消（内容未写入）');
+      error.code = 'locked';
+      throw error;
     }
     const stored = await sealContent(text);
     // The guard above reads the key once; the lock can land before this write
-    // lands. sealContent then falls back to plaintext on purpose (it refuses to
-    // lose a write), which here would replace an unreadable-but-intact ciphertext
-    // with readable text — a silent downgrade of the very thing the password
-    // protects. Shape beats intent: a ciphertext row stays one.
+    // lands. sealContent refuses to persist plaintext while encryption is
+    // configured, but a stale reader could still see a non-encrypted result;
+    // shape beats intent, so a ciphertext row stays one.
     if (isCipher(current.content) && !isCipher(stored)) {
       try {
         if (typeof console !== 'undefined' && console && console.warn) {
@@ -1558,7 +1695,9 @@ window.__ModuleLoader__.load({
       } catch (e) {
         /* ignore */
       }
-      return;
+      const error = new Error('加密状态在保存过程中变化，本次保存已取消（内容未写入）');
+      error.code = 'locked';
+      throw error;
     }
     const words =
       NW.format && typeof NW.format.wordCount === 'function'
@@ -1859,12 +1998,22 @@ window.__ModuleLoader__.load({
         ops.push({ store: key, type: 'put', value: row });
       }
     }
-    await writeBatch(ops);
+    const ok = await writeBatch(ops);
+    // B3: the trash row was going to be deleted in the same batch; reporting
+    // success on a failed write showed a restored manuscript that was not there.
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('恢复失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
   }
 
   async function emptyTrash() {
-    await writeBatch([{ store: 'trash', type: 'clear' }]);
+    const ok = await writeBatch([{ store: 'trash', type: 'clear' }]);
+    if (!ok) {
+      const detail = lastWriteError && lastWriteError.message ? '（' + lastWriteError.message + '）' : '';
+      throw new Error('清空回收站失败：IndexedDB 写入未完成' + detail);
+    }
     notify();
   }
 
@@ -2446,30 +2595,38 @@ window.__ModuleLoader__.load({
 
   /** Full snapshot of every store, as plain JSON-serialisable records. */
   async function dump() {
-    const novels = await readAll('novels');
-    const chapters = await readAll('chapters');
-    const versions = await readAll('versions');
-    const trash = await readAll('trash');
-    const settingsRow = await readOne('settings', SETTINGS_KEY);
-    const settings =
-      settingsRow && settingsRow.value && typeof settingsRow.value === 'object'
-        ? settingsRow.value
-        : await getSettings();
-    const marks = await readAll('marks');
-    // R73: accepted advice travels with the backup — it is part of the writer's
-    // thinking about the book, not a transient UI state.
-    const revisions = await readAll('revisions');
-    const lore = await readAll('lore');
-    return {
-      novels: novels || [],
-      chapters: chapters || [],
-      versions: versions || [],
-      trash: trash || [],
-      settings: settings || {},
-      marks: marks || [],
-      revisions: revisions || [],
-      lore: lore || [],
-    };
+    // B1: strict reads. `readAll` turned a failed store read into [], and the
+    // backup then claimed the store was empty — restoring it cleared real data
+    // as if that had been intentional. Refuse to emit a snapshot at all.
+    try {
+      const novels = await readAllStrict('novels');
+      const chapters = await readAllStrict('chapters');
+      const versions = await readAllStrict('versions');
+      const trash = await readAllStrict('trash');
+      const settingsRow = await readOneStrict('settings', SETTINGS_KEY);
+      const settings =
+        settingsRow && settingsRow.value && typeof settingsRow.value === 'object'
+          ? settingsRow.value
+          : mergeSettings(DEFAULT_SETTINGS, {});
+      const marks = await readAllStrict('marks');
+      // R73: accepted advice travels with the backup — it is part of the writer's
+      // thinking about the book, not a transient UI state.
+      const revisions = await readAllStrict('revisions');
+      const lore = await readAllStrict('lore');
+      return {
+        novels: novels || [],
+        chapters: chapters || [],
+        versions: versions || [],
+        trash: trash || [],
+        settings: settings || {},
+        marks: marks || [],
+        revisions: revisions || [],
+        lore: lore || [],
+      };
+    } catch (err) {
+      const detail = err && err.message ? '：' + err.message : '';
+      throw new Error('导出备份失败：无法完整读取本地数据' + detail + '。为避免用不完整的备份覆盖书架，本次导出已取消。');
+    }
   }
 
   /**
@@ -2493,15 +2650,22 @@ window.__ModuleLoader__.load({
    */
   function planRestore(snapshot, stores, settingsKey) {
     const data = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    // B1: a backup that knows it is incomplete (e.g. a dump whose store read
+    // failed before dump() started throwing) must never be read as "these
+    // stores are empty". `partial:true` means every store, an array names them.
+    const partial = data.partial;
+    const allPartial = partial === true;
+    const partialStores = Array.isArray(partial) ? partial.map(String) : [];
     const plan = [];
     for (let s = 0; s < stores.length; s += 1) {
       const store = stores[s];
       const raw = Object.prototype.hasOwnProperty.call(data, store) ? data[store] : undefined;
+      const storePartial = allPartial || partialStores.indexOf(store) >= 0;
       // Only a well-formed value counts as "the backup speaks about this store".
       // A malformed one (`marks: null`, `versions: "x"`) must preserve, not wipe.
-      const carried = store === 'settings'
+      const carried = !storePartial && (store === 'settings'
         ? Array.isArray(raw) || (raw != null && typeof raw === 'object')
-        : Array.isArray(raw);
+        : Array.isArray(raw));
       if (!carried) {
         plan.push({ store: store, carried: false, rows: [] });
         continue;
@@ -2549,7 +2713,7 @@ window.__ModuleLoader__.load({
     }
     if (!ops.length) return;
     const ok = await writeBatch(ops);
-    if (!ok) throw new Error('恢复备份失败');
+    if (!ok) throw writeFailure('恢复备份失败');
     notify();
   }
 
@@ -2780,7 +2944,9 @@ window.__ModuleLoader__.load({
     /** Exposed for `scripts/verify-restore.mjs`: pure, no IndexedDB involved. */
     planRestore: planRestore,
     encryptAll: encryptAll,
+    encryptAllStrict: encryptAllStrict,
     decryptAll: decryptAll,
+    decryptAllStrict: decryptAllStrict,
   };
 })();
 
@@ -2818,11 +2984,13 @@ window.__ModuleLoader__.load({
   // collapses the concurrent calls the boot screen and the settings panel make.
   let pushedSignature = '';
   let hydratePromise = null;
+  let lastPushError = null;
 
   function hostCrypto() {
     return NW.io && NW.io.crypto ? NW.io.crypto : null;
   }
 
+  /** Mirrors salt/iterations/verifier to the host. Returns false when unavailable or failed. */
   async function pushMeta(salt, iter, verifier) {
     const io = hostCrypto();
     if (!io || typeof io.save !== 'function') return false;
@@ -2831,8 +2999,10 @@ window.__ModuleLoader__.load({
     try {
       await io.save({ salt, iterations: iter, verifier });
       pushedSignature = signature;
+      lastPushError = null;
       return true;
     } catch (err) {
+      lastPushError = err;
       return false;
     }
   }
@@ -3049,7 +3219,19 @@ window.__ModuleLoader__.load({
       // R80: mirror the verifier to the host. localStorage lives in the WebView
       // profile and a host reinstall can replace it; DSH_HOME survives. Losing
       // this means the ciphertext can never be opened again.
-      await pushMeta(b64Encode(salt), iter, verifier);
+      const io = hostCrypto();
+      const mirrorAttempted = !!(io && typeof io.save === 'function');
+      const mirrored = await pushMeta(b64Encode(salt), iter, verifier);
+      if (!mirrored && mirrorAttempted) {
+        // B4: the password is already active on this device — keep it usable —
+        // but a host backup failure must not be reported as success. The caller
+        // shows the failure; retrying setPassword re-attempts the mirror.
+        const detail = lastPushError && lastPushError.message ? '：' + lastPushError.message : '';
+        const error = new Error('密码已在本机生效，但宿主备份写入失败' + detail + '；重装宿主后可能无法解锁，请重试保存密码');
+        error.code = 'host-mirror';
+        error.localOnly = true;
+        throw error;
+      }
     } catch (err) {
       throw err instanceof Error ? err : new Error('设置密码失败');
     }
@@ -3119,8 +3301,11 @@ window.__ModuleLoader__.load({
   /**
    * Rotates the password, but only after the current one is proven.
    * Returns false and changes NOTHING when oldPassword is wrong (or when the
-   * new password is invalid / WebCrypto fails). Does not touch IndexedDB —
-   * callers must decryptAll() before and encryptAll() after the rotation.
+   * new password is invalid / WebCrypto fails). Throws the host-mirror error
+   * from setPassword() when the new password took effect locally but the host
+   * backup failed — callers must surface that instead of "wrong password".
+   * Does not touch IndexedDB — callers must decryptAll() before and
+   * encryptAll() after the rotation.
    */
   async function changePassword(oldPassword, newPassword) {
     try {
@@ -3130,6 +3315,7 @@ window.__ModuleLoader__.load({
       await setPassword(newPassword);
       return true;
     } catch (err) {
+      if (err && err.code === 'host-mirror') throw err;
       return false;
     }
   }
@@ -4112,24 +4298,69 @@ window.__ModuleLoader__.load({
     return body;
   }
 
+  /** The abort error every caller checks with `err.code === 'aborted'`. */
+  function abortedError(message) {
+    const err = new Error(message || '已取消');
+    err.code = 'aborted';
+    return err;
+  }
+
   /**
    * One request. `options.timeoutMs` guards against a hung host (R81): the old
    * code had no deadline at all, so a stuck mirror/AI call left the button
    * spinning forever and the promise never settled. AI calls pass a much larger
    * budget than ordinary settings/library calls.
+   *
+   * B21: `options.signal` is the caller's own AbortSignal (the option name the
+   * advice panel passes down as `input.signal`). It is composed with the timeout
+   * controller so "the panel closed" and "the host hung" both settle the call,
+   * and an external abort always rejects with `code:'aborted'` — never a raw
+   * DOMException the UI would report as a model failure.
    */
   function api(method, payload, options) {
     const name = String(method == null ? '' : method).trim();
     if (!name) return Promise.reject(new Error('缺少接口方法名'));
     const opts = options && typeof options === 'object' ? options : {};
     const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : API_TIMEOUT_MS;
-    const controller = typeof AbortController === 'function' && timeoutMs > 0 ? new AbortController() : null;
+    const external = opts.signal && typeof opts.signal === 'object' ? opts.signal : null;
+    const controller =
+      typeof AbortController === 'function' && (timeoutMs > 0 || external) ? new AbortController() : null;
+    const abortNow = () => {
+      if (!controller) return;
+      try {
+        if (!controller.signal.aborted) controller.abort();
+      } catch (err) {
+        /* nothing else to do */
+      }
+    };
+    const onExternalAbort = () => abortNow();
     let timer = 0;
-    if (controller) timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+      if (external) {
+        if (external.aborted) abortNow();
+        else if (typeof external.addEventListener === 'function') {
+          try {
+            external.addEventListener('abort', onExternalAbort, { once: true });
+          } catch (err) {
+            /* older WebViews */
+          }
+        }
+      }
+    }
     const clear = () => {
       if (timer) clearTimeout(timer);
       timer = 0;
+      if (external && typeof external.removeEventListener === 'function') {
+        try {
+          external.removeEventListener('abort', onExternalAbort);
+        } catch (err) {
+          /* ignore */
+        }
+      }
     };
+    const isAborted = () => (controller && controller.signal.aborted) || !!(external && external.aborted);
+    if (!controller && external && external.aborted) return Promise.reject(abortedError());
     const url = apiUrl(name);
     let response;
     try {
@@ -4138,10 +4369,11 @@ window.__ModuleLoader__.load({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload === undefined ? {} : payload),
         credentials: 'same-origin',
-        ...(controller ? { signal: controller.signal } : {}),
+        ...(controller ? { signal: controller.signal } : external ? { signal: external } : {}),
       });
     } catch (err) {
       clear();
+      if (isAborted()) return Promise.reject(abortedError());
       return Promise.reject(new Error('网络请求失败：' + (err && err.message ? err.message : String(err))));
     }
     return Promise.resolve(response)
@@ -4161,11 +4393,7 @@ window.__ModuleLoader__.load({
       .catch((err) => {
         // An abort is indistinguishable from "host hung" for the caller; expose
         // the code so the AI fallback can stop instead of walking the list.
-        if (controller && controller.signal.aborted) {
-          const aborted = new Error('请求超时或已取消');
-          aborted.code = 'aborted';
-          throw aborted;
-        }
+        if (isAborted()) throw abortedError();
         throw err instanceof Error ? err : new Error('请求失败');
       })
       .finally(clear);
@@ -4205,25 +4433,93 @@ window.__ModuleLoader__.load({
     return out;
   }
 
-  function readFileText(file) {
+  /** Reads raw bytes; accepts File/Blob with arrayBuffer() or falls back to FileReader. */
+  function readFileBytes(file) {
     return new Promise((resolve, reject) => {
       if (!file) {
         reject(new Error('没有选中文件'));
         return;
       }
-      if (typeof file.text === 'function') {
-        Promise.resolve(file.text()).then(resolve, reject);
+      if (typeof file.arrayBuffer === 'function') {
+        Promise.resolve(file.arrayBuffer()).then((buffer) => resolve(new Uint8Array(buffer)), reject);
         return;
       }
       try {
         const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onload = () => {
+          const buffer = reader.result;
+          resolve(buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(0));
+        };
         reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
-        reader.readAsText(file, 'utf-8');
+        reader.readAsArrayBuffer(file);
       } catch (err) {
         reject(err instanceof Error ? err : new Error('读取文件失败'));
       }
     });
+  }
+
+  /** Fraction of U+FFFD replacement characters; a mostly-replaced text is garbage. */
+  function replacementRatio(text) {
+    if (!text) return 0;
+    let bad = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 0xfffd) bad += 1;
+    }
+    return bad / text.length;
+  }
+
+  const MAX_REPLACEMENT_RATIO = 0.05;
+
+  /**
+   * A7: decode text as UTF-8 first, then GBK/GB18030.
+   *
+   * TXT/MD novels written on Chinese Windows are usually GBK. `file.text()` and
+   * `readAsText(file,'utf-8')` turn every Chinese byte into U+FFFD, and that
+   * garbage used to be imported and written to IndexedDB. Strict UTF-8 tells
+   * "this really is UTF-8" from "this is some other encoding" without guessing;
+   * GB18030 is a superset of GBK/GB2312 and also contains the common characters.
+   */
+  function decodeFileText(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    const decode = (label, fatal) => new TextDecoder(label, { fatal: !!fatal }).decode(u8);
+    let text = '';
+    let encoding = 'utf-8';
+    try {
+      text = decode('utf-8', true);
+    } catch (err) {
+      encoding = 'gb18030';
+      try {
+        text = decode('gb18030', true);
+      } catch (err2) {
+        throw new Error('无法识别文件编码（既不是 UTF-8 也不是 GBK/GB18030），请另存为 UTF-8 后重试');
+      }
+    }
+    if (replacementRatio(text) > MAX_REPLACEMENT_RATIO) {
+      // The decoder claimed success but produced mostly U+FFFD: try the other
+      // family and keep the cleaner one; refuse when neither is readable.
+      const altEncoding = encoding === 'utf-8' ? 'gb18030' : 'utf-8';
+      let alt = '';
+      try {
+        alt = decode(altEncoding, true);
+      } catch (err) {
+        alt = '';
+      }
+      if (alt && replacementRatio(alt) < replacementRatio(text)) {
+        text = alt;
+        encoding = altEncoding;
+      }
+      if (replacementRatio(text) > MAX_REPLACEMENT_RATIO) {
+        throw new Error('文件编码无法识别（UTF-8/GBK 解码结果大部分是乱码），请另存为 UTF-8 后重试');
+      }
+    }
+    // TextDecoder strips the usual UTF-8 BOM, but keep a manual guard for
+    // decoders/labels that do not.
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    return text;
+  }
+
+  function readFileText(file) {
+    return readFileBytes(file).then(decodeFileText);
   }
 
   function readFileBase64(file) {
@@ -4565,6 +4861,8 @@ window.__ModuleLoader__.load({
       onRetry: body.onRetry,
     });
     if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // Cancelling is the writer's own action — never pop the model picker for it.
+    if (result.error && result.error.code === 'aborted') throw result.error;
     const picked = await askModelForRetry({
       kind: 'revise',
       label: 'AI建议',
@@ -4599,6 +4897,8 @@ window.__ModuleLoader__.load({
       onRetry: body.onRetry,
     });
     if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // Cancelling is the writer's own action — never pop the model picker for it.
+    if (result.error && result.error.code === 'aborted') throw result.error;
     const picked = await askModelForRetry({
       kind: 'revise',
       label: '选中改写',
@@ -5056,7 +5356,12 @@ window.__ModuleLoader__.load({
     if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
     else if (body.focus) payload.focus = String(body.focus);
     if (body.note) payload.note = String(body.note);
-    return api('revise', payload, { timeoutMs: AI_TIMEOUT_MS });
+    // B21: optional cancellation — `input.signal` (AbortSignal). The advice
+    // panel owns it and aborts when it closes; the rejection carries
+    // `code:'aborted'` so no failover prompt reopens the panel.
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('revise', payload, requestOptions);
   }
 
   /**
@@ -5078,7 +5383,110 @@ window.__ModuleLoader__.load({
     // R76: 「再改一版」 — the version the writer just read, so the model can be
     // told to come back with something different.
     if (body.previous) payload.previous = String(body.previous);
-    return api('revise.selection', payload, { timeoutMs: AI_TIMEOUT_MS });
+    // B21: same `input.signal` contract as `revise` — see the note there.
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('revise.selection', payload, requestOptions);
+  }
+
+  // -------------------------------- streaming --------------------------------
+  //
+  // P2-14: both NDJSON surfaces used to own a bare read loop. On an abort (the
+  // panel closed, or 「再改一版」 started a newer request) `reader.read()` rejected
+  // with a bare DOMException that had no `code`, the reader was never canceled,
+  // and a host that stopped sending mid-stream left the promise pending forever.
+  // One helper now owns the loop: normalize abort errors, cancel the reader in
+  // `finally`, and bound both the idle gap and the total time.
+
+  const STREAM_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+
+  function streamTimeoutError() {
+    const err = new Error('读取 AI 响应超时，请重试');
+    err.code = 'stream-timeout';
+    return err;
+  }
+
+  function isAbortLike(err) {
+    if (!err) return false;
+    if (err.name === 'AbortError') return true;
+    const code = err.code || (err.cause && err.cause.code);
+    return code === 'ABORT_ERR' || code === 20;
+  }
+
+  /** One `reader.read()` bounded by the idle timeout; abort/limit become coded errors. */
+  async function readStreamChunk(reader, signal) {
+    if (signal && signal.aborted) throw abortedError();
+    let timer = 0;
+    const idle = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(streamTimeoutError()), STREAM_IDLE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([reader.read(), idle]);
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Consumes an NDJSON body through `handleLine`, then always releases the reader.
+   *
+   * The total budget is the same `AI_TIMEOUT_MS` the unary AI route uses, so a
+   * host that keeps the socket alive but never finishes cannot hold the panel.
+   */
+  async function consumeStream(response, handleLine, signal) {
+    const deadline = Date.now() + AI_TIMEOUT_MS;
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for (;;) {
+          if (signal && signal.aborted) throw abortedError();
+          if (Date.now() >= deadline) throw streamTimeoutError();
+          // eslint-disable-next-line no-await-in-loop
+          const step = await readStreamChunk(reader, signal);
+          if (step.done) break;
+          buffer += decoder.decode(step.value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl >= 0) {
+            handleLine(buffer.slice(0, nl));
+            buffer = buffer.slice(nl + 1);
+            nl = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        handleLine(buffer);
+      } finally {
+        try {
+          await reader.cancel();
+        } catch (err) {
+          /* the stream may already be closed */
+        }
+      }
+      return;
+    }
+    let text;
+    try {
+      text = await response.text();
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    }
+    if (signal && signal.aborted) throw abortedError();
+    String(text).split('\n').forEach(handleLine);
+  }
+
+  /** `response.text()` for the unary fallback, with abort normalized the same way. */
+  async function readBodyText(response, signal) {
+    try {
+      return await response.text();
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    }
   }
 
   /**
@@ -5132,7 +5540,7 @@ window.__ModuleLoader__.load({
       (response.headers && typeof response.headers.get === 'function' && response.headers.get('content-type')) || '',
     ).toLowerCase();
     if (contentType.indexOf('ndjson') < 0 && contentType.indexOf('application/json') >= 0) {
-      const raw = await response.text();
+      const raw = await readBodyText(response, signal);
       let envelope = null;
       try {
         envelope = JSON.parse(raw);
@@ -5196,27 +5604,11 @@ window.__ModuleLoader__.load({
       }
     };
 
-    if (response.body && typeof response.body.getReader === 'function') {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        // eslint-disable-next-line no-await-in-loop
-        const step = await reader.read();
-        if (step.done) break;
-        buffer += decoder.decode(step.value, { stream: true });
-        let nl = buffer.indexOf('\n');
-        while (nl >= 0) {
-          handleLine(buffer.slice(0, nl));
-          buffer = buffer.slice(nl + 1);
-          nl = buffer.indexOf('\n');
-        }
-      }
-      handleLine(buffer);
-    } else {
-      const text = await response.text();
-      String(text).split('\n').forEach(handleLine);
-    }
+    // P2-14: one loop for both surfaces — abort normalization, reader cancel in
+    // `finally`, idle/total timeout. It throws before we look at `failure`, so a
+    // cancelled run is reported as cancelled instead of "no suggestions".
+    await consumeStream(response, handleLine, signal);
+    if (signal && signal.aborted) throw abortedError();
 
     if (failure && suggestions.length === 0) throw failure;
     // R99: same two fallbacks as reviseStream. Without them an empty answer or
@@ -5283,7 +5675,7 @@ window.__ModuleLoader__.load({
       (response.headers && typeof response.headers.get === 'function' && response.headers.get('content-type')) || '',
     ).toLowerCase();
     if (contentType.indexOf('ndjson') < 0 && contentType.indexOf('application/json') >= 0) {
-      const raw = await response.text();
+      const raw = await readBodyText(response, signal);
       let envelope = null;
       try {
         envelope = JSON.parse(raw);
@@ -5347,27 +5739,9 @@ window.__ModuleLoader__.load({
       }
     };
 
-    if (response.body && typeof response.body.getReader === 'function') {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        // eslint-disable-next-line no-await-in-loop
-        const step = await reader.read();
-        if (step.done) break;
-        buffer += decoder.decode(step.value, { stream: true });
-        let nl = buffer.indexOf('\n');
-        while (nl >= 0) {
-          handleLine(buffer.slice(0, nl));
-          buffer = buffer.slice(nl + 1);
-          nl = buffer.indexOf('\n');
-        }
-      }
-      handleLine(buffer);
-    } else {
-      const text = await response.text();
-      String(text).split('\n').forEach(handleLine);
-    }
+    // P2-14: the same guarded loop as `reviseSelectionStream`.
+    await consumeStream(response, handleLine, signal);
+    if (signal && signal.aborted) throw abortedError();
 
     // Partial suggestions are still useful; only a stream that produced nothing
     // counts as a failure, which is what lets the panel fall back cleanly.
@@ -5836,6 +6210,12 @@ window.__ModuleLoader__.load({
   }
   NW.useModalEscape = useEscapeOwner;
 
+  // ---- R229/B49: one Tab trap owns the page -------------------------------
+  // 每个对话框都往 window 上挂 Tab 捕获。上层对话框打开时，下层还没卸掉，
+  // 两个陷阱同时抢 Tab：下层按自己的焦点环把焦点拽回自己框里，用户在上层
+  // 怎么按都不动。和 Esc 一样维护一个所有者栈，只有最上层处理 Tab。
+  const focusStack = [];
+
   // ---- R210: 键盘进得去、出得来 -------------------------------------------
   // 以前对话框只是「画在屏幕上」：打开后焦点还留在身后的纸面上，Tab 会一路
   // 走进被蒙住的背景控件，关掉之后焦点掉回 <body>，键盘用户得从页面开头重新
@@ -5890,6 +6270,8 @@ window.__ModuleLoader__.load({
     React.useEffect(() => {
       const prev = document.activeElement;
       const back = prev && prev !== document.body ? prev : null;
+      const id = {};
+      focusStack.push(id);
       const box = boxRef.current;
       const first = box ? firstStopIn(box) : null;
       try {
@@ -5902,6 +6284,7 @@ window.__ModuleLoader__.load({
         /* 焦点拿不到也不能让对话框开不出来 */
       }
       const onKey = (ev) => {
+        if (focusStack[focusStack.length - 1] !== id) return;
         if (ev.key !== 'Tab' || !boxRef.current) return;
         const list = focusablesIn(boxRef.current);
         if (!list.length) {
@@ -5921,6 +6304,12 @@ window.__ModuleLoader__.load({
       window.addEventListener('keydown', onKey, true);
       return () => {
         window.removeEventListener('keydown', onKey, true);
+        const wasTop = focusStack[focusStack.length - 1] === id;
+        const at = focusStack.lastIndexOf(id);
+        if (at >= 0) focusStack.splice(at, 1);
+        // 只有关闭的时候还在最上层，才把焦点还给打开它的控件；下层随整棵树
+        // 一起卸掉时乱还焦点会把焦点丢到仍然开着的对话框外面。
+        if (!wasTop) return;
         if (back && back.isConnected && typeof back.focus === 'function') {
           try {
             back.focus();
@@ -5961,7 +6350,9 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'nw-modal-head' },
           h('h2', null, p.title),
-          h(IconBtn, { label: '✕', title: NW.t('关闭'), onClick: p.onClose }),
+          // P2-15: IconBtn 是位置参数组件（label,title,onClick），h() 会把一个
+          // props 对象当成第一个参数传进去——图标变成对象、onClick 丢失。
+          IconBtn('✕', NW.t('关闭'), p.onClose),
         ),
         h('div', { className: 'nw-modal-body' }, p.children),
         p.footer ? h('div', { className: 'nw-modal-foot' }, p.footer) : null,
@@ -6715,9 +7106,10 @@ window.__ModuleLoader__.load({
   font-family:var(--nw-ui-font);font-size:15px;letter-spacing:.24em;outline:none;
   transition:border-color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
 }
-.nw-lock-input::placeholder{letter-spacing:.08em;color:var(--nw-fg-soft);opacity:.72;}
+.nw-lock-input::placeholder{letter-spacing:.08em;color:color-mix(in srgb,var(--nw-fg) 38%,var(--nw-fg-soft));opacity:1;}
 .nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}
-.nw-lock-input:focus-visible{outline:none;}
+/* P2-5: 键盘用户仍要看得见焦点；鼠标点进来保持原来的下划线样式。 */
+.nw-lock-input:focus-visible{outline:2px solid var(--nw-brand);outline-offset:3px;border-bottom-color:var(--nw-brand);}
 .nw-lock-input.is-error{border-bottom-color:var(--nw-danger);}
 .nw-lock-input:disabled{opacity:.6;}
 .nw-lock-go{
@@ -7603,6 +7995,39 @@ window.__ModuleLoader__.load({
     return a != null && b != null && String(a) === String(b);
   }
 
+  /**
+   * 搜索匹配（纯函数）：标题命中排前、正文命中排后。
+   *
+   * B37: 搜索框的 Enter 以前读的是防抖 300ms 后的 `term`，刚敲完就回车会跳到
+   * 上一次的旧结果。抽成纯函数后，回车直接用 `rawQuery` 现算一遍。
+   */
+  function matchChapters(chapters, novels, query) {
+    const q = String(query == null ? '' : query).trim();
+    if (!q) return { lower: '', items: [], novelTitles: new Map() };
+    const lower = q.toLowerCase();
+    const titleHits = [];
+    const contentHits = [];
+    const novelTitles = new Map();
+    const list = Array.isArray(chapters) ? chapters : EMPTY;
+    const books = Array.isArray(novels) ? novels : EMPTY;
+    for (let i = 0; i < books.length; i += 1) {
+      if (books[i] && books[i].id != null) novelTitles.set(String(books[i].id), books[i].title || '');
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      if (titleHits.length + contentHits.length >= SEARCH_RESULT_LIMIT) break;
+      const ch = list[i];
+      if (!ch || ch.id == null) continue;
+      const title = typeof ch.title === 'string' ? ch.title : '';
+      if (title && title.toLowerCase().indexOf(lower) >= 0) {
+        titleHits.push(ch);
+        continue;
+      }
+      const content = typeof ch.content === 'string' ? ch.content : '';
+      if (content && content.toLowerCase().indexOf(lower) >= 0) contentHits.push(ch);
+    }
+    return { lower, items: titleHits.concat(contentHits), novelTitles };
+  }
+
   // ---------------------------------------------------------------- icons ---
   // R20: the private 16×16 copy of the icon table is gone. It was only ever a
   // fallback for a build without 42-icons.js (which the build order guarantees
@@ -7968,15 +8393,15 @@ window.__ModuleLoader__.load({
                     api.cancelMenuOpen();
                     api.scheduleMenuClose();
                   },
-                  onFocus: (ev) => api.openMenuAt(ev.currentTarget, 'chapter', ch),
                   onBlur: (ev) => {
                     if (ev.currentTarget.contains(ev.relatedTarget)) return;
                     api.scheduleMenuClose();
                   },
                 },
                 makeIconBtn(icon('more', 15), tr('更多操作'), (ev) => {
-                  ev.stopPropagation();
-                  api.openMenuAt(ev.currentTarget.parentElement || ev.currentTarget, 'chapter', ch);
+                  // B36: onFocus 不再自动弹菜单（Tab 经过就展开太吵）；只有键盘
+                  // 激活（Enter/Space 触发的 click detail 为 0）才把焦点送进菜单。
+                  api.openMenu(ev, 'chapter', ch);
                 }),
               ),
             )
@@ -8020,13 +8445,17 @@ window.__ModuleLoader__.load({
   });
 
   // ---------------------------------------------------------------- Shelf ---
+  // P2-11: 收起目录时 90-app 会把整列 Shelf 卸掉，搜索词、折叠分支和滚动位置
+  // 都跟着组件一起消失，再打开就像第一次进。缓存在模块级对象里：只活在当前
+  // 页面会话，不写盘，也不跨书串状态（id 变了自然不会命中）。
+  const shelfUiCache = { rawQuery: '', term: '', collapsed: new Set(), scrollTop: 0 };
   NW.Shelf = function Shelf(props) {
     const P = props || {};
     const showWords = !(P.settings && P.settings.showWordCount === false);
 
-    const [rawQuery, setRawQuery] = React.useState('');
-    const [term, setTerm] = React.useState('');
-    const [collapsedIds, setCollapsedIds] = React.useState(() => new Set());
+    const [rawQuery, setRawQuery] = React.useState(() => shelfUiCache.rawQuery);
+    const [term, setTerm] = React.useState(() => shelfUiCache.term);
+    const [collapsedIds, setCollapsedIds] = React.useState(() => new Set(shelfUiCache.collapsed));
     // 行内「更多操作」菜单：{kind:'novel'|'chapter', id, entity, x, y} 或 null。
     const [menu, setMenu] = React.useState(null);
     // R177: low-frequency shelf actions live behind one «更多» menu per bar.
@@ -8080,6 +8509,21 @@ window.__ModuleLoader__.load({
       return () => clearTimeout(timer);
     }, [rawQuery]);
 
+    // P2-11: 把这三样留给下一次挂载。写回是同步的，不必等卸载。
+    React.useEffect(() => {
+      shelfUiCache.rawQuery = rawQuery;
+    }, [rawQuery]);
+    React.useEffect(() => {
+      shelfUiCache.term = term;
+    }, [term]);
+    React.useEffect(() => {
+      shelfUiCache.collapsed = new Set(collapsedIds);
+    }, [collapsedIds]);
+    React.useEffect(() => {
+      const scroller = scrollRef.current;
+      if (scroller && shelfUiCache.scrollTop) scroller.scrollTop = shelfUiCache.scrollTop;
+    }, []);
+
     React.useEffect(
       () => () => {
         if (menuCloseTimerRef.current) {
@@ -8108,7 +8552,12 @@ window.__ModuleLoader__.load({
       const onKeyDown = (ev) => {
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         ev.stopPropagation();
+        const node = menuRef.current;
+        // 捕获阶段的 Esc 会先于菜单自己的 onKeyDown 跑，所以焦点归还要在
+        // 这里做；否则键盘用户按 Esc 后焦点掉回 <body>。
+        const inside = !!(node && node.contains(document.activeElement));
         setMenu(null);
+        if (inside) returnMenuFocus();
       };
       const onPointerDown = (ev) => {
         const node = menuRef.current;
@@ -8129,11 +8578,28 @@ window.__ModuleLoader__.load({
       const onKeyDown = (ev) => {
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         ev.stopPropagation();
+        const node = toolMenuRef.current;
+        // P2-13: 键盘关菜单时焦点在菜单项上，卸掉后不能掉回 <body>。
+        const inside = node && node.contains(document.activeElement);
+        const wrap = node && node.parentElement;
         setToolMenu(null);
+        if (inside && wrap) {
+          const trigger = wrap.querySelector('button');
+          if (trigger) {
+            try {
+              trigger.focus();
+            } catch (err) {
+              /* ignore */
+            }
+          }
+        }
       };
       const onPointerDown = (ev) => {
         const node = toolMenuRef.current;
         if (node && ev.target && node.contains(ev.target)) return;
+        // P2-13: 触发器自己也算「里面」，否则 mousedown 先关、click 又开，
+        // 鼠标永远点不灭这扇菜单。
+        if (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('.nw-shelf-toolwrap')) return;
         setToolMenu(null);
       };
       document.addEventListener('keydown', onKeyDown, true);
@@ -8209,31 +8675,10 @@ window.__ModuleLoader__.load({
     }, [P.chapters]);
 
     // 搜索：标题命中排前、正文命中排后，片段在渲染时截取。
-    const search = React.useMemo(() => {
-      if (!term) return null;
-      const list = Array.isArray(P.chapters) ? P.chapters : EMPTY;
-      const novels = Array.isArray(P.novels) ? P.novels : EMPTY;
-      const lower = term.toLowerCase();
-      const titleHits = [];
-      const contentHits = [];
-      const novelTitles = new Map();
-      for (let i = 0; i < novels.length; i += 1) {
-        if (novels[i] && novels[i].id != null) novelTitles.set(String(novels[i].id), novels[i].title || '');
-      }
-      for (let i = 0; i < list.length; i += 1) {
-        if (titleHits.length + contentHits.length >= SEARCH_RESULT_LIMIT) break;
-        const ch = list[i];
-        if (!ch || ch.id == null) continue;
-        const title = typeof ch.title === 'string' ? ch.title : '';
-        if (title && title.toLowerCase().indexOf(lower) >= 0) {
-          titleHits.push(ch);
-          continue;
-        }
-        const content = typeof ch.content === 'string' ? ch.content : '';
-        if (content && content.toLowerCase().indexOf(lower) >= 0) contentHits.push(ch);
-      }
-      return { lower, items: titleHits.concat(contentHits), novelTitles };
-    }, [P.chapters, P.novels, term]);
+    const search = React.useMemo(
+      () => (term ? matchChapters(P.chapters, P.novels, term) : null),
+      [P.chapters, P.novels, term],
+    );
 
     const novels = Array.isArray(P.novels) ? P.novels : EMPTY;
     const activeNovelId = P.activeNovelId == null ? null : P.activeNovelId;
@@ -8348,6 +8793,8 @@ window.__ModuleLoader__.load({
 
     const menuAnchorRef = React.useRef(null);
     const menuWasOpenRef = React.useRef(false);
+    // P2-13: 键盘激活「更多操作」时，菜单展开后要把焦点送进第一项。
+    const toolMenuKeyRef = React.useRef(false);
 
     /** R210: 把焦点还给打开菜单的那个「⋯」。 */
     const returnMenuFocus = () => {
@@ -8413,6 +8860,27 @@ window.__ModuleLoader__.load({
       menuKeyNav(ev, toolMenuRef.current, () => setToolMenu(null));
     };
 
+    /** P2-13: 再点一次收起（以前只会 setToolMenu(where)，关不掉）；键盘激活时
+     *  菜单展开后把焦点送到第一项，否则方向键落在「⋯」按钮上什么也不做。 */
+    const toggleToolMenu = (where) => (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      toolMenuKeyRef.current = !!(ev && ev.detail === 0);
+      setToolMenu((cur) => (cur === where ? null : where));
+    };
+
+    React.useEffect(() => {
+      if (!toolMenu || !toolMenuKeyRef.current) return;
+      toolMenuKeyRef.current = false;
+      const node = toolMenuRef.current;
+      const first = node && node.querySelector('[role="menuitem"]');
+      if (!first) return;
+      try {
+        first.focus();
+      } catch (err) {
+        /* 菜单可能已经卸掉 */
+      }
+    }, [toolMenu]);
+
     React.useEffect(() => {
       if (!menu) {
         menuWasOpenRef.current = false;
@@ -8439,7 +8907,15 @@ window.__ModuleLoader__.load({
       const hostRect = rectOf(shelfRef.current);
       const rect = anchor ? rectOf(anchor) : null;
       const menuW = 184;
-      const menuH = 136;
+      // B35: 高度以前写死 136px，可章节菜单最多会渲染 6 项（读这一章 / 新建子章节 /
+      // 导出 / 重命名 / 章节信息 / 删除），实际约 236px，翻上去时被裁掉半截。
+      // 菜单行高 36 + 间隔 2，加上 4px 内边距与 2px 边框 —— 按真实项数算。
+      const childCount =
+        kind === 'chapter'
+          ? (index.byParent.get(bucketKey(entity.novelId, entity.id)) || EMPTY).length
+          : 0;
+      const itemCount = kind === 'chapter' ? (childCount > 0 ? 6 : 5) : 4;
+      const menuH = 8 + 38 * itemCount;
       let x = 8;
       let y = 8;
       if (rect && hostRect) {
@@ -8787,7 +9263,10 @@ window.__ModuleLoader__.load({
           return;
         }
         if (ev.key !== 'Enter') return;
-        const hits = (search && search.items) || [];
+        // B37: `term` 是防抖 300ms 后的值。刚敲完就回车，命中的是上一次查询的
+        // 旧结果（甚至把用户带到无关章节）。回车按输入框里的原文现算。
+        const typed = String(rawQuery == null ? '' : rawQuery).trim();
+        const hits = typed ? matchChapters(P.chapters, P.novels, typed).items : [];
         if (hits.length === 0) return;
         ev.preventDefault();
         openChapter(hits[0]);
@@ -8848,9 +9327,13 @@ window.__ModuleLoader__.load({
           className: 'nw-shelf-novel' + (isActive ? ' is-active' : ''),
           'data-menu-open':
             menu && menu.kind === 'novel' && sameId(menu.id, n.id) ? '1' : '0',
-          role: 'button',
+          // P2-3: 这张卡里有 + / 重命名 / 删除 / ⋯ 四个真按钮，容器再声明
+          // role="button" 会被读屏压平成一个按钮，还带一个假的 aria-pressed。
+          // 改成带名字的可聚焦分组：回车/空格仍能打开，内部按钮语义保留。
+          role: 'group',
           tabIndex: 0,
-          'aria-pressed': isActive ? 'true' : 'false',
+          'aria-current': isActive ? 'true' : undefined,
+          'aria-label': n.title || tr('无标题'),
           title: n.title || tr('无标题'),
           onClick: open,
           onKeyDown: (ev) => {
@@ -8896,15 +9379,14 @@ window.__ModuleLoader__.load({
                 api.cancelMenuOpen();
                 api.scheduleMenuClose();
               },
-              onFocus: (ev) => api.openMenuAt(ev.currentTarget, 'novel', n),
               onBlur: (ev) => {
                 if (ev.currentTarget.contains(ev.relatedTarget)) return;
                 api.scheduleMenuClose();
               },
             },
             makeIconBtn(icon('more', 15), tr('更多操作'), (ev) => {
-              ev.stopPropagation();
-              api.openMenuAt(ev.currentTarget.parentElement || ev.currentTarget, 'novel', n);
+              // B36: 同上，键盘激活才把焦点送进菜单。
+              api.openMenu(ev, 'novel', n);
             }),
           ),
         ),
@@ -9290,7 +9772,9 @@ window.__ModuleLoader__.load({
           'pencil',
           tr('重命名'),
           () => {
-            if (typeof P.onRename === 'function') P.onRename(menu.kind, menu.id, title);
+            // P2-12: 以前预填的是占位文案「无标题」，用户不改名直接确认就真的
+            // 把章节叫「无标题」。把真实标题（可能为空）交给对话框，占位交给它自己。
+            if (typeof P.onRename === 'function') P.onRename(menu.kind, menu.id, entity.title || '');
           },
           false,
         ),
@@ -9380,7 +9864,6 @@ window.__ModuleLoader__.load({
                 className: 'nw-shelf-toolwrap',
                 onMouseEnter: () => setToolMenu('top'),
                 onMouseLeave: () => setToolMenu((cur) => (cur === 'top' ? null : cur)),
-                onFocus: () => setToolMenu('top'),
                 onBlur: (ev) => {
                   if (ev.currentTarget.contains(ev.relatedTarget)) return;
                   setToolMenu((cur) => (cur === 'top' ? null : cur));
@@ -9395,10 +9878,7 @@ window.__ModuleLoader__.load({
                   'aria-label': tr('更多操作'),
                   'aria-haspopup': 'menu',
                   'aria-expanded': toolMenu === 'top' ? 'true' : 'false',
-                  onClick: (ev) => {
-                    ev.stopPropagation();
-                    setToolMenu('top');
-                  },
+                  onClick: (ev) => toggleToolMenu('top')(ev),
                 },
                 icon('more', 15),
               ),
@@ -9432,6 +9912,9 @@ window.__ModuleLoader__.load({
         {
           ref: scrollRef,
           className: 'nw-shelf-scroll',
+          onScroll: (ev) => {
+            shelfUiCache.scrollTop = ev.currentTarget.scrollTop;
+          },
           onDragLeave: (ev) => {
             const next = ev.relatedTarget;
             if (next && ev.currentTarget && ev.currentTarget.contains(next)) return;
@@ -9465,7 +9948,6 @@ window.__ModuleLoader__.load({
               className: 'nw-shelf-toolwrap',
               onMouseEnter: () => setToolMenu('foot'),
               onMouseLeave: () => setToolMenu((cur) => (cur === 'foot' ? null : cur)),
-              onFocus: () => setToolMenu('foot'),
               onBlur: (ev) => {
                 if (ev.currentTarget.contains(ev.relatedTarget)) return;
                 setToolMenu((cur) => (cur === 'foot' ? null : cur));
@@ -9480,10 +9962,7 @@ window.__ModuleLoader__.load({
                 'aria-label': tr('更多操作'),
                 'aria-haspopup': 'menu',
                 'aria-expanded': toolMenu === 'foot' ? 'true' : 'false',
-                onClick: (ev) => {
-                  ev.stopPropagation();
-                  setToolMenu('foot');
-                },
+                onClick: (ev) => toggleToolMenu('foot')(ev),
               },
               icon('more', 18),
             ),
@@ -9954,6 +10433,12 @@ window.__ModuleLoader__.load({
 .nw-shelf-novel:hover .nw-shelf-novel-title,
 .nw-shelf-novel:focus-within .nw-shelf-novel-title,
 .nw-shelf-novel[data-menu-open="1"] .nw-shelf-novel-title{padding-right:var(--nw-sp-6);}
+/* B39: 触屏没有 hover，靠 :hover 才出现的动作条等于永远不出现。触屏上直接
+   常显，并把标题右内边距留足，避免书名被按钮压住。 */
+@media (hover: none){
+  .nw-shelf-novel .nw-row-actions{opacity:1;pointer-events:auto;}
+  .nw-shelf-novel .nw-shelf-novel-title{padding-right:var(--nw-sp-6);}
+}
 
 /* --------------------------------------------------- 「⋯」动作菜单 ---- */
 /* 绝对定位在 .nw-shelf 内（侧栏 overflow:hidden 会裁切，所以 JS 已把
@@ -11140,6 +11625,12 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb, var(--nw-danger) 10%, transparent);
 }
 .nw-welcome-subdel:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
+/* B39: 触屏没有 hover。收件箱的删除按钮靠 :hover 显形，在手机上就永远点不到；
+   只看得到、点不到比没有还糟。触屏一律常显。 */
+@media (hover: none){
+  .nw-welcome-subdel{opacity:1;pointer-events:auto;}
+  .nw-welcome-subarrow{opacity:1;transform:none;}
+}
 
 /* R16 ⑤: the fold footer shared by all three cards. */
 .nw-welcome-more{
@@ -15632,7 +16123,11 @@ const SEL_EMIT_MS = 120;
     function handleKeyDown(ev) {
       const ta = taRef.current;
       if (!ta) return;
-      if (ev.isComposing || composingRef.current) return;
+      // R227: keyCode 229 is the other IME shape — a composition keystroke
+      // reported without isComposing (older Chrome/Safari, some Windows IMEs).
+      // Escape then closed the findbar instead of cancelling the candidate.
+      // onFindKeyDown() has always tested both; this handler only tested one.
+      if (ev.isComposing || ev.keyCode === 229 || composingRef.current) return;
       const meta = ev.ctrlKey || ev.metaKey;
 
       if (ev.key === 'Tab' && !meta && !ev.altKey && !ev.shiftKey) {
@@ -15927,6 +16422,11 @@ const SEL_EMIT_MS = 120;
       scheduleSave();
       if (findRef.current.open) refreshMatches();
       scheduleMeasure(true);
+      // R227: handleInput() stops short of notifyContent() while composing, so
+      // half-composed pinyin never reaches the status line. The commit is real
+      // text though; without this line the shell kept the pre-IME buffer (word
+      // count, 完稿 signature) until the writer typed something else.
+      notifyContent();
     }
 
     function onFindKeyDown(ev, role) {
@@ -16037,10 +16537,6 @@ const SEL_EMIT_MS = 120;
             }
           }
         },
-        /** R117: the phone bar hides the corner capsule, so 段落 needs a door. */
-        openParaNav() {
-          openParaNav();
-        },
         /**
          * R103: put the caret where the writer stopped and make sure it is on
          * screen. "继续写" switches the view while the pane is still laying out,
@@ -16130,14 +16626,35 @@ const SEL_EMIT_MS = 120;
           if (max <= 0) return 0;
           return clampNum((sc.scrollTop || 0) / max, 0, 1);
         },
-        scrollTo(value) {
+        /**
+         * R227/P2-17: pixels, unambiguously.
+         *
+         * The old signature guessed the unit — `|value| <= 1` meant a ratio and
+         * anything else pixels — so 「滚 1px」 scrolled a whole page and a ratio
+         * of exactly 1 could not be told from a 1px request. Pixels are now the
+         * only thing scrollTo() accepts; ratios got their own method below.
+         *
+         * The narrow legacy window stays for the callers still written against
+         * the ratio API: only a fractional value inside (0,1) is a ratio now,
+         * because an integer — 0 or 1 — is exactly the pixel request that used
+         * to be swallowed. New code should never rely on it.
+         */
+        scrollTo(px) {
           // A programmatic scroll is an explicit intent: drop any queued
           // caret-centring, otherwise the pending measure pass would
           // immediately yank the viewport back to the caret.
           pendingCenterRef.current = false;
-          const raw = numOf(value, 0);
-          if (Math.abs(raw) <= 1) setScrollTop(raw * maxScrollTop());
+          const raw = numOf(px, 0);
+          // Integers — 0 and 1 included — are pixels now; only a genuine
+          // fraction is the old ratio spelling.
+          const legacyRatio = raw > 0 && raw < 1;
+          if (legacyRatio) setScrollTop(raw * maxScrollTop());
           else setScrollTop(raw);
+        },
+        /** R227: 0..1 of the scrollable height. The unambiguous ratio API. */
+        scrollToRatio(ratio) {
+          pendingCenterRef.current = false;
+          setScrollTop(clampNum(numOf(ratio, 0), 0, 1) * maxScrollTop());
         },
         setHighlights(list) {
           setHighlights(list);
@@ -16579,14 +17096,22 @@ const SEL_EMIT_MS = 120;
        *   - the textarea path still handles it first (capture fires earlier, so
        *     opening twice is harmless — openFind() is idempotent).
        */
+      // R227: the guards above promise "a dialog on top owns the keyboard", but
+      // only `.nw-modal-mask` was recognised. 完稿预览 / 并排校样 are
+      // role=dialog aria-modal=true overlays with no mask class, so Ctrl+F
+      // opened a find bar hidden underneath the sheet and Ctrl+S saved for a
+      // surface the writer is not looking at.
+      const inDialogShell = (target) => !!(
+        target
+        && typeof target.closest === 'function'
+        && target.closest('.nw-modal-mask, .nw-modal, [aria-modal="true"]')
+      );
       const onFindShortcut = (ev) => {
         if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
         if (String(ev.key || '').toLowerCase() !== 'f') return;
         const target = ev.target;
-        if (target && typeof target.closest === 'function') {
-          if (target.closest('.nw-modal-mask')) return; // a dialog owns the key
-          if (target.closest('.nw-findbar')) return; // already in the find bar
-        }
+        if (inDialogShell(target)) return; // a dialog owns the key
+        if (target && typeof target.closest === 'function' && target.closest('.nw-findbar')) return;
         ev.preventDefault();
         ev.stopPropagation();
         openFind(true);
@@ -16604,8 +17129,7 @@ const SEL_EMIT_MS = 120;
       const onSaveShortcut = (ev) => {
         if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
         if (String(ev.key || '').toLowerCase() !== 's') return;
-        const target = ev.target;
-        if (target && typeof target.closest === 'function' && target.closest('.nw-modal-mask')) return;
+        if (inDialogShell(ev.target)) return;
         ev.preventDefault();
         ev.stopPropagation();
         flushNow();
@@ -19598,11 +20122,24 @@ const SEL_EMIT_MS = 120;
     });
     const [speakVoice, setSpeakVoice] = React.useState(() => String(readSpeakPref('voice') || ''));
     const speakRef = React.useRef({ gen: 0, list: [] });
+    // R239：语速换档的 30ms 重启计时器。用户在这 30ms 里按了停止/关了读页，
+    // 它不能再把朗读拉起来。
+    const restartTimerRef = React.useRef(0);
 
     // 关掉阅读页（Esc / 关闭按钮 / 换书）时一定把声音停掉：组件卸载后
     // speechSynthesis 仍然会把队列念完，那就会在写作页里突然有人开口。
     React.useEffect(() => () => {
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      // R239：先作废这一轮朗读，再停引擎。在线/自定义引擎的播放链
+      // （`onended → play(at+1)`）和预取都靠 gen 拦住；只 cancel() 停得掉
+      // 系统语音，却停不住复用的 Audio，关掉读页后它会一直念到书末。
+      speakRef.current.gen += 1;
+      speakRef.current.list = [];
+      if (restartTimerRef.current) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = 0;
+      }
+      dropAudio();
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -19667,6 +20204,12 @@ const SEL_EMIT_MS = 120;
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
       speakRef.current.gen += 1;
       speakRef.current.list = [];
+      // 换档后 30ms 的自动重念也算「正在进行的朗读」：用户按停止时一并取消，
+      // 否则刚停下的声音会自己又响起来。
+      if (restartTimerRef.current) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = 0;
+      }
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -19690,6 +20233,19 @@ const SEL_EMIT_MS = 120;
     }, []);
 
     /**
+     * R239：朗读的段落表只留一份。`startSpeakHere` / `restartAt` 用这张表
+     * 取下标，`speakFrom` / `speakRemote` 也从同一张表取段落——以前一边按
+     * 未过滤的段落列表算下标、另一边从过滤后的 `list` 取段落，单字段落被
+     * 跳过，换页或换语速时下标还会整体错位。只有空段落不念。
+     */
+    const speechParagraphs = React.useCallback(() => {
+      const flow = flowRef.current;
+      if (!flow) return [];
+      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
+      return all.filter((el) => String(el.textContent || '').trim().length > 0);
+    }, []);
+
+    /**
      * 在线 / 自定义引擎：一段一段问宿主要音频，播完再要下一段。
      *
      * 复用同一个 Audio 元素（不是每段 new 一个）：Chromium 只在用户点过之后
@@ -19699,8 +20255,7 @@ const SEL_EMIT_MS = 120;
     const speakRemote = React.useCallback((startIndex) => {
       const flow = flowRef.current;
       if (!flow || !NW.io || !NW.io.tts) return;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
-      const list = all.filter((el) => String(el.textContent || '').trim().length > 1);
+      const list = speechParagraphs();
       if (!list.length) return;
 
       const gen = speakRef.current.gen + 1;
@@ -19740,6 +20295,9 @@ const SEL_EMIT_MS = 120;
           })
           .then((payload) => audioBlob(payload));
         pending[at] = job;
+        // 预取失败要等真正播到那一段时才提示；这里先把 rejection 标记为
+        // 已处理，否则当前段还在播的时候控制台会先冒一条 unhandledrejection。
+        job.catch(() => {});
         return job;
       };
 
@@ -19786,7 +20344,7 @@ const SEL_EMIT_MS = 120;
       };
 
       play(Math.max(0, Math.min(list.length - 1, startIndex)));
-    }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, stopSpeak]);
+    }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, speechParagraphs, stopSpeak]);
 
     // 句子在纸上换页时把纸翻过去：念到一半跳页很刺眼，所以只在「下一段不在
     // 当前这一页」时瞬移，和手动翻页走同一个落位函数（quietRef 会挡住回弹）。
@@ -19800,8 +20358,7 @@ const SEL_EMIT_MS = 120;
       const flow = flowRef.current;
       // 没有引擎就静静地不开始：朗读是锦上添花，不该弹一个错误框打断阅读。
       if (!synth || !flow) return;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
-      const list = all.filter((el) => String(el.textContent || '').trim().length > 1);
+      const list = speechParagraphs();
       if (!list.length) return;
       const gen = speakRef.current.gen + 1;
       speakRef.current.gen = gen;
@@ -19868,7 +20425,13 @@ const SEL_EMIT_MS = 120;
       };
 
       say(Math.max(0, Math.min(list.length - 1, startIndex)));
-    }, [markSpeaking, maxPage, scrollToPage, speakRate, speakRemote, speakVoice, step, stopSpeak]);
+    }, [markSpeaking, maxPage, scrollToPage, speakRate, speakRemote, speechParagraphs, speakVoice, step, stopSpeak]);
+
+    // R239：换档重念要等 30ms 让新语速/新音色先落到 state 上，但定时器里
+    // 抓到的还是换档前那一帧的 speakFrom（旧语速闭包）。这里每次渲染都把
+    // 最新的 speakFrom 放进 ref，定时器到点再取，重念和后续每一段才吃新值。
+    const speakFromRef = React.useRef(speakFrom);
+    speakFromRef.current = speakFrom;
 
     const startSpeakHere = React.useCallback(() => {
       if (speaking) {
@@ -19878,25 +20441,35 @@ const SEL_EMIT_MS = 120;
       const flow = flowRef.current;
       if (!flow) return;
       const stepNow = step > 0 ? step : 1;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
+      const list = speechParagraphs();
+      if (!list.length) return;
       const now = pageRef.current;
-      // 从「当前这一页的第一段」念起，而不是从全书第一段。
-      let start = all.findIndex((el) => Math.max(0, Math.floor((el.offsetLeft || 0) / stepNow)) === now);
-      if (start < 0) start = Math.max(0, all.findIndex((el) => Math.floor((el.offsetLeft || 0) / stepNow) > now));
-      speakFrom(start < 0 ? 0 : start);
-    }, [speakFrom, speaking, step, stopSpeak]);
+      // 从「当前这一页的第一段」念起，而不是从全书第一段。`list` 与
+      // `speakFrom` 用的是同一张表，下标才对得上。
+      const pageOf = (el) => Math.max(0, Math.floor((el.offsetLeft || 0) / stepNow));
+      let start = list.findIndex((el) => pageOf(el) === now);
+      if (start < 0) {
+        const next = list.findIndex((el) => pageOf(el) > now);
+        start = next < 0 ? list.length - 1 : next;
+      }
+      speakFrom(start);
+    }, [speakFrom, speaking, speechParagraphs, step, stopSpeak]);
 
     /** 语速只对「下一段」生效，所以换档时把正在念的那一段重念一遍。 */
     const restartAt = React.useCallback(() => {
       const flow = flowRef.current;
       const cur = flow ? flow.querySelector('.nw-read-p.is-speaking') : null;
-      const all = flow ? Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p')) : [];
-      const at = cur ? all.indexOf(cur) : -1;
+      const list = speechParagraphs();
+      const at = cur ? list.indexOf(cur) : -1;
       stopSpeak();
       if (at >= 0) {
-        window.setTimeout(() => { speakFrom(at); }, 30);
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = 0;
+          // R239：取最新一帧的 speakFrom，重念和后续每一段才用上新语速/新音色。
+          speakFromRef.current(at);
+        }, 30);
       }
-    }, [speakFrom, stopSpeak]);
+    }, [speechParagraphs, stopSpeak]);
 
     const changeRate = React.useCallback((next) => {
       const value = Number(next);
@@ -22436,7 +23009,23 @@ const SEL_EMIT_MS = 120;
       setChecked([]);
       setNote('');
       setSaving(false);
+      // R227: a failure from the previous chapter says nothing about this one.
+      setSaveError('');
     }, [p.chapterId]);
+
+    // R227: the slip is a dialog like the preview and the proof desk, so Esc
+    // closes it as well — the scrim only helps a pointer. Capture phase because
+    // the note input sits inside and would otherwise see the key first.
+    useEffect(() => {
+      if (!p.open) return undefined;
+      const onKey = (ev) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        p.onClose();
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
+    }, [p.open, p.onClose]);
 
     if (!p.open) return null;
 
@@ -22451,7 +23040,9 @@ const SEL_EMIT_MS = 120;
     };
 
     const capture = async () => {
-      if (saving) return;
+      // R227: the button is disabled while the shell is busy, but Enter in the
+      // note field called this directly — two captures could race.
+      if (saving || p.busy) return;
       setSaving(true);
       setSaveError('');
       try {
@@ -22471,7 +23062,7 @@ const SEL_EMIT_MS = 120;
       const label = labelOf(row, index, rows.length);
       return NW.h(
         'article',
-        { key: id || String(index), className: 'nw-folio-item' + (isFinal ? ' is-final' : '') + (isChecked ? ' is-checked' : '') },
+        { key: id || String(index), role: 'listitem', className: 'nw-folio-item' + (isFinal ? ' is-final' : '') + (isChecked ? ' is-checked' : '') },
         NW.h(
           'label',
           { className: 'nw-folio-check' },
@@ -23900,6 +24491,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      panel that made every child shrink to its text width (the note box came out
      181px inside a 336px panel). Both are pinned back here. */
   align-items:stretch;gap:0;
+  /* B25: .nw-suggest 这个名字同时属于 45-dialogs-css 的校对建议卡（padding 12、
+     圆角、四边框），那套皮肤漏进了整列面板 —— 面板多出内缩和一圈边框，hover
+     还会把四条边一起染色。这里把卡片皮肤清掉，只留分割用的左边线。 */
+  padding:0;border-radius:0;border:0;
   /* R25: the column used to be a fixed 336px, which left a wide blank margin
      between the page and the panel — the page is capped at --nw-width and centred
      inside its column, so the leftover was split on both sides. Now the manuscript
@@ -23910,7 +24505,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   /* R25: basis 300px, not auto — with an auto basis the max-width becomes the
      flex base, and the paper then had to shrink to make room for a column that
      was mostly empty. The column grows into the leftover instead. */
-  flex:1 1 300px;min-width:300px;max-width:560px;
+  /* B24: basis 必须是 auto 之外的「可被 inline width 覆盖」的值。1 1 300px 的
+     flex-basis 固定成 300px，拖拽写入的 width 永远不参与布局，握把像坏了一样。
+     手动模式改成 0 1 auto（auto 读 width），自动模式仍按 300px 起步。 */
+  flex:1 1 300px;
+  /* B23: 窄屏下面板被 42% 限宽时，300px 的 min-width 会赢过 width/max-width，
+     把稿纸挤到约 90px。min(300px,42%) 让下限跟着容器走。 */
+  min-width:min(300px,42%);max-width:560px;
   /* R25: the auto width stops at 560px so the column never eats the manuscript
      on a wide screen, but a hand-dragged width is an explicit request — the
      grip's own ceiling is 640px, so the cap has to move with it or dragging
@@ -23923,7 +24524,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 }
 /* R25: once the writer drags the grip the column is no longer "auto", so the
    560px auto cap must not clamp it. The 640px grip ceiling still applies. */
-.nw-suggest[data-manual="1"]{max-width:640px;}
+.nw-suggest[data-manual="1"]{max-width:640px;flex:0 1 auto;}
 /* R19 B2: adviceWidth and its localStorage key have existed since R12, but
    nothing ever called the setter — the column was 336px forever. This grip is
    the missing half: the same pointer-drag idiom as .nw-splitter, mirrored to
@@ -25271,6 +25872,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R187: the browser fallback strip (Document Picture-in-Picture).
     const pipRef = useRef(null);
     const rootRef = useRef(null);
+    // R135: 自动换主题时给根节点挂一小段 data-theme-slow，让纸/墨色一起慢慢
+    // 过渡；手动点主题不走这条路。计时器只负责摘属性，卸载后空转也安全。
+    const themeSlowTimerRef = useRef(0);
     /**
      * R117: whether the studio is in phone layout. The CSS breakpoint alone is
      * not enough here: the dock changes *shape* on a phone (five floating rows +
@@ -25311,6 +25915,71 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // The root node is replaced by the lock screen / boot error screens, so
       // re-measure when one of those hands the panel back.
     }, [ready, bootError, locked]);
+
+    // R239: declared before the drawer effect below, which reads it. Leave it
+    // here — a later `const` would put the effect in the temporal dead zone when
+    // a test runner (or a reused renderer) runs effects synchronously.
+    const showShelf = !immersive && shelfOpen;
+
+    /**
+     * B34: 窄屏目录是浮层，必须能像浮层一样关掉。
+     *
+     * 以前只有一块没有样式的遮罩按钮：抽屉仍按普通列参与布局（没有浮起来），
+     * 点纸面关不掉，Esc 也没人管。这里补三件事——Esc 收起（对话框、菜单和
+     * 搜索框里的 Esc 各自有主，先让它们处理）、打开时焦点进抽屉、关闭还回去。
+     * 视觉上的浮层与遮罩由 98b-responsive.js 的 [data-drawer] / .nw-side-scrim 负责。
+     */
+    useEffect(() => {
+      if (!narrow || !showShelf) return undefined;
+      const side = rootRef.current && rootRef.current.querySelector('.nw-side');
+      if (!side) return undefined;
+      const opener = document.activeElement;
+      if (!side.contains(opener)) {
+        const list = side.querySelectorAll(
+          'button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),' +
+            'textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+        );
+        if (list.length) {
+          try {
+            list[0].focus();
+          } catch (err) {
+            /* 焦点拿不到也不能让抽屉开不出来 */
+          }
+        }
+      }
+      const onKey = (ev) => {
+        if (ev.defaultPrevented) return;
+        if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+        if (document.querySelector('.nw-modal-mask')) return;
+        const t = ev.target;
+        if (t && typeof t.closest === 'function' && t.closest('.nw-shelf-menu,[role="menu"],input,textarea,[contenteditable="true"]')) {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        setShelfOpen(false);
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => {
+        window.removeEventListener('keydown', onKey, true);
+        // 抽屉关掉时 React 已经把它从 DOM 上摘下来了，focus 也随之掉回
+        // <body>；所以「还在抽屉里」既要认 contains，也要认「抽屉已经不在
+        // 文档里」——这两种情况都应该把焦点还给打开它的按钮。
+        if (
+          (!side.isConnected || side.contains(document.activeElement)) &&
+          !document.querySelector('.nw-modal-mask') &&
+          opener &&
+          opener.isConnected &&
+          typeof opener.focus === 'function'
+        ) {
+          try {
+            opener.focus();
+          } catch (err) {
+            /* 打开它的控件可能已经卸掉 */
+          }
+        }
+      };
+    }, [narrow, showShelf]);
     const aliveRef = useRef(true);
     /** R82: last chapter-open request; a slower earlier open must not win. */
     const chapterOpenSeqRef = useRef(0);
@@ -25648,8 +26317,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       lsSet(LS_LAST_CHAPTER, JSON.stringify(map));
     }, [activeNovelId, activeChapterId, ready, locked]);
     useEffect(() => {
+      // B40: 窄屏的目录是抽屉，宽度由 CSS 决定，分隔条根本不渲染。若这时还把
+      // shelfWidth 写进 localStorage，之后回到宽屏就会「跳」到一个用户没拖过
+      // 的宽度。窄屏不持久化。
+      if (narrow) return;
       lsSet(LS_WIDTH, shelfWidth);
-    }, [shelfWidth]);
+    }, [shelfWidth, narrow]);
     useEffect(() => {
       lsSet(LS_SHELF_OPEN, shelfOpen ? '1' : '0');
     }, [shelfOpen]);
@@ -26888,7 +27561,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const selectChapter = useCallback(
       async (id) => {
         if (id == null) return;
-        if (activeChapterId != null && String(id) === String(activeChapterId)) return;
+        if (activeChapterId != null && String(id) === String(activeChapterId)) {
+          // B38: 点的是当前章。以前这里直接 return，于是从首页目录点回来时
+          // 页面停在首页 —— 内容早就在，用户却以为按钮坏了。同章也回到写作面。
+          if (view !== 'write') setView('write');
+          return;
+        }
         // R82: two opens can be in flight (shelf search calls "select novel" and
         // "select chapter" back to back). The later request wins; an earlier one
         // that resolves afterwards must not steal the view.
@@ -26923,7 +27601,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           pushToast(errText(err, '打开章节失败'), 'error');
         }
       },
-      [activeChapterId, flushEditor, snapshotVersion, pushToast],
+      [activeChapterId, flushEditor, snapshotVersion, pushToast, view],
     );
 
     // R212: 全书搜索与「跳到命中处」。跳转要跨章，所以走和开章一样的顺序：
@@ -27854,7 +28532,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // neighbour in another novel — or past the end — and deleting a chapter
           // jumped to an unrelated one.
           const siblingBefore = before.filter(
-            (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+            (row) =>
+              row &&
+              novelOf != null &&
+              String(row.novelId) === String(novelOf) &&
+              // P2-10: 「下一章」必须是同一个父节点下的兄弟。只按 novelId 过滤时，
+              // 删掉卷首会落到另一卷的章节上，层级语义直接错位。
+              String(row.parentId == null ? '' : row.parentId) ===
+                String(gone && gone.parentId == null ? '' : gone.parentId),
           );
           const goneIndex = siblingBefore.findIndex((row) => row && String(row.id) === String(id));
           if (kind === 'novel') trashId = await NW.db.deleteNovel(id);
@@ -27871,13 +28556,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // Fall through to the chapter that took its place (the next sibling,
             // else the previous one) — never jump to another book.
             const siblings = (chapterRows || []).filter(
-              (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+              (row) =>
+                row &&
+                novelOf != null &&
+                String(row.novelId) === String(novelOf) &&
+                String(row.parentId == null ? '' : row.parentId) ===
+                  String(gone && gone.parentId == null ? '' : gone.parentId),
             );
             let next = null;
             if (goneIndex >= 0 && siblings.length > 0) {
               next = siblings[Math.min(goneIndex, siblings.length - 1)] || null;
             }
-            if (!next) next = siblings[0] || (chapterRows || [])[0] || null;
+            if (!next) {
+              // 同父兄弟没了（删掉的是独生子或整卷），退到本书里第一个还有的
+              // 章节，而不是任取全局第一行（那可能是别的书）。
+              const bookRows = (chapterRows || []).filter(
+                (row) => row && novelOf != null && String(row.novelId) === String(novelOf),
+              );
+              next = siblings[0] || bookRows[0] || null;
+            }
             setActiveChapterId(next ? next.id : null);
             setChapter(next || null);
             if (next) setActiveNovelId(next.novelId);
@@ -27993,6 +28690,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       };
       // Sealing has its own deadline: a 30 MB library on a slow disk may take a
       // while, but it may not hold the lock screen back for ever.
+      // Returns {done,failed}, or -1 when the deadline fired. A10: a plain
+      // count could not tell a completed seal from a partial one.
       const sealWithDeadline = (ms) => new Promise((resolve) => {
         let settled = false;
         const finish = (value) => {
@@ -28001,10 +28700,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           resolve(value);
         };
         const timer = setTimeout(() => finish(-1), ms);
-        Promise.resolve(NW.db.encryptAll()).then(
-          (count) => {
+        Promise.resolve(NW.db.encryptAllStrict()).then(
+          (report) => {
             clearTimeout(timer);
-            finish(Number(count) || 0);
+            finish(report && typeof report === 'object'
+              ? { done: Number(report.done) || 0, failed: Number(report.failed) || 0 }
+              : { done: Number(report) || 0, failed: 0 });
           },
           () => {
             clearTimeout(timer);
@@ -28023,11 +28724,24 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         let sealed = 0;
+        let sealFailed = 0;
         if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
-          sealed = await sealWithDeadline(4000);
+          const report = await sealWithDeadline(4000);
+          if (report === -1) {
+            sealFailed = -1;
+          } else {
+            sealed = report.done;
+            sealFailed = report.failed;
+          }
         }
         dropKey();
-        if (sealed > 0) pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
+        if (sealFailed === -1) {
+          pushToast('加密正文超时，已先上锁；解锁后请再次上锁以完成加密', 'warn');
+        } else if (sealFailed > 0) {
+          pushToast('有 ' + sealFailed + ' 段正文未能加密，已上锁；解锁后请重试', 'error');
+        } else if (sealed > 0) {
+          pushToast('已加密 ' + sealed + ' 段正文并上锁', 'ok');
+        }
       } catch (err) {
         // Even a failing flush ends in the locked state: the key outlives no error.
         dropKey();
@@ -28052,9 +28766,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         await applySettings({ lockEnabled: true, encryption: true });
         let sealed = 0;
         try {
-          sealed = await NW.db.encryptAll();
+          const report = await NW.db.encryptAllStrict();
+          sealed = report.done;
+          if (report.failed > 0) {
+            // A10: the key is about to drop, so a partial seal must be surfaced
+            // now — reporting a clean count would hide plaintext on disk.
+            pushToast('有 ' + report.failed + ' 段正文未能加密，解锁后请重新上锁', 'error');
+          }
         } catch (err) {
-          /* best-effort */
+          pushToast(errText(err, '正文加密失败'), 'error');
         }
         setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
         setChapter(null);
@@ -28063,7 +28783,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setDialog(null);
         return sealed;
       },
-      [applySettings, flushEditor, snapshotVersion],
+      [applySettings, flushEditor, snapshotVersion, pushToast],
     );
 
     /** Turns at-rest encryption on/off for existing rows (requires unlocked). */
@@ -28078,9 +28798,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return false;
         }
         await applySettings({ encryption: !!on });
-        const touched = on ? await NW.db.encryptAll() : await NW.db.decryptAll();
+        let report;
+        try {
+          report = on ? await NW.db.encryptAllStrict() : await NW.db.decryptAllStrict();
+        } catch (err) {
+          // The flag was set optimistically above; a failed rewrite must not
+          // leave the settings claiming a state the rows are not in (A10).
+          await applySettings({ encryption: !on });
+          pushToast(errText(err, on ? '加密正文失败' : '还原正文失败'), 'error');
+          return false;
+        }
         await refreshChapters();
-        pushToast(on ? '已加密 ' + touched + ' 段正文' : '已还原 ' + touched + ' 段正文为明文', 'ok');
+        if (report.failed > 0) {
+          if (!on) {
+            // Rows that cannot be opened must stay sealed: a later plaintext save
+            // would overwrite the only readable copy.
+            await applySettings({ encryption: true });
+            pushToast('有 ' + report.failed + ' 段正文无法解密，已保持加密开启', 'error');
+            return false;
+          }
+          pushToast('有 ' + report.failed + ' 段正文未能加密；下次上锁时会重试', 'error');
+          return true;
+        }
+        pushToast(on ? '已加密 ' + report.done + ' 段正文' : '已还原 ' + report.done + ' 段正文为明文', 'ok');
         return true;
       },
       [applySettings, refreshChapters, pushToast],
@@ -28432,10 +29172,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           && String(ev.key || '').toLowerCase() === 'f';
         const plain = ev.key === 'F11' && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
         if (!chord && !plain) return;
-        ev.preventDefault();
-        ev.stopPropagation();
+        // P2-9: 先判断能不能进 / 退，再吞键。以前先 preventDefault 再在锁屏或
+        // 无章节时 return —— 浏览器里 F11 就这样被这次按键吃掉，却什么都没发生。
         if (locked) return;
         if (!immersiveRef.current && chapterRef.current == null) return;
+        ev.preventDefault();
+        ev.stopPropagation();
         toggleImmersive();
       };
       window.addEventListener('keydown', onKey, true);
@@ -28543,13 +29285,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const exportNow = useCallback(
       async (options) => {
         const opts = options || {};
-        const novel = novels.filter((n) => n && String(n.id) === String(activeNovelId))[0] || {};
-        if (activeNovelId == null) {
+        const target = opts.target && (opts.target.kind === 'chapter' || opts.target.kind === 'novel') ? opts.target : null;
+        const chapterTarget = target && target.kind === 'chapter' ? target : null;
+        const targetNovel =
+          target && target.kind === 'novel'
+            ? novels.filter((n) => n && String(n.id) === String(target.id))[0] || null
+            : chapterTarget && chapterTarget.novelId != null
+              ? novels.filter((n) => n && String(n.id) === String(chapterTarget.novelId))[0] || null
+              : null;
+        // A2: 书卡/章节菜单的「导出」带的是被点的那一部书，而不是当前打开的
+        // 那一部。以前这里无条件用 activeNovelId 和它的整本章节，于是点 A 书
+        // 的导出会得到 B 书。
+        const novelId0 = targetNovel ? targetNovel.id : activeNovelId;
+        let novelId = novelId0;
+        let novel = targetNovel || novels.filter((n) => n && String(n.id) === String(activeNovelId))[0] || {};
+        if (novelId == null) {
           pushToast('请先选择一部小说', 'error');
           return;
         }
+        if (target && target.kind === 'novel' && !targetNovel) {
+          pushToast('找不到要导出的作品', 'error');
+          return;
+        }
         const format = String(opts.format || settings.exportFormat || 'docx');
-        const target = opts.target && opts.target.kind === 'chapter' ? opts.target : null;
         setBusy('正在导出…');
         // R207: two honest states — no total is known while the host builds the
         // document, so the strip slides instead of inventing a percentage.
@@ -28559,16 +29317,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // by a second; exporting without this produced files missing the last
           // sentence the author typed.
           await flushEditor();
+          // A2: 章节目标可能来自另一本书，而导出对话框只回传 {kind,id,title}。
+          // 用它自己的行把 novelId 纠正回来，否则会拿当前书去查、查不到就报
+          // 「找不到要导出的章节」。
+          if (chapterTarget && chapterTarget.id != null) {
+            const own = await NW.db.getChapter(chapterTarget.id).catch(() => null);
+            if (own && own.novelId != null && String(own.novelId) !== String(novelId)) {
+              const ownBook = novels.filter((n) => n && String(n.id) === String(own.novelId))[0];
+              if (ownBook) {
+                novelId = ownBook.id;
+                novel = ownBook;
+              }
+            }
+          }
           // 定稿 wins: the row carries the chosen version's text when one is
           // selected, and the live buffer only for chapters without one.
-          const rows = await NW.db.listChaptersForOutput(activeNovelId);
+          const rows = await NW.db.listChaptersForOutput(novelId);
           let chapters = (rows || [])
             .filter((row) => row && row.id)
             .map((row, index) => ({
               title: row.title || NW.t('章节') + ' ' + (index + 1),
               content: String(row.content || ''),
             }));
-          if (target && target.id != null) {
+          if (chapterTarget && chapterTarget.id != null) {
             const hit = (rows || []).filter((row) => row && String(row.id) === String(target.id))[0];
             if (!hit) {
               pushToast('找不到要导出的章节', 'error');
@@ -28577,7 +29348,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             chapters = [{ title: hit.title || NW.t('章节'), content: String(hit.content || '') }];
           }
           const payload = {
-            title: target ? target.title || novel.title || '未命名小说' : novel.title || '未命名小说',
+            title: chapterTarget ? chapterTarget.title || novel.title || '未命名小说' : novel.title || '未命名小说',
             author: opts.includeMeta === false ? '' : novel.author || '',
             chapters: chapters,
           };
@@ -28913,6 +29684,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         lastRotatedAt = now;
         rememberRotated(now);
         const next = pickOne(String(themeLightRef.current || ''));
+        // R135: 半小时自动轮换是「换一屋子的光」，只有它走 1.2s 的慢过渡。
+        // 96-motion.js 的 [data-theme-slow] 规则需要有人真的挂上这个属性。
+        if (rootRef.current) {
+          rootRef.current.setAttribute('data-theme-slow', '1');
+          clearTimeout(themeSlowTimerRef.current);
+          themeSlowTimerRef.current = setTimeout(() => {
+            themeSlowTimerRef.current = 0;
+            if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
+          }, 1500);
+        }
         applySettings({ themeLight: next, themeRotatedAt: now });
         return true;
       };
@@ -29003,16 +29784,20 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const exportTarget = useCallback(
       (kind, id) => {
         let title = '';
+        let novelId = null;
         if (kind === 'chapter') {
           const row = chapters.filter((c) => c && String(c.id) === String(id))[0];
           title = row ? row.title || '' : '';
+          // A2: 章节可能不在当前打开的书里，导出必须带上它自己的书号。
+          novelId = row && row.novelId != null ? row.novelId : activeNovelId;
         } else {
           const row = novels.filter((n) => n && String(n.id) === String(id))[0];
           title = row ? row.title || '' : '';
+          novelId = id;
         }
-        openDialog('export', { target: { kind: kind, id: id, title: title } });
+        openDialog('export', { target: { kind: kind, id: id, title: title, novelId: novelId } });
       },
-      [chapters, novels, openDialog],
+      [chapters, novels, activeNovelId, openDialog],
     );
 
     /** Collapses/expands the studio's own chapter tree (persisted per browser). */
@@ -29094,7 +29879,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // the shelf header or the dock's 「更多」 group, so the writing column starts
     // at the very top of the panel and the only chrome left is the shelf and the
     // status bar. Immersive still removes those two as well.
-    const showShelf = !immersive && shelfOpen;
+    // (showShelf is declared early, before the narrow-drawer effect that reads it.)
 
     // Floating action dock: bottom-right, collapsed to one round button so it
     // never covers the writing column (the editor reserves right padding).
@@ -29110,7 +29895,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // the floating FAB: a permanent strip would defeat "pure canvas".
           compact: narrow && !immersive,
           shelfOpen: shelfOpen,
-          onShelf: () => setShelfOpen(true),
+          // P2-8: 底部目录键要能开也能关（和 Ctrl+\ 一致），以前只会打开。
+          onShelf: () => setShelfOpen((v) => !v),
           onHome: () => setView('home'),
           onLock: doLock,
           chapter: chapter,
@@ -29201,7 +29987,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         showShelf
           ? h(
               'div',
-              { className: 'nw-side', style: { width: shelfWidth + 'px', flexBasis: shelfWidth + 'px' } },
+              {
+                className: 'nw-side',
+                // B34: 窄屏时它是浮在纸面上的抽屉，宽度交给 98b 的 CSS，
+                // 不能再被 inline 的 shelfWidth 撑开（见 data-drawer 规则）。
+                'data-drawer': narrow ? '1' : undefined,
+                style: { width: shelfWidth + 'px', flexBasis: shelfWidth + 'px' },
+              },
               h(NW.Shelf, {
                 novels: novels,
                 chapters: chapters,
@@ -29270,7 +30062,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               }),
             )
           : null,
-        showShelf
+        showShelf && !narrow
           ? h(NW.Splitter, { width: shelfWidth, onWidth: setShelfWidth, min: 220, max: 640, resetWidth: DEFAULT_WIDTH })
           : null,
         h(
@@ -29607,6 +30399,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // shows through — a book has no file tree and no save indicator.
       readOpen && activeNovelId
         ? h(NW.ReadView, {
+            // R239: a new book means a new reading session. Without a key the
+            // same component instance kept its jumped-to chapter, layout cache
+            // and segment queue from the previous novel when the active book
+            // changed underneath an open reader.
+            key: String(activeNovelId),
             novel: activeNovel,
             chapters: readChapters,
             currentId: chapter ? chapter.id : null,
@@ -30699,38 +31496,92 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   }
 
   /**
-   * The JSON form. Fences are stripped, then the first array (or an object
-   * with `suggestions`) is parsed. A chapter's quotes can contain `]`, so the
-   * slice is taken greedily to the last bracket; a malformed paste falls back
-   * to the labelled parser instead of failing the import.
+   * R101 (B26): 从 `start` 处的 `[` 或 `{` 找到配对的右括号。
+   *
+   * 不能再用 lastIndexOf：粘贴内容末尾常带 `[1]` 这类脚注，最后一个 `]` 就
+   * 跑到脚注上去了；引文本身也可能含 `]`。逐字符数括号，字符串里的括号和
+   * 转义引号一律不算数。
+   */
+  function findBalancedEnd(text, start) {
+    const open = text.charAt(start);
+    const close = open === '{' ? '}' : ']';
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text.charAt(i);
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === open) {
+        depth += 1;
+      } else if (ch === close) {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 逐个括号块尝试解析；坏掉的一块跳过，后面的块继续。 */
+  function jsonBlocks(text, open) {
+    const out = [];
+    let i = 0;
+    while (i < text.length) {
+      i = text.indexOf(open, i);
+      if (i < 0) break;
+      const end = findBalancedEnd(text, i);
+      // 括号没配平就跳过这个起点，继续找后面的块；直接 break 会让一个坏
+      // `[` 把整段粘贴里后面能用的 JSON 一起吞掉。
+      if (end < 0) {
+        i += 1;
+        continue;
+      }
+      try {
+        out.push(JSON.parse(text.slice(i, end + 1)));
+      } catch (err) {
+        // 这一段不是合法 JSON：从下一个字符继续找，别让一块坏文本拖垮整次导入。
+      }
+      i = end + 1;
+    }
+    return out;
+  }
+
+  /**
+   * The JSON form. Fences are stripped, then every balanced array/object block
+   * is tried on its own. The array with the most object entries wins (a trailing
+   * `[1]` footnote loses); `{suggestions:[…]}` is accepted too. A malformed
+   * paste still falls back to the labelled parser.
    */
   function parseJson(raw) {
     let text = raw.trim();
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     if (!text) return null;
-    const attempt = (value) => {
-      try {
-        return JSON.parse(value);
-      } catch (err) {
-        return null;
+    const arrays = jsonBlocks(text, '[').filter(Array.isArray);
+    let best = null;
+    let bestCount = -1;
+    arrays.forEach((list) => {
+      const entries = list.filter((entry) => entry && typeof entry === 'object');
+      if (entries.length > bestCount) {
+        best = entries;
+        bestCount = entries.length;
       }
-    };
-    let data = null;
-    const arrayStart = text.indexOf('[');
-    const arrayEnd = text.lastIndexOf(']');
-    if (arrayStart >= 0 && arrayEnd > arrayStart) {
-      data = attempt(text.slice(arrayStart, arrayEnd + 1));
+    });
+    if (best && best.length) return best;
+    const objects = jsonBlocks(text, '{').filter((value) => value && typeof value === 'object' && !Array.isArray(value));
+    for (let i = 0; i < objects.length; i += 1) {
+      const object = objects[i];
+      if (Array.isArray(object.suggestions)) {
+        const list = object.suggestions.filter((entry) => entry && typeof entry === 'object');
+        if (list.length) return list;
+      }
     }
-    if (!data) {
-      const objectStart = text.indexOf('{');
-      const objectEnd = text.lastIndexOf('}');
-      if (objectStart < 0 || objectEnd <= objectStart) return null;
-      const object = attempt(text.slice(objectStart, objectEnd + 1));
-      if (!object) return null;
-      data = Array.isArray(object) ? object : object.suggestions;
-    }
-    if (Array.isArray(data)) return data.filter((entry) => entry && typeof entry === 'object');
-    if (data && typeof data === 'object') return [data];
+    if (objects.length) return [objects[0]];
     return null;
   }
 
@@ -30927,30 +31778,134 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     return i < marks.length ? marks.charAt(i) : String(i + 1);
   }
 
+  /** 锚点两侧各记多少个字：够认出重复出现的同一句话，又不会把缓存撑大。 */
+  const ANCHOR_CTX = 24;
+
+  /**
+   * R101 (B22): 生成时把引文左右的原文一起存下来。
+   *
+   * 只靠 `start/end` 撑不住：作者在别处删一段字，偏移就整体错位；只靠
+   * `indexOf(quote)` 更糟——同一句话出现两次时永远命中第一次。存下左右文，
+   * 偏移失效后还能从所有出现位置里挑出最像原来那一处。
+   */
+  function anchorQuote(text, start, end, quote) {
+    const source = String(text == null ? '' : text);
+    const q = String(quote || '');
+    let s = Math.round(Number(start));
+    let e = Math.round(Number(end));
+    let found = false;
+    if (q && s >= 0 && e > s && source.slice(s, e) === q) {
+      found = true;
+    } else if (q) {
+      const at = source.indexOf(q);
+      if (at >= 0) {
+        s = at;
+        e = at + q.length;
+        found = true;
+      }
+    }
+    if (!found) return { start: -1, end: -1, quote: '', ctxBefore: '', ctxAfter: '' };
+    return {
+      start: s,
+      end: e,
+      quote: q,
+      ctxBefore: source.slice(Math.max(0, s - ANCHOR_CTX), s),
+      ctxAfter: source.slice(e, e + ANCHOR_CTX),
+    };
+  }
+
+  /** 给一条建议补上左右文；它已经在正文里找不到引文时就保留 -1。 */
+  function anchorItem(item, text) {
+    if (!item) return item;
+    // anchorQuote 的 quote 只用于直接定位；条目自己的 quote 无论找没找到都要留住，
+    // 否则“暂时定位不到”就变成“没有引文”，提示和重试都没了依据。
+    const quote = String(item.quote || '');
+    return Object.assign({}, item, anchorQuote(text, item.start, item.end, quote), { quote: quote });
+  }
+
+  /** 给一批建议补左右文（生成/导入/读缓存后立刻调用）。 */
+  function anchorItems(items, text) {
+    return (Array.isArray(items) ? items : []).map((item) => anchorItem(item, text));
+  }
+
+  /**
+   * R101 (B22): 这条建议的文字现在在哪。
+   *
+   * 1) 偏移仍然逐字等于引文 → 用它（同一句话出现多次时这是唯一无歧义的锚）。
+   * 2) 否则枚举所有出现位置，用存下来的左右文打分；分相同的取离原偏移最近的，
+   *    再相同取靠前的。左右文也没有（老缓存/已接收行）时退化成“离原偏移最近”。
+   * 3) 一处都找不到 → found:false，调用方不要猜。
+   */
+  function locateQuote(item, text) {
+    const source = String(text == null ? '' : text);
+    const quote = String((item && item.quote) || '');
+    const start = Math.round(Number(item && item.start));
+    const end = Math.round(Number(item && item.end));
+    const ctxBefore = String((item && item.ctxBefore) || '');
+    const ctxAfter = String((item && item.ctxAfter) || '');
+    const span = (s) => ({ start: s, end: s + quote.length, found: true });
+    if (!quote) {
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+        return { start: start, end: end, found: false };
+      }
+      return { start: -1, end: -1, found: false };
+    }
+    // 偏移恰好还押在引文上、左右文也对得上，才敢直接用；若左右文对不上，
+    // 说明这个偏移可能落在同一句话的另一次出现上，交给下面的打分重选。
+    if (start >= 0 && end > start && source.slice(start, end) === quote) {
+      const before = ctxBefore ? source.slice(Math.max(0, start - ctxBefore.length), start) : '';
+      const after = ctxAfter ? source.slice(end, end + ctxAfter.length) : '';
+      if ((!ctxBefore || before === ctxBefore) && (!ctxAfter || after === ctxAfter)) return span(start);
+    }
+    const hits = [];
+    let from = 0;
+    while (from <= source.length) {
+      const at = source.indexOf(quote, from);
+      if (at < 0) break;
+      hits.push(at);
+      from = at + Math.max(1, quote.length);
+    }
+    if (hits.length) {
+      let best = hits[0];
+      let bestScore = -1;
+      let bestDistance = Infinity;
+      for (let i = 0; i < hits.length; i += 1) {
+        const at = hits[i];
+        let score = 0;
+        if (ctxBefore) {
+          const before = source.slice(Math.max(0, at - ctxBefore.length), at);
+          for (let n = 1; n <= before.length && n <= ctxBefore.length; n += 1) {
+            if (ctxBefore.charAt(ctxBefore.length - n) !== before.charAt(before.length - n)) break;
+            score += 1;
+          }
+        }
+        if (ctxAfter) {
+          const after = source.slice(at + quote.length, at + quote.length + ctxAfter.length);
+          for (let n = 0; n < after.length && n < ctxAfter.length; n += 1) {
+            if (ctxAfter.charAt(n) !== after.charAt(n)) break;
+            score += 1;
+          }
+        }
+        const distance = Number.isFinite(start) && start >= 0 ? Math.abs(at - start) : 0;
+        if (score > bestScore || (score === bestScore && distance < bestDistance)) {
+          best = at;
+          bestScore = score;
+          bestDistance = distance;
+        }
+      }
+      return span(best);
+    }
+    return { start: -1, end: -1, found: false };
+  }
+
   /**
    * Where an accepted suggestion's words are in the text **right now**.
    *
-   * The stored offsets are kept honest by db.shiftRevisionsForEdit while this
-   * window edits the chapter, but a rewrite from elseWhere (a phone edit, a
-   * restored version) can leave them pointing at the wrong characters. The quote
-   * is the durable half, so it wins whenever the offsets no longer spell it.
+   * 已接收行没有左右文（DB 只存 start/end/quote），但仍然按“最近的引文”定位，
+   * 而不是无脑取第一处。
    */
   function locateRevision(row, text) {
-    const source = String(text == null ? '' : text);
-    const quote = String((row && row.quote) || '');
-    const start = Math.round(Number(row && row.start));
-    const end = Math.round(Number(row && row.end));
-    if (quote && start >= 0 && end > start && source.slice(start, end) === quote) {
-      return { start: start, end: end, found: true };
-    }
-    if (quote) {
-      const at = source.indexOf(quote);
-      if (at >= 0) return { start: at, end: at + quote.length, found: true };
-    }
-    if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
-      return { start: start, end: end, found: false };
-    }
-    return { start: -1, end: -1, found: false };
+    return locateQuote(row, text);
   }
 
   /**
@@ -31285,18 +32240,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         'data-state': state,
         'data-applied': applied ? '1' : '0',
         'data-active': p.active ? '1' : '0',
-        tabIndex: 0,
+        // R101 (P2-2): 卡片本身只是分组，不是按钮。鼠标点整卡仍然定位（省事），
+        // 但不再进 tab 序列、不再冒充键盘按钮；键盘用户走下面真正的「定位」按钮。
         role: 'group',
         'aria-label': NW.t('AI建议'),
         onClick: () => {
-          if (typeof p.onReveal === 'function') p.onReveal(item);
-        },
-        onKeyDown: (ev) => {
-          // R99: the card contains its own accept/reject/undo buttons; their
-          // Enter/Space must press the button, not jump the manuscript.
-          if (ev.target && ev.target !== ev.currentTarget) return;
-          if (ev.key !== 'Enter' && ev.key !== ' ') return;
-          ev.preventDefault();
           if (typeof p.onReveal === 'function') p.onReveal(item);
         },
       },
@@ -31404,6 +32352,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         { className: 'nw-adv-foot' },
         h('span', { className: 'nw-adv-kind' }, KIND[item.kind] || NW.t('表达')),
         h('span', { style: { flex: '1 1 auto' } }),
+        // R101 (P2-2): 卡片不再自己当按钮；定位这件事给一个真按钮，鼠标和键盘
+        // 都走同一条路，读屏也不会把卡片念成可点击控件。
+        typeof p.onReveal === 'function'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-adv-btn',
+                'data-kind': 'locate',
+                disabled: busy,
+                'aria-label': NW.t('定位到正文'),
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  p.onReveal(item);
+                },
+              },
+              NW.t('定位'),
+            )
+          : null,
         canDecide && typeof p.onAccept === 'function'
           ? h(
               'button',
@@ -31515,18 +32482,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   key: String(row.id),
                   className: 'nw-acc-row',
                   'data-active': activeId === String(row.id) ? '1' : '0',
-                  role: 'button',
-                  tabIndex: 0,
-                  onClick: () => {
-                    setActiveId(String(row.id));
-                    if (typeof p.onReveal === 'function') p.onReveal(row);
-                  },
-                  onKeyDown: (ev) => {
-                    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-                    ev.preventDefault();
-                    setActiveId(String(row.id));
-                    if (typeof p.onReveal === 'function') p.onReveal(row);
-                  },
+                  // R101 (P2-1): 行里还有「撤销」按钮。行本身 role=button 会把
+                  // 里面的真按钮吞进同一个可点击控件，读屏只剩一团；改成普通分组，
+                  // 点正文那一块才是「定位」，撤销仍是独立按钮。
+                  role: 'group',
                 },
                 // The order badge only carries information when this region was
                 // revised more than once; a single record needs no ①.
@@ -31534,8 +32493,27 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   ? h('span', { className: 'nw-acc-ord' }, ordinalMark(ri))
                   : null,
                 h(
-                  'div',
-                  { className: 'nw-acc-main' },
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-acc-main',
+                    'aria-label': NW.t('定位到这一处'),
+                    style: {
+                      background: 'transparent',
+                      border: 0,
+                      padding: 0,
+                      textAlign: 'left',
+                      color: 'inherit',
+                      font: 'inherit',
+                      flex: '1 1 auto',
+                      minWidth: 0,
+                      cursor: 'pointer',
+                    },
+                    onClick: () => {
+                      setActiveId(String(row.id));
+                      if (typeof p.onReveal === 'function') p.onReveal(row);
+                    },
+                  },
                   h('div', { className: 'nw-acc-quote' }, String(row.quote || '')),
                   row.revised ? h('div', { className: 'nw-acc-rev' }, String(row.revised)) : null,
                 ),
@@ -31639,6 +32617,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [fromCache, setFromCache] = useState(false);
     /** item.id → the stored row id, so 撤销 can remove exactly what it created. */
     const madeRef = useRef({});
+    /** R101 (A4): 正在落库的卡片，挡住重复点击写两行。 */
+    const acceptingRef = useRef({});
     /** R85: imported cards survive a re-read; the model replaces only its own. */
     const itemsRef = useRef([]);
     itemsRef.current = Array.isArray(items) ? items : [];
@@ -31827,7 +32807,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             : (Array.isArray(data && data.suggestions) ? data.suggestions : []);
           /* R85: a re-read replaces the model's cards, not the writer's paste.
              Imported ids start with `p`, and that prefix is the whole rule. */
-          const merged = imported.concat(finalItems);
+          const merged = anchorItems(imported.concat(finalItems), text);
           setItems(merged);
           setModel(String((data && data.model) || ''));
           // R76: remember this read so closing and reopening the column does not
@@ -31901,7 +32881,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setPasteError('这些建议已经在列表里了');
         return;
       }
-      const merged = base.concat(additions);
+      const merged = anchorItems(base.concat(additions), text);
       setItems(merged);
       setDrained(false);
       setModel('');
@@ -31978,6 +32958,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setFromCache(false);
       setDrained(false);
       madeRef.current = {};
+      acceptingRef.current = {};
       runRef.current += 1;
       // R76: reopening the column on an unchanged chapter shows the last read
       // instead of an empty panel that costs another call to refill.
@@ -31991,7 +32972,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       if (!text && p.chapter && typeof p.chapter.content === 'string') text = p.chapter.content;
       const hit = text ? cacheGet('dock|' + chapterId) : null;
       if (hit && hit.fp === textFingerprint(text) && Array.isArray(hit.items) && hit.items.length) {
-        setItems(hit.items);
+        setItems(anchorItems(hit.items, text));
         setModel(String(hit.model || ''));
         setFromCache(true);
       }
@@ -32003,22 +32984,33 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setActiveId(item.id);
         const api = p.editorApi && p.editorApi.current;
         if (!api) return;
-        if (Number(item.start) >= 0 && typeof api.setHighlights === 'function') {
-          api.setHighlights([{ start: Number(item.start), end: Number(item.end), id: item.id, active: true }]);
+        // R101 (B22): 高亮的位置以“引文 + 左右文”重新算一次，别再拿可能已经
+        // 漂移的 start/end 直接画——同一句话出现两次时会圈错地方。
+        const text = typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
+        let at = locateQuote(item, text);
+        // 编辑器还没 hydrate（text 为空），或者这条老数据根本没有引文时，
+        // 偏移就是唯一线索：直接用它，别误报“定位不到”。
+        if (!at.found && Number(item.start) >= 0 && (!text || !String(item.quote || ''))) {
+          at = { start: Number(item.start), end: Number(item.end), found: true };
+        }
+        if (at.found && typeof api.setHighlights === 'function') {
+          api.setHighlights([{ start: at.start, end: at.end, id: item.id, active: true }]);
           // R23: the quoted sentence is put on the same horizontal band as the
           // suggestion that talks about it — both sit at the vertical middle of
           // the screen, so the eye can jump left/right without moving up or
           // down. An exact offset measurement replaces the old
-          // getScrollRatio/scrollTo guess, which landed wherever the ratio
+          // scrollToRatio fallback, which landed wherever the ratio
           // happened to point.
           if (typeof api.centerRange === 'function') {
-            api.centerRange(Number(item.start), Number(item.end));
-          } else if (typeof api.scrollTo === 'function' && typeof api.getScrollRatio === 'function') {
+            api.centerRange(at.start, at.end);
+          } else if (typeof api.scrollToRatio === 'function') {
             const ratio = p.chapter && p.chapter.content
-              ? clampRatio(Number(item.start) / Math.max(1, String(p.chapter.content).length))
+              ? clampRatio(at.start / Math.max(1, String(p.chapter.content).length))
               : 0;
-            api.scrollTo(ratio);
+            api.scrollToRatio(ratio);
           }
+        } else if (String(item.quote || '') && typeof p.onToast === 'function') {
+          p.onToast(NW.t('原文已经改动，这一处暂时定位不到'), 'warn');
         }
         // Mirror of the above on the panel side: the card that is being read
         // slides to the middle of the *viewport* — the same band the highlighted
@@ -32044,7 +33036,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           body.scrollTop += cardRect.top + cardRect.height / 2 - band;
         }, 0);
       },
-      [p.editorApi, p.chapter],
+      [p.editorApi, p.chapter, p.onToast],
     );
 
     const clearHighlights = useCallback(() => {
@@ -32121,6 +33113,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const acceptItem = useCallback(
       async (item) => {
         if (!item || !chapterId || typeof p.onAccept !== 'function') return;
+        // R101 (A4): 连点两次会写两行；先占住这张卡，等落库结果回来再放开。
+        if (acceptingRef.current[item.id]) return;
+        acceptingRef.current[item.id] = true;
+        const fail = (message) => {
+          setDecided((prev) => {
+            const next = Object.assign({}, prev);
+            delete next[item.id];
+            return next;
+          });
+          if (typeof p.onToast === 'function') p.onToast(message, 'error');
+        };
         setDecided((prev) => Object.assign({}, prev, { [item.id]: 'accepted' }));
         setSavingId(item.id);
         try {
@@ -32142,19 +33145,20 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             madeRef.current = Object.assign({}, madeRef.current, { [item.id]: String(row.id) });
             // R90: the card moves to 已接收 instead of lingering in the list.
             dropItem(item);
+          } else {
+            // R101 (A4): 章节切走 / 落库失败时宿主返回 null。卡片不能继续显示
+            // 「已接受」——数据库里根本没有这一行。回滚并说清楚为什么。
+            fail(NW.t('保存失败：这条建议没有写进数据库，请重试'));
           }
         } catch (err) {
           // The row did not land: the card must not claim it did.
-          setDecided((prev) => {
-            const next = Object.assign({}, prev);
-            delete next[item.id];
-            return next;
-          });
+          fail(NW.t('保存失败：{0}', errText(err, '章节可能已经切换')));
         } finally {
+          delete acceptingRef.current[item.id];
           setSavingId('');
         }
       },
-      [chapterId, dropItem, p.onAccept],
+      [chapterId, dropItem, p.onAccept, p.onToast],
     );
 
     const rejectItem = useCallback(
@@ -32234,7 +33238,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const api = p.editorApi && p.editorApi.current;
         const text = api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
         const quote = String(row.quote || '');
-        const at = quote ? text.indexOf(quote) : -1;
+        // R101 (B22): 已接收行只有 start/end/quote；先按偏移/引文取锚点，再用
+        // “离原偏移最近”的规则定位，避免多义引文永远落回第一处。
+        const anchor = anchorQuote(text, row.start, row.end, quote);
+        const located = locateQuote(anchor, text);
+        const at = located.found ? located.start : -1;
         const item = {
           id: 'a' + String(row.id),
           quote,
@@ -32247,6 +33255,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           severity: row.severity,
           start: at,
           end: at >= 0 ? at + quote.length : -1,
+          ctxBefore: anchor.ctxBefore,
+          ctxAfter: anchor.ctxAfter,
           restored: true,
         };
         const base = Array.isArray(itemsRef.current) ? itemsRef.current.slice() : [];
@@ -32295,17 +33305,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (!revised) return;
         const text = typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
         const quote = String(item.quote || '');
-        let s = Number(item.start);
-        let e = Number(item.end);
-        if (!(s >= 0 && e > s && text.slice(s, e) === quote)) {
-          const at = quote ? text.indexOf(quote) : -1;
-          if (at < 0) {
-            if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
-            return;
-          }
-          s = at;
-          e = at + quote.length;
+        const at = locateQuote(item, text);
+        if (!at.found) {
+          if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
+          return;
         }
+        const s = at.start;
+        const e = at.end;
         api.replaceRange(s, e, revised);
         setApplied((prev) =>
           Object.assign({}, prev, { [item.id]: { start: s, end: s + revised.length, before: quote, after: revised } }),
@@ -32662,7 +33668,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             active: activeId === item.id,
             busy: savingId === item.id,
             applied: !!applied[item.id],
-            onReveal: Number(item.start) >= 0 ? () => reveal(item) : null,
+            onReveal: (String(item.quote || '') || Number(item.start) >= 0) ? () => reveal(item) : null,
             onAccept: acceptItem,
             onReject: rejectItem,
             onUndo: undoItem,
@@ -32707,7 +33713,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setBusy(false);
       setDrained(false);
       setDecided({});
-      setApplied({});
+      // R101 (B20): 清空的是建议，不是正文里已经替换过的字；保留 applied，
+      // 下方撤销栏还能把那几处改回去。
       setFromCache(false);
       setActiveId('');
       setModel('');
@@ -32774,6 +33781,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       },
     });
 
+    // R101 (B20): 卡片因为接受/拒绝被移走后，替换进正文的那一段仍然要能撤回。
+    // applied 记录不随卡片删除而清（章节切换时才清空），这里把“没有卡片认领”的
+    // 替换列成一条撤销栏，别让正文里留着改过的字却没有回头路。
+    const orphanApplied = useMemo(() => {
+      const visible = new Set((Array.isArray(items) ? items : []).map((entry) => String(entry && entry.id)));
+      return Object.keys(applied).filter((id) => !visible.has(String(id)));
+    }, [applied, items]);
+
     return h(
       'aside',
       {
@@ -32807,6 +33822,26 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         'div',
         { className: 'nw-suggest-main' },
         body,
+        orphanApplied.length
+          ? h(
+              'div',
+              { className: 'nw-adv-acts', role: 'group', 'aria-label': NW.t('已替换正文的撤销') },
+              orphanApplied.map((id) =>
+                h(
+                  'button',
+                  {
+                    key: id,
+                    type: 'button',
+                    className: 'nw-adv-mini',
+                    'data-kind': 'undo',
+                    onClick: () => undoApply({ id: id }),
+                  },
+                  NW.icon('refresh', { size: 11 }),
+                  NW.t('撤销替换：{0}', String((applied[id] && applied[id].before) || '').slice(0, 12)),
+                ),
+              ),
+            )
+          : null,
         h(
           'div',
           { className: 'nw-suggest-acceptedwrap' },
@@ -32866,6 +33901,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [applied, setApplied] = useState({});
     const variantRef = useRef(1);
     const madeRef = useRef({});
+    /** R101 (A4): 正在落库的卡片，挡住同卡连点。 */
+    const acceptingRef = useRef({});
     const runRef = useRef(0);
     /** R81: the in-flight stream. Closing the window aborts the host's model call. */
     const abortRef = useRef(null);
@@ -32947,7 +33984,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (!options.force && !previous) {
           const hit = cacheGet(key);
           if (hit && Array.isArray(hit.items) && hit.items.length) {
-            setItems(hit.items);
+            setItems(anchorItems(hit.items, text));
             setModel(String(hit.model || ''));
             setError('');
             setBusy(false);
@@ -32970,12 +34007,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
         // Host offsets are relative to the selection; shift them into chapter
         // coordinates exactly once, here.
-        const shift = (item) =>
-          Object.assign({}, item, {
+        const shift = (item) => {
+          const shifted = Object.assign({}, item, {
             start: Number(item.start) >= 0 ? selStart + Number(item.start) : -1,
             end: Number(item.end) >= 0 ? selStart + Number(item.end) : -1,
             variant: nextVariant,
           });
+          // R101 (B22): 偏移换成章节坐标的同时，把两侧原文也记下来。
+          return anchorItem(shifted, text);
+        };
 
         const before = text.slice(Math.max(0, selStart - 240), selStart);
         const after = text.slice(selEnd, selEnd + 240);
@@ -33070,6 +34110,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       variantRef.current = 1;
       setVariant(1);
       madeRef.current = {};
+      acceptingRef.current = {};
       run({});
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selStart, selEnd, chapterId]);
@@ -33095,14 +34136,23 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // R76: after 替换 the original span no longer exists; point at the text
         // that replaced it instead of at whatever moved into those offsets.
         const appliedSpan = applied[item.id];
-        const s = appliedSpan ? appliedSpan.start : Number(item.start);
-        const e = appliedSpan ? appliedSpan.end : Number(item.end);
+        // R101 (B22): 没替换过就用“引文 + 左右文”重新定位，别信可能漂移的偏移。
+        const text = getText();
+        let at = appliedSpan || locateQuote(item, text);
+        // 同主面板：没有正文（编辑器未 hydrate）或没有引文时先用原偏移。
+        if (!at.found && Number(item.start) >= 0 && (!text || !String(item.quote || ''))) {
+          at = { start: Number(item.start), end: Number(item.end), found: true };
+        }
+        const s = at.start;
+        const e = at.end;
         if (s >= 0 && typeof api.setHighlights === 'function') {
           api.setHighlights([{ start: s, end: e, id: item.id, active: true }]);
+          if (typeof api.centerRange === 'function') api.centerRange(s, e);
+        } else if (String(item.quote || '') && typeof p.onToast === 'function') {
+          p.onToast(NW.t('原文已经改动，这一处暂时定位不到'), 'warn');
         }
-        if (s >= 0 && typeof api.centerRange === 'function') api.centerRange(s, e);
       },
-      [applied, p.editorApi],
+      [applied, getText, p.editorApi, p.onToast],
     );
 
     /**
@@ -33119,18 +34169,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const revised = String(item.revised || '');
         if (!revised || typeof api.replaceRange !== 'function') return;
         const text = getText();
-        let s = Number(item.start);
-        let e = Number(item.end);
         const quote = String(item.quote || '');
-        if (!(s >= 0 && e > s && text.slice(s, e) === quote)) {
-          const at = quote ? text.indexOf(quote) : -1;
-          if (at < 0) {
-            if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
-            return;
-          }
-          s = at;
-          e = at + quote.length;
+        const at = locateQuote(item, text);
+        if (!at.found) {
+          if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
+          return;
         }
+        const s = at.start;
+        const e = at.end;
         api.replaceRange(s, e, revised);
         setApplied((prev) =>
           Object.assign({}, prev, { [item.id]: { start: s, end: s + revised.length, before: quote, after: revised } }),
@@ -33204,6 +34250,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const acceptItem = useCallback(
       async (item) => {
         if (!item || !chapterId || typeof p.onAccept !== 'function') return;
+        // R101 (A4): 同悬浮坞——写库期间锁住这张卡，失败/返回空行就回滚。
+        if (acceptingRef.current[item.id]) return;
+        acceptingRef.current[item.id] = true;
+        const fail = (message) => {
+          setDecided((prev) => {
+            const next = Object.assign({}, prev);
+            delete next[item.id];
+            return next;
+          });
+          if (typeof p.onToast === 'function') p.onToast(message, 'error');
+        };
         setDecided((prev) => Object.assign({}, prev, { [item.id]: 'accepted' }));
         setSavingId(item.id);
         try {
@@ -33221,18 +34278,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           });
           if (row && row.id) {
             madeRef.current = Object.assign({}, madeRef.current, { [item.id]: String(row.id) });
+          } else {
+            fail(NW.t('保存失败：这条建议没有写进数据库，请重试'));
           }
         } catch (err) {
-          setDecided((prev) => {
-            const next = Object.assign({}, prev);
-            delete next[item.id];
-            return next;
-          });
+          fail(NW.t('保存失败：{0}', errText(err, '章节可能已经切换')));
         } finally {
+          delete acceptingRef.current[item.id];
           setSavingId('');
         }
       },
-      [chapterId, p.onAccept],
+      [chapterId, p.onAccept, p.onToast],
     );
 
     const rejectItem = useCallback((item) => {
@@ -33455,6 +34511,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   NW.AdviceCard = AdviceCard;
   NW.AcceptedPanel = AcceptedPanel;
   NW.SelectionAdvice = SelectionAdvice;
+  // R101: 纯函数，供 scripts/verify-dialogs-audit.mjs 直接验证 B22 的定位规则。
+  NW.adviceAnchor = { ANCHOR_CTX, anchorQuote, anchorItem, anchorItems, locateQuote };
 })();
 
 /* ==== 95-dialogs.js ==== */
@@ -33542,6 +34600,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
   function rangeInput(props) {
     const p = props || {};
+    const valueOf = (ev) => {
+      const raw = ev && ev.target ? ev.target.value : 0;
+      return Number(raw);
+    };
+    // B19: 拖动时只改本地预览，松手 / 键盘调整结束 / 失焦才落盘。
+    const commit = (ev) => {
+      if (typeof p.onCommit === 'function') p.onCommit(valueOf(ev));
+    };
     return h('input', {
       type: 'range',
       className: 'nw-input nw-range',
@@ -33552,9 +34618,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       style: p.style || { padding: 0, width: '100%' },
       'aria-label': p.ariaLabel || p.label || undefined,
       onChange: (ev) => {
-        const raw = ev && ev.target ? ev.target.value : 0;
-        if (typeof p.onChange === 'function') p.onChange(Number(raw));
+        if (typeof p.onChange === 'function') p.onChange(valueOf(ev));
       },
+      onPointerUp: commit,
+      onKeyUp: commit,
+      onBlur: commit,
     });
   }
 
@@ -34409,9 +35477,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         } else {
           await NW.crypto.setPassword(pw1);
           if (typeof p.onSettings === 'function') await p.onSettings({ lockEnabled: true, encryption: true });
-          await NW.db.encryptAll();
-          NW.crypto.lock();
-          if (typeof p.onToast === 'function') p.onToast('密码已设置，书房已加密保护', 'ok');
+          // R239: report partial seals instead of collapsing to a count (A10).
+          // Locking still happens: the key must not outlive a failed seal, and
+          // the rows that did seal are the important ones.
+          let report = { done: 0, failed: 0 };
+          try {
+            report = await NW.db.encryptAllStrict();
+          } finally {
+            NW.crypto.lock();
+          }
+          if (typeof p.onToast === 'function') {
+            if (report.failed > 0) {
+              p.onToast('密码已设置，但有 ' + report.failed + ' 段正文未能加密，解锁后请重试', 'error');
+            } else {
+              p.onToast('密码已设置，书房已加密保护', 'ok');
+            }
+          }
         }
         if (typeof p.onClose === 'function') p.onClose();
       } catch (err) {
@@ -34493,8 +35574,24 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // The target decides everything below: the chapter tree can ask to export a
     // chapter other than the one currently open, and silently exporting the open
     // chapter instead is exactly the bug this branch used to have.
+    // R101 (A2): 从书架打开「导出」时带走的是那一本，不是当前打开的书。
+    const requestedNovel =
+      defaultTarget.kind === 'novel' && (defaultTarget.id || defaultTarget.title)
+        ? defaultTarget
+        : null;
     const hasChapter = !!(defaultTarget.kind === 'chapter' && defaultTarget.id);
-    const target = hasChapter ? defaultTarget : { kind: 'novel', id: String(novel.id || ''), title: novelTitle };
+    const target = hasChapter
+      ? defaultTarget
+      : requestedNovel
+        ? {
+            kind: 'novel',
+            id: String(requestedNovel.id || novel.id || ''),
+            title: String(
+              requestedNovel.title ||
+                (String(requestedNovel.id || '') === String(novel.id || '') ? novelTitle : '所选作品'),
+            ),
+          }
+        : { kind: 'novel', id: String(novel.id || ''), title: novelTitle };
     const [scope, setScope] = useState(target.kind === 'chapter' ? 'chapter' : 'novel');
     const [finalHint, setFinalHint] = useState('');
 
@@ -34506,17 +35603,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // scaffolding, not structure. Default to continuous when the book has a
     // single chapter — the user can still force chapter headings back on.
     const chapterCount = Array.isArray(p.chapters)
-      ? p.chapters.filter((row) => row && String(row.novelId || '') === String(novel.id || '')).length
+      ? p.chapters.filter((row) => row && String(row.novelId || '') === String(target.kind === 'novel' ? target.id || novel.id : novel.id || '')).length
       : 0;
     const [continuous, setContinuous] = useState(chapterCount <= 1);
 
     // Chapter titles already read like "第一章 归途", so never wrap them in
     // another "第 … 章" here or the sentence stutters.
     const chapterLabel = String((target.kind === 'chapter' && target.title) || (chapter && chapter.title) || '当前章');
+    // A2: 导出的是 request 指定的书时，提示语必须写那一本的书名。
+    const targetTitle = target.kind === 'novel' ? String(target.title || novelTitle) : novelTitle;
     const headline =
       scope === 'chapter'
         ? '将导出《' + novelTitle + '》的「' + chapterLabel + '」。'
-        : '将导出《' + novelTitle + '》的全部章节。';
+        : '将导出《' + targetTitle + '》的全部章节。';
 
     // Tell the writer which body will actually leave the app: a chapter with a
     // 定稿 exports that version, not the unsaved buffer behind the modal.
@@ -34541,7 +35640,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (alive) setFinalHint('本章使用付印稿' + (label ? '「' + label + '」' : '') + '。');
           return;
         }
-        const rows = await NW.db.listChapters(novel.id);
+        const rows = await NW.db.listChapters(target.id || novel.id);
         const count = (rows || []).filter((row) => row && row.finalVersionId != null).length;
         if (alive) {
           setFinalHint(count
@@ -34567,7 +35666,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           target:
             scope === 'chapter' && hasChapter
               ? { kind: 'chapter', id: String(target.id), title: String(target.title || chapterLabel) }
-              : { kind: 'novel', id: String(novel.id || ''), title: novelTitle },
+              : { kind: 'novel', id: String(target.id || novel.id || ''), title: String(targetTitle) },
           includeMeta: !!includeMeta,
           appendOn: !!appendOn,
           appendText: appendOn ? trimmedAppend.slice(0, APPEND_LIMIT) : '',
@@ -35210,9 +36309,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const settings = p.settings || {};
     const [draft, setDraft] = useState(() => Object.assign({}, settings));
     const set = (key, value) => {
-      const next = Object.assign({}, draft, { [key]: value });
-      setDraft(next);
+      setDraft((prev) => Object.assign({}, prev, { [key]: value }));
       if (typeof p.onSettings === 'function') p.onSettings({ [key]: value });
+    };
+    // B19: 滑杆拖动期间只更新预览，不写设置；松手时再走 set 落盘。
+    const setLive = (key, value) => {
+      setDraft((prev) => Object.assign({}, prev, { [key]: value }));
     };
     const [models, setModels] = useState(null);
     const [pwState, setPwState] = useState({ has: false, value: '', oldValue: '', nextValue: '', error: '' });
@@ -35271,8 +36373,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // The host passes these callbacks in, but a dialog can be rendered in a
     // harness build that omits one of them; degrade instead of throwing.
     const applySettings = async (patch) => {
-      if (typeof p.onSettings === 'function') return p.onSettings(patch);
+      // B17: 无论宿主接不接 onSettings，本地 draft 都要合并这次改动，否则
+      // 设完/清掉密码后，自动锁与加密开关仍显示旧状态。
       setDraft((prev) => Object.assign({}, prev, patch || {}));
+      if (typeof p.onSettings === 'function') return p.onSettings(patch);
       return null;
     };
     const notify = (message, kind) => {
@@ -35492,13 +36596,34 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // sealed row while the current key is still usable. Both steps have
           // to happen before setPassword() swaps the key, otherwise the library
           // becomes ciphertext that nothing can read.
-          const ok = await NW.crypto.verifyPassword(oldValue);
-          if (!ok) {
+          // R239/A10: verifyPassword is a pure check and leaves the key cold;
+          // decryptAll() would then report 0 while every row is still sealed by
+          // the old key, and the rotation would lose the library. Unlock first.
+          const opened = await NW.crypto.unlock(oldValue);
+          if (!opened) {
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
           }
-          restored = await NW.db.decryptAll();
-          const changed = await NW.crypto.changePassword(oldValue, nextValue);
+          const openedReport = await NW.db.decryptAllStrict();
+          restored = openedReport.done;
+          if (openedReport.failed > 0) {
+            setPwState((prev) => Object.assign({}, prev, {
+              error: '有 ' + openedReport.failed + ' 段正文无法解密，已取消修改密码',
+            }));
+            return;
+          }
+          let changed = false;
+          try {
+            changed = await NW.crypto.changePassword(oldValue, nextValue);
+          } catch (err) {
+            // host-mirror: the new password already took effect locally. Re-seal
+            // with it before surfacing the error, or the rows just decrypted stay
+            // plaintext while the UI still says encryption is on.
+            if (err && err.code === 'host-mirror') {
+              try { await NW.db.encryptAllStrict(); } catch (sealErr) { /* the error wins */ }
+            }
+            throw err;
+          }
           if (!changed) {
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
@@ -35507,9 +36632,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           await NW.crypto.setPassword(nextValue);
         }
         await applySettings({ lockEnabled: true, encryption: true });
-        const sealed = await NW.db.encryptAll();
+        const sealReport = await NW.db.encryptAllStrict();
+        const sealed = sealReport.done;
         setPwState({ has: true, value: '', oldValue: '', nextValue: '', error: '' });
-        notify(changing ? '密码已更新，正文已重新加密' : '密码已设置，正文已加密', 'ok');
+        if (sealReport.failed > 0) {
+          notify('有 ' + sealReport.failed + ' 段正文未能加密，请解锁后重试', 'error');
+        } else {
+          notify(changing ? '密码已更新，正文已重新加密' : '密码已设置，正文已加密', 'ok');
+        }
         if (changing && sealed !== restored) {
           notify('已加密 ' + sealed + ' 段正文', 'info');
         }
@@ -35535,7 +36665,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
           return;
         }
-        const restored = await NW.db.decryptAll();
+        // R239/A10: never clear the password when a row failed to open —
+        // clearing drops the key and leaves that ciphertext unreadable forever.
+        const openReport = await NW.db.decryptAllStrict();
+        const restored = openReport.done;
+        if (openReport.failed > 0) {
+          setPwState((prev) => Object.assign({}, prev, {
+            error: '有 ' + openReport.failed + ' 段正文无法解密，已取消清除密码',
+          }));
+          return;
+        }
         const ok = await NW.crypto.clearPassword(pwState.value);
         if (!ok) {
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
@@ -35951,16 +37090,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               { className: 'nw-grid2' },
               NW.ui.field({
                 label: NW.t('字号') + ' · ' + (draft.fontSize || 20) + 'px',
-                children: rangeInput({ value: draft.fontSize || 20, min: 14, max: 28, step: 1, onChange: (v) => set('fontSize', v) }),
+                children: rangeInput({ value: draft.fontSize || 20, min: 14, max: 28, step: 1, onChange: (v) => setLive('fontSize', v), onCommit: (v) => set('fontSize', v) }),
               }),
               NW.ui.field({
                 label: NW.t('行距') + ' · ' + (draft.lineHeight || 2.0),
-                children: rangeInput({ value: draft.lineHeight || 2.0, min: 1.4, max: 2.8, step: 0.1, onChange: (v) => set('lineHeight', v) }),
+                children: rangeInput({ value: draft.lineHeight || 2.0, min: 1.4, max: 2.8, step: 0.1, onChange: (v) => setLive('lineHeight', v), onCommit: (v) => set('lineHeight', v) }),
               }),
             ),
             NW.ui.field({
               label: NW.t('页宽') + ' · ' + (draft.pageWidth || 760) + 'px',
-              children: rangeInput({ value: draft.pageWidth || 760, min: 560, max: 1000, step: 20, onChange: (v) => set('pageWidth', v) }),
+              children: rangeInput({ value: draft.pageWidth || 760, min: 560, max: 1000, step: 20, onChange: (v) => setLive('pageWidth', v), onCommit: (v) => set('pageWidth', v) }),
             }),
             // R219：阅读时的字号、行距、栏数、字体都搬到了阅读页上方的设置面板
             // 里——读书时它们就在书上头，不用退出阅读、翻到设置里再找一遍。
@@ -35978,7 +37117,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               { className: 'nw-grid2' },
               NW.ui.field({
                 label: NW.t('光标粗细') + ' · ' + (draft.caretWidth || 3) + 'px',
-                children: rangeInput({ value: draft.caretWidth || 3, min: 1, max: 8, step: 1, onChange: (v) => set('caretWidth', v) }),
+                children: rangeInput({ value: draft.caretWidth || 3, min: 1, max: 8, step: 1, onChange: (v) => setLive('caretWidth', v), onCommit: (v) => set('caretWidth', v) }),
               }),
               NW.ui.field({
                 label: NW.t('光标颜色'),
@@ -36712,6 +37851,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [genreTouched, setGenreTouched] = useState(false);
     const [workRows, setWorkRows] = useState(null);
     const [workBusy, setWorkBusy] = useState(false);
+    // B11: 记住 workRows 属于哪本书/哪个范围，换书后旧手稿绝不能再被拿去生成邮件。
+    const workKeyRef = useRef('');
     /** Ranked journal candidates for this manuscript (`[{journal, score, reasons, match?}]`). */
     const [recos, setRecos] = useState(null);
     /** `'model' | 'rules'` + optional note — surfaced so the card never overclaims. */
@@ -36747,6 +37888,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     /** Editable attachment rows: `{filename, mime, base64, source}`. */
     const [attachRows, setAttachRows] = useState([]);
     const [attachBusy, setAttachBusy] = useState('');
+    /** Bumped on discard, so an in-flight picker cannot repopulate the old letter. */
+    const attachRunRef = useRef(0);
     const [fullBody, setFullBody] = useState(false);
     const [sending, setSending] = useState(false);
     const [sendError, setSendError] = useState('');
@@ -36798,29 +37941,78 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       }
     };
 
+    // B14/B15: 附件上限先在浏览器侧挡住，别把 100 MB 的扫描件塞进 base64 邮件。
+    const ATTACH_LIMIT_COUNT = 8;
+    const ATTACH_LIMIT_BYTES = 16 * 1024 * 1024;
+    const ATTACH_TOTAL_BYTES = 32 * 1024 * 1024;
+    const ATTACH_EXTS = ['doc', 'docx', 'pdf', 'rtf', 'txt', 'md', 'odt'];
     const addAttachmentFiles = async () => {
       if (!(NW.io && NW.io.pickFiles)) return;
+      const run = attachRunRef.current + 1;
+      attachRunRef.current = run;
       setAttachBusy('读取文件…');
       try {
-        const files = await NW.io.pickFiles();
+        const files = await NW.io.pickFiles(ATTACH_EXTS.map((ext) => '.' + ext).join(','));
         const rows = [];
+        const skipped = [];
+        const existing = Array.isArray(attachRows) ? attachRows.length : 0;
+        let totalBytes = 0;
         for (let i = 0; i < files.length; i += 1) {
           const file = files[i];
           if (!file) continue;
+          const filename = String(file.name || '附件');
+          const ext = (filename.split('.').pop() || '').toLowerCase();
+          if (existing + rows.length >= ATTACH_LIMIT_COUNT) {
+            skipped.push(filename + '：最多 ' + ATTACH_LIMIT_COUNT + ' 个附件');
+            continue;
+          }
+          if (ATTACH_EXTS.indexOf(ext) < 0) {
+            skipped.push(filename + '：只支持 ' + ATTACH_EXTS.join('/') + ' 文档');
+            continue;
+          }
+          if (Number(file.size) > ATTACH_LIMIT_BYTES) {
+            skipped.push(filename + '：超过 16 MB');
+            continue;
+          }
           const base64 = await fileToBase64(file);
-          if (!base64) continue;
+          if (!base64) {
+            skipped.push(filename + '：读取失败');
+            continue;
+          }
+          const bytes = Number(file.size) || Math.floor(base64.length * 0.75);
+          if (bytes > ATTACH_LIMIT_BYTES) {
+            skipped.push(filename + '：超过 16 MB');
+            continue;
+          }
+          if (totalBytes + bytes > ATTACH_TOTAL_BYTES) {
+            skipped.push(filename + '：附件总大小超过 32 MB');
+            continue;
+          }
+          totalBytes += bytes;
           rows.push({
-            filename: String(file.name || '附件'),
+            filename: filename,
             mime: String(file.type || 'application/octet-stream'),
             base64: base64,
             source: 'local',
           });
         }
+        // The journal/book may have changed while the picker and FileReader were
+        // running: dropping these rows is the whole point of the token.
+        if (run !== attachRunRef.current) return;
         if (rows.length) setAttachRows((prev) => prev.concat(rows));
+        if (skipped.length && typeof p.onToast === 'function') {
+          const head = skipped.slice(0, 3).join('；');
+          p.onToast(
+            '已跳过 ' + skipped.length + ' 个文件：' + head + (skipped.length > 3 ? ' 等' : ''),
+            'warn',
+          );
+        }
       } catch (err) {
-        if (typeof p.onToast === 'function') p.onToast(errText(err, '读取附件失败'), 'error');
+        if (run === attachRunRef.current && typeof p.onToast === 'function') {
+          p.onToast(errText(err, '读取附件失败'), 'error');
+        }
       } finally {
-        setAttachBusy('');
+        if (run === attachRunRef.current) setAttachBusy('');
       }
     };
 
@@ -36927,18 +38119,26 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // Step 1 already needs the word count (it drives the genre band and every
     // later address lookup), so this runs from the first render and re-runs
     // whenever the chosen book or scope changes.
+    const workKey = String(novelId || '') + '|' + scope + '|' + pickedIds.join(',');
+    const workRowsReady = !!workRows && workKeyRef.current === workKey;
     useEffect(() => {
       let alive = true;
+      // B11: 换书/换范围时先清掉上一份 workRows，避免下一步拿旧手稿生成。
+      if (workKeyRef.current !== workKey) setWorkRows(null);
       setWorkBusy(true);
       collectWork()
         .then((rows) => {
           if (!alive) return;
           setWorkRows(rows);
+          workKeyRef.current = workKey;
           const count = rows.reduce((sum, row) => sum + countCharsOf(row.content), 0);
           if (!genreTouched) setGenre(suggestGenreOf(count));
         })
         .catch(() => {
-          if (alive) setWorkRows([]);
+          if (alive) {
+            setWorkRows([]);
+            workKeyRef.current = workKey;
+          }
         })
         .finally(() => {
           if (alive) setWorkBusy(false);
@@ -36947,9 +38147,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         alive = false;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [novelId, scope, pickedIds.join(','), chapters.length]);
+    }, [workKey, chapters.length]);
 
-    const workCount = (workRows || []).reduce((sum, row) => sum + countCharsOf(row.content), 0);
+    const workCount = (workRowsReady ? workRows : []).reduce((sum, row) => sum + countCharsOf(row.content), 0);
     const recommendedGenre = suggestGenreOf(workCount);
 
     // R27 ③: hand the opening of the manuscript to the model and let it judge
@@ -36959,9 +38159,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // whether a model actually read this manuscript.
     useEffect(() => {
       let alive = true;
-      if (workRows == null || !(NW.io && NW.io.journals && NW.io.journals.recommend)) return undefined;
+      if (!workRowsReady || !(NW.io && NW.io.journals && NW.io.journals.recommend)) return undefined;
       const rows = workRows || [];
       const count = rows.reduce((sum, row) => sum + countCharsOf(row.content), 0);
+      // B16: 第一步选的体裁要参与推荐，不能又退回按字数猜。
+      const queryGenre = genre || suggestGenreOf(count);
       // First ~2400 characters of the piece: enough for voice and subject, cheap
       // enough to run on every entry to step 2. `textOfChapter` already handles
       // the "content was dropped by the lock" case by reading it back from IDB.
@@ -36969,7 +38171,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setRecoBusy(true);
       NW.io.journals
         .recommend(
-          { wordCount: count, genre: suggestGenreOf(count), title: String((activeNovel && activeNovel.title) || '') },
+          { wordCount: count, genre: queryGenre, title: String((activeNovel && activeNovel.title) || '') },
           6,
           { excerpt, provider: settings.submitProvider, model: settings.submitModel },
         )
@@ -36990,7 +38192,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         alive = false;
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [workRows]);
+    }, [workRows, workRowsReady, genre]);
 
     // R6: resolve the inbox for this exact manuscript. Same journal, same genre,
     // different length can mean a different address, so this re-runs whenever the
@@ -37101,8 +38303,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setPreparing(true);
       setPrepareError('');
       try {
-        const rows = workRows || (await collectWork());
+        if (workBusy) throw new Error('正在统计字数，请稍候');
+        const rows = workRowsReady && workRows ? workRows : await collectWork();
         if (!rows.length) throw new Error('请先选择要投稿的稿件');
+        if (!workRowsReady) {
+          setWorkRows(rows);
+          workKeyRef.current = workKey;
+        }
         const preparePayload = {
           journal: selected
             ? { id: selected.id, name: selected.name, email: selected.email || '', requirements: selected.requirements || [] }
@@ -37204,6 +38411,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // the previous journal's mail. The token forces that re-generation even
     // though `step` stayed at 3.
     const [prepareToken, setPrepareToken] = useState(0);
+    const autoPickedRef = useRef(false);
     const discardPrepared = useCallback(() => {
       // Bumped so any preparation still in flight knows its answer is obsolete.
       prepareRunRef.current += 1;
@@ -37214,6 +38422,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setSent(null);
       setSendError('');
       setPrepareError('');
+      // A3: 换刊/换书后，旧 mail 的主题、正文、收件人与附件也必须一起作废，
+      // 否则下一步仍能把上一封准备好的信发出去。
+      setSubject('');
+      setBody('');
+      setToDraft('');
+      setAttachRows([]);
+      // A file already being read belongs to the discarded letter: invalidate it
+      // and release the "reading" state it would otherwise hold forever.
+      attachRunRef.current += 1;
+      setAttachBusy('');
       setPrepareToken((n) => n + 1);
     }, []);
 
@@ -37230,9 +38448,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     useEffect(() => {
       if (step !== 3) return undefined;
       if (selectedId) return undefined;
+      // B13: 只自动挑一次；作者主动选「（未选择）」后不能再被抢回去。
+      if (autoPickedRef.current) return undefined;
       if (!recos || recos.length === 0) return undefined;
       const first = recos[0] && recos[0].journal;
       if (!first || !first.id) return undefined;
+      autoPickedRef.current = true;
       setSelectedId(String(first.id));
       return undefined;
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -37241,10 +38462,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     useEffect(() => {
       if (step !== 3 || sent) return undefined;
       if (prepared || preparing) return undefined;
+      // B11: 字数没统计完就生成，会把上一本书的稿件带进来。
+      if (workBusy || !workRowsReady) return undefined;
       runPrepare();
       return undefined;
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [step, prepareToken]);
+    }, [step, prepareToken, workBusy, workRowsReady]);
 
     // ---------------------------------------------------------------- send ---
     const toAddress = String(toDraft || suggestedTo || '').trim();
@@ -37284,6 +38507,23 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       }
       if (!String(subject || '').trim()) {
         setSendError('邮件主题为空，请先补上。');
+        return;
+      }
+      // A3/B12/B15: 没准备好的信、正在读的附件、空正文，一律不许发。
+      if (attachBusy) {
+        setSendError('附件还在读取，请等它读完再发送。');
+        return;
+      }
+      if (!prepared) {
+        setSendError('邮件还没有准备好，请先按期刊要求生成。');
+        return;
+      }
+      if (prepareError) {
+        setSendError(prepareError);
+        return;
+      }
+      if (!String(body || '').trim()) {
+        setSendError('邮件正文为空，请先补上。');
         return;
       }
       setSending(true);
@@ -37384,7 +38624,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { value: 3, label: '③ 邮件预览' },
     ];
 
-    const canNext = step === 1 ? !!novelId && workCount > 0 : step === 2 ? !!selected : true;
+    const canNext =
+      step === 1
+        ? !!novelId && workRowsReady && !workBusy && workCount > 0
+        : step === 2
+          ? !!selected
+          : true;
 
     const next = () => {
       if (step === 1 && !novelId) {
@@ -37393,6 +38638,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       }
       if (step === 1 && workCount <= 0) {
         if (typeof p.onToast === 'function') p.onToast('所选稿件没有内容', 'info');
+        return;
+      }
+      // B11: 还在统计/统计结果属于上一本书时，不能进入下一步。
+      if (step === 1 && (workBusy || !workRowsReady)) {
+        if (typeof p.onToast === 'function') p.onToast('正在统计这本书的字数，请稍候', 'info');
         return;
       }
       if (step === 2 && !selected) {
@@ -37844,6 +39094,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             'div',
             { className: 'nw-lock-error', role: 'alert' },
             prepareError,
+            // A3: 重新生成失败时，之前那条发送错误也不能被这次失败盖掉。
+            sendError ? h('div', { style: { marginTop: '8px' } }, sendError) : null,
             h(
               'div',
               { className: 'nw-inline', style: { marginTop: '8px' } },
@@ -38174,9 +39426,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           children: NW.t('完成'),
         }),
       );
-    } else if (preparing || (!prepared && !prepareError && step >= 3)) {
-      // R32 ①: step 3 shows the progress panel, so the only honest action is 取消.
+    } else if (preparing || (step >= 3 && (!prepared || prepareError))) {
+      // R32 ① / A3: step 3 shows the progress or the prepare error, so 确认投稿
+      // must not appear here at all — there is no letter to send.
       footer.push(closeBtn(p));
+      if (!preparing && prepareError && step > 1) {
+        footer.push(NW.ui.btn({ onClick: back, disabled: sending, children: '上一步' }));
+      }
     } else {
       footer.push(closeBtn(p));
       if (step > 1) footer.push(NW.ui.btn({ onClick: back, disabled: sending, children: '上一步' }));
@@ -38187,7 +39443,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           NW.ui.btn({
             kind: 'primary',
             onClick: doSend,
-            disabled: sending || preparing || !smtp.configured || !toAddress,
+            disabled:
+              sending ||
+              preparing ||
+              !!attachBusy ||
+              !prepared ||
+              !!prepareError ||
+              !String(body || '').trim() ||
+              !smtp.configured ||
+              !toAddress,
             children: sending ? '发送中…' : '确认投稿',
           }),
         );
@@ -40093,6 +41357,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   .nw-btn:hover:not(:disabled),
   .nw-dock-btn:hover,.nw-journal-item:hover,
   .nw-choice:hover{transform:none !important;}
+  /* P2-4: 加载指示器靠持续旋转表达「还在跑」。和别的动效一起冻住，它就成了
+     一个静止的半圆，用户只会以为卡死了。保留旋转，只把节奏放慢。
+     锁屏的按钮在 45-dialogs-css 里叫 .nw-lock-go-spinner，不要写成猜的名字。 */
+  .nw-root .nw-spin,
+  .nw-lock-go-spinner{
+    animation-duration:1.6s !important;
+    animation-iteration-count:infinite !important;
+  }
 }
 `);
 })();
@@ -40142,22 +41414,24 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   outline:2px solid var(--nw-brand);outline-offset:2px;
   box-shadow:var(--nw-ring-soft);
 }
-/* The primary button is the only saturated surface in the shell. In the light
-   palettes the brand is near-black ink, so the label is the paper colour —
-   color:var(--nw-bg) is exactly the contrast 40-ui's hard-coded #fff was
-   standing in for, and it stays correct when the brand turns light at night. */
+/* The primary button is the only saturated surface in the shell. The brand is
+   an accent colour in every palette (terracotta at night, brass by day), so the
+   label must come from --nw-on-brand — the paper colour this rule used to reach
+   for only works when the brand is near-black ink, which none of them are.
+   claude: on-brand 4.54:1, eye 6.38:1, night 8.72:1, newspaper 8.45:1. */
 .nw-btn[data-kind="primary"]{
-  color:var(--nw-bg);border-color:transparent;font-weight:600;
+  color:var(--nw-on-brand,#fff);border-color:transparent;font-weight:600;
   background:var(--nw-brand);
   box-shadow:0 1px 2px color-mix(in srgb, var(--nw-brand) 26%, transparent);
 }
 .nw-btn[data-kind="primary"]:hover:not(:disabled){
-  background:color-mix(in srgb, var(--nw-bg) 10%, var(--nw-brand));
-  border-color:transparent;color:var(--nw-bg);filter:none;
+  background:color-mix(in srgb, var(--nw-fg) 8%, var(--nw-brand));
+  border-color:transparent;color:var(--nw-on-brand,#fff);filter:none;
   box-shadow:0 6px 18px color-mix(in srgb, var(--nw-brand) 26%, transparent);
 }
 .nw-btn[data-kind="primary"]:active:not(:disabled){
-  background:color-mix(in srgb, var(--nw-bg) 4%, var(--nw-brand));
+  background:color-mix(in srgb, var(--nw-fg) 4%, var(--nw-brand));
+  color:var(--nw-on-brand,#fff);
 }
 .nw-btn[data-kind="danger"]{
   color:var(--nw-danger);
@@ -40205,7 +41479,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-btn[data-active="1"]{
   background:color-mix(in srgb, var(--nw-brand) 9%, var(--nw-surface-1));
   border-color:color-mix(in srgb, var(--nw-brand) 28%, var(--nw-line));
-  color:var(--nw-brand);font-weight:600;box-shadow:none;
+  /* 反选态原来直接用品牌色当文字：claude 3.55:1、eye 4.15:1 都不到 4.5。
+     混入 28% 正文色后五个主题均 ≥5.2:1，选中态仍能读出品牌味。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
+  font-weight:600;box-shadow:none;
 }
 .nw-toolbar .nw-btn[data-active="1"]{
   box-shadow:inset 0 -2px 0 color-mix(in srgb, var(--nw-brand) 78%, transparent);
@@ -40240,7 +41517,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   border-color:var(--nw-brand);outline:none;
   box-shadow:var(--nw-ring-soft);
 }
-.nw-input::placeholder,.nw-textarea::placeholder{color:var(--nw-fg-soft);opacity:.66;}
+/* 占位符此前是 fg-soft 再乘 .66：claude 实际对比度只有 2.46:1，五个主题全不达
+   4.5。Firefox 的 UA 默认还给 ::placeholder 叠 opacity，所以这里必须显式写回 1。
+   选择器带上 .nw-root 是为了压过 50-shelf / 60-editor / 98c 里同层的覆盖规则
+   （98c:610 的 ink-faint 单独也只有 3.1:1，若那边也修，可删其一）。 */
+.nw-root .nw-input::placeholder,
+.nw-root .nw-textarea::placeholder{color:var(--nw-fg-soft);opacity:1;}
 .nw-input[type="range"]{
   height:26px;min-height:26px;padding:0;border:0;background:transparent;
   box-shadow:none;accent-color:var(--nw-brand);
@@ -40304,6 +41586,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-rowitem:hover{background:var(--nw-surface-2);}
 .nw-rowitem[data-active="1"]{
   background:color-mix(in srgb, var(--nw-brand) 7%, var(--nw-surface-2));
+  /* 40-ui 的选中行文字直接用品牌色，claude 3.45:1、eye 4.08:1 不达标；
+     混 28% 正文色后五个主题 ≥5.17，40-ui 那条声明就只剩无害后备作用。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
   box-shadow:inset 3px 0 0 var(--nw-brand);
 }
 .nw-rowitem .nw-rowmeta{font-size:var(--nw-fs-micro);}
@@ -40388,14 +41673,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-toast-act{
   flex:0 0 auto;height:24px;padding:0 10px;margin-left:var(--nw-sp-0);
   border-radius:var(--nw-r-pill);border:1px solid var(--nw-line-strong);
-  background:transparent;color:var(--nw-brand);
+  background:transparent;
+  /* 品牌色直接当小字在浅色 toast 底上只有 3.97:1（claude）。混入 28% 正文色后
+     五个主题 ≥5.4:1；悬停是实底，改用 on-brand。 */
+  color:color-mix(in srgb, var(--nw-fg) 28%, var(--nw-brand));
   font-family:inherit;font-size:var(--nw-fs-tiny);font-weight:600;cursor:pointer;
   /* R99: the toast lane is pointer-events:none so it never blocks the page;
      the undo action has to opt back in or the mouse goes straight through it. */
   pointer-events:auto;
   transition:background var(--nw-dur) var(--nw-ease),color var(--nw-dur) var(--nw-ease);
 }
-.nw-toast-act:hover{background:var(--nw-brand);color:var(--nw-panel);}
+.nw-toast-act:hover{background:var(--nw-brand);color:var(--nw-on-brand,#fff);}
 .nw-toast-act:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
 
 /* ============================================================ empty state ===
@@ -40570,6 +41858,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important;scroll-behavior:auto !important;
   }
+  /* P2-4: 加载指示器靠持续旋转表达「还在跑」，一起冻住会像卡死。
+     96-motion 已给过豁免，但这里的 universal kill 注入更晚，门锁转圈
+     （.nw-lock-spin 同特异性）会被盖掉，所以这里再补一次。 */
+  .nw-root .nw-spin,.nw-lock-spin{
+    animation-duration:1.6s !important;animation-iteration-count:infinite !important;
+  }
 }
 `);
 })();
@@ -40628,7 +41922,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   --dsw-alias-border-l2:#b6d6ba;
   --dsw-alias-brand-primary:#2f6b3c;
   --dsw-alias-label-primary:#1f2a20;
-  --dsw-alias-label-secondary:#55684f;
+  /* 原来的 #55684f 在纸面上已只有 4.60:1，压在 input 的 overlay 上跌到 4.27；
+     加深到 #4d6048 后 bg/panel/surface-2/overlay 四层全部 ≥4.59，占位符与
+     次要标签才稳过 4.5。 */
+  --dsw-alias-label-secondary:#4d6048;
   --dsw-alias-state-error-primary:#9c332e;
   --dsw-alias-state-idle-primary:#6d7d6b;
   --dsw-alias-state-success-primary:#2f7a42;
@@ -40887,6 +42184,27 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   .nw-suggest-body{padding:0 var(--nw-sp-2) var(--nw-sp-2);}
 }
 
+/* ------------------------------------------------------------ <= 560px -- */
+/* B34: 窄屏目录是一层真正的抽屉。它以前也是一列参与布局的 flex 子项：遮罩
+   按钮没有样式，点纸面关不掉，抽屉本身还按 shelfWidth 挤着正文。这里让它
+   脱离文档流浮在纸面上，并给遮罩一块能看见、能点中的底。 */
+@container nw (max-width: 560px){
+  .nw-side[data-drawer="1"]{
+    position:absolute;left:0;top:0;bottom:0;z-index:var(--nw-z-panel);
+    width:min(84%,300px) !important;
+    max-width:84% !important;
+    flex-basis:auto !important;
+    box-shadow:var(--nw-shadow-2);
+  }
+  .nw-side-scrim{
+    position:absolute;inset:0;z-index:calc(var(--nw-z-panel) - 1);
+    margin:0;padding:0;border:0;border-radius:0;
+    background:color-mix(in srgb, #000 38%, transparent);
+    cursor:pointer;
+  }
+  .nw-side-scrim:focus{outline:none;}
+}
+
 `);
 })();
 
@@ -41005,19 +42323,21 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    压得住 .nw-mark-view-note 自己的 scrollbar-width:none，而且 Chromium 121
    起只要标准属性被写死在别的规则里，::-webkit-scrollbar 那几条就整个不生效，
    于是灰色长条照样冒出来。 */
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note){
+/* P2-7: 编辑器 .nw-scroll 自己有一套 8px 主题滚动条（60-editor.js），这条
+   全局规则的 10px 会把它盖掉，所以同样要排除。 */
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll){
   scrollbar-width:thin;scrollbar-color:color-mix(in srgb, var(--nw-fg) 22%, transparent) transparent;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar{width:10px;height:10px;}
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-track{background:transparent;}
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-thumb{
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar{width:10px;height:10px;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-track{background:transparent;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-thumb{
   background:color-mix(in srgb, var(--nw-fg) 15%, transparent);
   border:3px solid transparent;border-radius:var(--nw-r-pill);background-clip:content-box;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-thumb:hover{
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-thumb:hover{
   background:color-mix(in srgb, var(--nw-fg) 30%, transparent);background-clip:content-box;
 }
-.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note)::-webkit-scrollbar-corner{background:transparent;}
+.nw-root *:not(.nw-read-flow):not(.nw-read-copy):not(.nw-mark-view-note):not(.nw-scroll)::-webkit-scrollbar-corner{background:transparent;}
 
 /* ================================================================= type === */
 /* Numbers that sit in a row and change while you watch them are tabular, so a
@@ -41500,7 +42820,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   box-shadow:var(--nw-ring-soft);
   outline:none;
 }
-.nw-input::placeholder,.nw-textarea::placeholder{color:var(--nw-ink-faint);}
+/* P2-7/占位符：颜色由 97-theme.js 的统一规则负责（--nw-fg-soft 保证对比度），
+   这里不要再写第二条 --nw-ink-faint，免得两边抢同一个元素。 */
 
 /* Primary button: ink block with a lit top edge and an accent shadow that only
    shows up on hover. */

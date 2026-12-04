@@ -51,7 +51,10 @@
   --dsw-alias-border-l2:#b6d6ba;
   --dsw-alias-brand-primary:#2f6b3c;
   --dsw-alias-label-primary:#1f2a20;
-  --dsw-alias-label-secondary:#55684f;
+  /* 原来的 #55684f 在纸面上已只有 4.60:1，压在 input 的 overlay 上跌到 4.27；
+     加深到 #4d6048 后 bg/panel/surface-2/overlay 四层全部 ≥4.59，占位符与
+     次要标签才稳过 4.5。 */
+  --dsw-alias-label-secondary:#4d6048;
   --dsw-alias-state-error-primary:#9c332e;
   --dsw-alias-state-idle-primary:#6d7d6b;
   --dsw-alias-state-success-primary:#2f7a42;

@@ -45,30 +45,134 @@
     return i < marks.length ? marks.charAt(i) : String(i + 1);
   }
 
+  /** 锚点两侧各记多少个字：够认出重复出现的同一句话，又不会把缓存撑大。 */
+  const ANCHOR_CTX = 24;
+
+  /**
+   * R101 (B22): 生成时把引文左右的原文一起存下来。
+   *
+   * 只靠 `start/end` 撑不住：作者在别处删一段字，偏移就整体错位；只靠
+   * `indexOf(quote)` 更糟——同一句话出现两次时永远命中第一次。存下左右文，
+   * 偏移失效后还能从所有出现位置里挑出最像原来那一处。
+   */
+  function anchorQuote(text, start, end, quote) {
+    const source = String(text == null ? '' : text);
+    const q = String(quote || '');
+    let s = Math.round(Number(start));
+    let e = Math.round(Number(end));
+    let found = false;
+    if (q && s >= 0 && e > s && source.slice(s, e) === q) {
+      found = true;
+    } else if (q) {
+      const at = source.indexOf(q);
+      if (at >= 0) {
+        s = at;
+        e = at + q.length;
+        found = true;
+      }
+    }
+    if (!found) return { start: -1, end: -1, quote: '', ctxBefore: '', ctxAfter: '' };
+    return {
+      start: s,
+      end: e,
+      quote: q,
+      ctxBefore: source.slice(Math.max(0, s - ANCHOR_CTX), s),
+      ctxAfter: source.slice(e, e + ANCHOR_CTX),
+    };
+  }
+
+  /** 给一条建议补上左右文；它已经在正文里找不到引文时就保留 -1。 */
+  function anchorItem(item, text) {
+    if (!item) return item;
+    // anchorQuote 的 quote 只用于直接定位；条目自己的 quote 无论找没找到都要留住，
+    // 否则“暂时定位不到”就变成“没有引文”，提示和重试都没了依据。
+    const quote = String(item.quote || '');
+    return Object.assign({}, item, anchorQuote(text, item.start, item.end, quote), { quote: quote });
+  }
+
+  /** 给一批建议补左右文（生成/导入/读缓存后立刻调用）。 */
+  function anchorItems(items, text) {
+    return (Array.isArray(items) ? items : []).map((item) => anchorItem(item, text));
+  }
+
+  /**
+   * R101 (B22): 这条建议的文字现在在哪。
+   *
+   * 1) 偏移仍然逐字等于引文 → 用它（同一句话出现多次时这是唯一无歧义的锚）。
+   * 2) 否则枚举所有出现位置，用存下来的左右文打分；分相同的取离原偏移最近的，
+   *    再相同取靠前的。左右文也没有（老缓存/已接收行）时退化成“离原偏移最近”。
+   * 3) 一处都找不到 → found:false，调用方不要猜。
+   */
+  function locateQuote(item, text) {
+    const source = String(text == null ? '' : text);
+    const quote = String((item && item.quote) || '');
+    const start = Math.round(Number(item && item.start));
+    const end = Math.round(Number(item && item.end));
+    const ctxBefore = String((item && item.ctxBefore) || '');
+    const ctxAfter = String((item && item.ctxAfter) || '');
+    const span = (s) => ({ start: s, end: s + quote.length, found: true });
+    if (!quote) {
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
+        return { start: start, end: end, found: false };
+      }
+      return { start: -1, end: -1, found: false };
+    }
+    // 偏移恰好还押在引文上、左右文也对得上，才敢直接用；若左右文对不上，
+    // 说明这个偏移可能落在同一句话的另一次出现上，交给下面的打分重选。
+    if (start >= 0 && end > start && source.slice(start, end) === quote) {
+      const before = ctxBefore ? source.slice(Math.max(0, start - ctxBefore.length), start) : '';
+      const after = ctxAfter ? source.slice(end, end + ctxAfter.length) : '';
+      if ((!ctxBefore || before === ctxBefore) && (!ctxAfter || after === ctxAfter)) return span(start);
+    }
+    const hits = [];
+    let from = 0;
+    while (from <= source.length) {
+      const at = source.indexOf(quote, from);
+      if (at < 0) break;
+      hits.push(at);
+      from = at + Math.max(1, quote.length);
+    }
+    if (hits.length) {
+      let best = hits[0];
+      let bestScore = -1;
+      let bestDistance = Infinity;
+      for (let i = 0; i < hits.length; i += 1) {
+        const at = hits[i];
+        let score = 0;
+        if (ctxBefore) {
+          const before = source.slice(Math.max(0, at - ctxBefore.length), at);
+          for (let n = 1; n <= before.length && n <= ctxBefore.length; n += 1) {
+            if (ctxBefore.charAt(ctxBefore.length - n) !== before.charAt(before.length - n)) break;
+            score += 1;
+          }
+        }
+        if (ctxAfter) {
+          const after = source.slice(at + quote.length, at + quote.length + ctxAfter.length);
+          for (let n = 0; n < after.length && n < ctxAfter.length; n += 1) {
+            if (ctxAfter.charAt(n) !== after.charAt(n)) break;
+            score += 1;
+          }
+        }
+        const distance = Number.isFinite(start) && start >= 0 ? Math.abs(at - start) : 0;
+        if (score > bestScore || (score === bestScore && distance < bestDistance)) {
+          best = at;
+          bestScore = score;
+          bestDistance = distance;
+        }
+      }
+      return span(best);
+    }
+    return { start: -1, end: -1, found: false };
+  }
+
   /**
    * Where an accepted suggestion's words are in the text **right now**.
    *
-   * The stored offsets are kept honest by db.shiftRevisionsForEdit while this
-   * window edits the chapter, but a rewrite from elseWhere (a phone edit, a
-   * restored version) can leave them pointing at the wrong characters. The quote
-   * is the durable half, so it wins whenever the offsets no longer spell it.
+   * 已接收行没有左右文（DB 只存 start/end/quote），但仍然按“最近的引文”定位，
+   * 而不是无脑取第一处。
    */
   function locateRevision(row, text) {
-    const source = String(text == null ? '' : text);
-    const quote = String((row && row.quote) || '');
-    const start = Math.round(Number(row && row.start));
-    const end = Math.round(Number(row && row.end));
-    if (quote && start >= 0 && end > start && source.slice(start, end) === quote) {
-      return { start: start, end: end, found: true };
-    }
-    if (quote) {
-      const at = source.indexOf(quote);
-      if (at >= 0) return { start: at, end: at + quote.length, found: true };
-    }
-    if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start) {
-      return { start: start, end: end, found: false };
-    }
-    return { start: -1, end: -1, found: false };
+    return locateQuote(row, text);
   }
 
   /**
@@ -403,18 +507,11 @@
         'data-state': state,
         'data-applied': applied ? '1' : '0',
         'data-active': p.active ? '1' : '0',
-        tabIndex: 0,
+        // R101 (P2-2): 卡片本身只是分组，不是按钮。鼠标点整卡仍然定位（省事），
+        // 但不再进 tab 序列、不再冒充键盘按钮；键盘用户走下面真正的「定位」按钮。
         role: 'group',
         'aria-label': NW.t('AI建议'),
         onClick: () => {
-          if (typeof p.onReveal === 'function') p.onReveal(item);
-        },
-        onKeyDown: (ev) => {
-          // R99: the card contains its own accept/reject/undo buttons; their
-          // Enter/Space must press the button, not jump the manuscript.
-          if (ev.target && ev.target !== ev.currentTarget) return;
-          if (ev.key !== 'Enter' && ev.key !== ' ') return;
-          ev.preventDefault();
           if (typeof p.onReveal === 'function') p.onReveal(item);
         },
       },
@@ -522,6 +619,25 @@
         { className: 'nw-adv-foot' },
         h('span', { className: 'nw-adv-kind' }, KIND[item.kind] || NW.t('表达')),
         h('span', { style: { flex: '1 1 auto' } }),
+        // R101 (P2-2): 卡片不再自己当按钮；定位这件事给一个真按钮，鼠标和键盘
+        // 都走同一条路，读屏也不会把卡片念成可点击控件。
+        typeof p.onReveal === 'function'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-adv-btn',
+                'data-kind': 'locate',
+                disabled: busy,
+                'aria-label': NW.t('定位到正文'),
+                onClick: (ev) => {
+                  ev.stopPropagation();
+                  p.onReveal(item);
+                },
+              },
+              NW.t('定位'),
+            )
+          : null,
         canDecide && typeof p.onAccept === 'function'
           ? h(
               'button',
@@ -633,18 +749,10 @@
                   key: String(row.id),
                   className: 'nw-acc-row',
                   'data-active': activeId === String(row.id) ? '1' : '0',
-                  role: 'button',
-                  tabIndex: 0,
-                  onClick: () => {
-                    setActiveId(String(row.id));
-                    if (typeof p.onReveal === 'function') p.onReveal(row);
-                  },
-                  onKeyDown: (ev) => {
-                    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-                    ev.preventDefault();
-                    setActiveId(String(row.id));
-                    if (typeof p.onReveal === 'function') p.onReveal(row);
-                  },
+                  // R101 (P2-1): 行里还有「撤销」按钮。行本身 role=button 会把
+                  // 里面的真按钮吞进同一个可点击控件，读屏只剩一团；改成普通分组，
+                  // 点正文那一块才是「定位」，撤销仍是独立按钮。
+                  role: 'group',
                 },
                 // The order badge only carries information when this region was
                 // revised more than once; a single record needs no ①.
@@ -652,8 +760,27 @@
                   ? h('span', { className: 'nw-acc-ord' }, ordinalMark(ri))
                   : null,
                 h(
-                  'div',
-                  { className: 'nw-acc-main' },
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-acc-main',
+                    'aria-label': NW.t('定位到这一处'),
+                    style: {
+                      background: 'transparent',
+                      border: 0,
+                      padding: 0,
+                      textAlign: 'left',
+                      color: 'inherit',
+                      font: 'inherit',
+                      flex: '1 1 auto',
+                      minWidth: 0,
+                      cursor: 'pointer',
+                    },
+                    onClick: () => {
+                      setActiveId(String(row.id));
+                      if (typeof p.onReveal === 'function') p.onReveal(row);
+                    },
+                  },
                   h('div', { className: 'nw-acc-quote' }, String(row.quote || '')),
                   row.revised ? h('div', { className: 'nw-acc-rev' }, String(row.revised)) : null,
                 ),
@@ -757,6 +884,8 @@
     const [fromCache, setFromCache] = useState(false);
     /** item.id → the stored row id, so 撤销 can remove exactly what it created. */
     const madeRef = useRef({});
+    /** R101 (A4): 正在落库的卡片，挡住重复点击写两行。 */
+    const acceptingRef = useRef({});
     /** R85: imported cards survive a re-read; the model replaces only its own. */
     const itemsRef = useRef([]);
     itemsRef.current = Array.isArray(items) ? items : [];
@@ -945,7 +1074,7 @@
             : (Array.isArray(data && data.suggestions) ? data.suggestions : []);
           /* R85: a re-read replaces the model's cards, not the writer's paste.
              Imported ids start with `p`, and that prefix is the whole rule. */
-          const merged = imported.concat(finalItems);
+          const merged = anchorItems(imported.concat(finalItems), text);
           setItems(merged);
           setModel(String((data && data.model) || ''));
           // R76: remember this read so closing and reopening the column does not
@@ -1019,7 +1148,7 @@
         setPasteError('这些建议已经在列表里了');
         return;
       }
-      const merged = base.concat(additions);
+      const merged = anchorItems(base.concat(additions), text);
       setItems(merged);
       setDrained(false);
       setModel('');
@@ -1096,6 +1225,7 @@
       setFromCache(false);
       setDrained(false);
       madeRef.current = {};
+      acceptingRef.current = {};
       runRef.current += 1;
       // R76: reopening the column on an unchanged chapter shows the last read
       // instead of an empty panel that costs another call to refill.
@@ -1109,7 +1239,7 @@
       if (!text && p.chapter && typeof p.chapter.content === 'string') text = p.chapter.content;
       const hit = text ? cacheGet('dock|' + chapterId) : null;
       if (hit && hit.fp === textFingerprint(text) && Array.isArray(hit.items) && hit.items.length) {
-        setItems(hit.items);
+        setItems(anchorItems(hit.items, text));
         setModel(String(hit.model || ''));
         setFromCache(true);
       }
@@ -1121,22 +1251,33 @@
         setActiveId(item.id);
         const api = p.editorApi && p.editorApi.current;
         if (!api) return;
-        if (Number(item.start) >= 0 && typeof api.setHighlights === 'function') {
-          api.setHighlights([{ start: Number(item.start), end: Number(item.end), id: item.id, active: true }]);
+        // R101 (B22): 高亮的位置以“引文 + 左右文”重新算一次，别再拿可能已经
+        // 漂移的 start/end 直接画——同一句话出现两次时会圈错地方。
+        const text = typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
+        let at = locateQuote(item, text);
+        // 编辑器还没 hydrate（text 为空），或者这条老数据根本没有引文时，
+        // 偏移就是唯一线索：直接用它，别误报“定位不到”。
+        if (!at.found && Number(item.start) >= 0 && (!text || !String(item.quote || ''))) {
+          at = { start: Number(item.start), end: Number(item.end), found: true };
+        }
+        if (at.found && typeof api.setHighlights === 'function') {
+          api.setHighlights([{ start: at.start, end: at.end, id: item.id, active: true }]);
           // R23: the quoted sentence is put on the same horizontal band as the
           // suggestion that talks about it — both sit at the vertical middle of
           // the screen, so the eye can jump left/right without moving up or
           // down. An exact offset measurement replaces the old
-          // getScrollRatio/scrollTo guess, which landed wherever the ratio
+          // scrollToRatio fallback, which landed wherever the ratio
           // happened to point.
           if (typeof api.centerRange === 'function') {
-            api.centerRange(Number(item.start), Number(item.end));
-          } else if (typeof api.scrollTo === 'function' && typeof api.getScrollRatio === 'function') {
+            api.centerRange(at.start, at.end);
+          } else if (typeof api.scrollToRatio === 'function') {
             const ratio = p.chapter && p.chapter.content
-              ? clampRatio(Number(item.start) / Math.max(1, String(p.chapter.content).length))
+              ? clampRatio(at.start / Math.max(1, String(p.chapter.content).length))
               : 0;
-            api.scrollTo(ratio);
+            api.scrollToRatio(ratio);
           }
+        } else if (String(item.quote || '') && typeof p.onToast === 'function') {
+          p.onToast(NW.t('原文已经改动，这一处暂时定位不到'), 'warn');
         }
         // Mirror of the above on the panel side: the card that is being read
         // slides to the middle of the *viewport* — the same band the highlighted
@@ -1162,7 +1303,7 @@
           body.scrollTop += cardRect.top + cardRect.height / 2 - band;
         }, 0);
       },
-      [p.editorApi, p.chapter],
+      [p.editorApi, p.chapter, p.onToast],
     );
 
     const clearHighlights = useCallback(() => {
@@ -1239,6 +1380,17 @@
     const acceptItem = useCallback(
       async (item) => {
         if (!item || !chapterId || typeof p.onAccept !== 'function') return;
+        // R101 (A4): 连点两次会写两行；先占住这张卡，等落库结果回来再放开。
+        if (acceptingRef.current[item.id]) return;
+        acceptingRef.current[item.id] = true;
+        const fail = (message) => {
+          setDecided((prev) => {
+            const next = Object.assign({}, prev);
+            delete next[item.id];
+            return next;
+          });
+          if (typeof p.onToast === 'function') p.onToast(message, 'error');
+        };
         setDecided((prev) => Object.assign({}, prev, { [item.id]: 'accepted' }));
         setSavingId(item.id);
         try {
@@ -1260,19 +1412,20 @@
             madeRef.current = Object.assign({}, madeRef.current, { [item.id]: String(row.id) });
             // R90: the card moves to 已接收 instead of lingering in the list.
             dropItem(item);
+          } else {
+            // R101 (A4): 章节切走 / 落库失败时宿主返回 null。卡片不能继续显示
+            // 「已接受」——数据库里根本没有这一行。回滚并说清楚为什么。
+            fail(NW.t('保存失败：这条建议没有写进数据库，请重试'));
           }
         } catch (err) {
           // The row did not land: the card must not claim it did.
-          setDecided((prev) => {
-            const next = Object.assign({}, prev);
-            delete next[item.id];
-            return next;
-          });
+          fail(NW.t('保存失败：{0}', errText(err, '章节可能已经切换')));
         } finally {
+          delete acceptingRef.current[item.id];
           setSavingId('');
         }
       },
-      [chapterId, dropItem, p.onAccept],
+      [chapterId, dropItem, p.onAccept, p.onToast],
     );
 
     const rejectItem = useCallback(
@@ -1352,7 +1505,11 @@
         const api = p.editorApi && p.editorApi.current;
         const text = api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
         const quote = String(row.quote || '');
-        const at = quote ? text.indexOf(quote) : -1;
+        // R101 (B22): 已接收行只有 start/end/quote；先按偏移/引文取锚点，再用
+        // “离原偏移最近”的规则定位，避免多义引文永远落回第一处。
+        const anchor = anchorQuote(text, row.start, row.end, quote);
+        const located = locateQuote(anchor, text);
+        const at = located.found ? located.start : -1;
         const item = {
           id: 'a' + String(row.id),
           quote,
@@ -1365,6 +1522,8 @@
           severity: row.severity,
           start: at,
           end: at >= 0 ? at + quote.length : -1,
+          ctxBefore: anchor.ctxBefore,
+          ctxAfter: anchor.ctxAfter,
           restored: true,
         };
         const base = Array.isArray(itemsRef.current) ? itemsRef.current.slice() : [];
@@ -1413,17 +1572,13 @@
         if (!revised) return;
         const text = typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
         const quote = String(item.quote || '');
-        let s = Number(item.start);
-        let e = Number(item.end);
-        if (!(s >= 0 && e > s && text.slice(s, e) === quote)) {
-          const at = quote ? text.indexOf(quote) : -1;
-          if (at < 0) {
-            if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
-            return;
-          }
-          s = at;
-          e = at + quote.length;
+        const at = locateQuote(item, text);
+        if (!at.found) {
+          if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
+          return;
         }
+        const s = at.start;
+        const e = at.end;
         api.replaceRange(s, e, revised);
         setApplied((prev) =>
           Object.assign({}, prev, { [item.id]: { start: s, end: s + revised.length, before: quote, after: revised } }),
@@ -1780,7 +1935,7 @@
             active: activeId === item.id,
             busy: savingId === item.id,
             applied: !!applied[item.id],
-            onReveal: Number(item.start) >= 0 ? () => reveal(item) : null,
+            onReveal: (String(item.quote || '') || Number(item.start) >= 0) ? () => reveal(item) : null,
             onAccept: acceptItem,
             onReject: rejectItem,
             onUndo: undoItem,
@@ -1825,7 +1980,8 @@
       setBusy(false);
       setDrained(false);
       setDecided({});
-      setApplied({});
+      // R101 (B20): 清空的是建议，不是正文里已经替换过的字；保留 applied，
+      // 下方撤销栏还能把那几处改回去。
       setFromCache(false);
       setActiveId('');
       setModel('');
@@ -1892,6 +2048,14 @@
       },
     });
 
+    // R101 (B20): 卡片因为接受/拒绝被移走后，替换进正文的那一段仍然要能撤回。
+    // applied 记录不随卡片删除而清（章节切换时才清空），这里把“没有卡片认领”的
+    // 替换列成一条撤销栏，别让正文里留着改过的字却没有回头路。
+    const orphanApplied = useMemo(() => {
+      const visible = new Set((Array.isArray(items) ? items : []).map((entry) => String(entry && entry.id)));
+      return Object.keys(applied).filter((id) => !visible.has(String(id)));
+    }, [applied, items]);
+
     return h(
       'aside',
       {
@@ -1925,6 +2089,26 @@
         'div',
         { className: 'nw-suggest-main' },
         body,
+        orphanApplied.length
+          ? h(
+              'div',
+              { className: 'nw-adv-acts', role: 'group', 'aria-label': NW.t('已替换正文的撤销') },
+              orphanApplied.map((id) =>
+                h(
+                  'button',
+                  {
+                    key: id,
+                    type: 'button',
+                    className: 'nw-adv-mini',
+                    'data-kind': 'undo',
+                    onClick: () => undoApply({ id: id }),
+                  },
+                  NW.icon('refresh', { size: 11 }),
+                  NW.t('撤销替换：{0}', String((applied[id] && applied[id].before) || '').slice(0, 12)),
+                ),
+              ),
+            )
+          : null,
         h(
           'div',
           { className: 'nw-suggest-acceptedwrap' },
@@ -1984,6 +2168,8 @@
     const [applied, setApplied] = useState({});
     const variantRef = useRef(1);
     const madeRef = useRef({});
+    /** R101 (A4): 正在落库的卡片，挡住同卡连点。 */
+    const acceptingRef = useRef({});
     const runRef = useRef(0);
     /** R81: the in-flight stream. Closing the window aborts the host's model call. */
     const abortRef = useRef(null);
@@ -2065,7 +2251,7 @@
         if (!options.force && !previous) {
           const hit = cacheGet(key);
           if (hit && Array.isArray(hit.items) && hit.items.length) {
-            setItems(hit.items);
+            setItems(anchorItems(hit.items, text));
             setModel(String(hit.model || ''));
             setError('');
             setBusy(false);
@@ -2088,12 +2274,15 @@
 
         // Host offsets are relative to the selection; shift them into chapter
         // coordinates exactly once, here.
-        const shift = (item) =>
-          Object.assign({}, item, {
+        const shift = (item) => {
+          const shifted = Object.assign({}, item, {
             start: Number(item.start) >= 0 ? selStart + Number(item.start) : -1,
             end: Number(item.end) >= 0 ? selStart + Number(item.end) : -1,
             variant: nextVariant,
           });
+          // R101 (B22): 偏移换成章节坐标的同时，把两侧原文也记下来。
+          return anchorItem(shifted, text);
+        };
 
         const before = text.slice(Math.max(0, selStart - 240), selStart);
         const after = text.slice(selEnd, selEnd + 240);
@@ -2188,6 +2377,7 @@
       variantRef.current = 1;
       setVariant(1);
       madeRef.current = {};
+      acceptingRef.current = {};
       run({});
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selStart, selEnd, chapterId]);
@@ -2213,14 +2403,23 @@
         // R76: after 替换 the original span no longer exists; point at the text
         // that replaced it instead of at whatever moved into those offsets.
         const appliedSpan = applied[item.id];
-        const s = appliedSpan ? appliedSpan.start : Number(item.start);
-        const e = appliedSpan ? appliedSpan.end : Number(item.end);
+        // R101 (B22): 没替换过就用“引文 + 左右文”重新定位，别信可能漂移的偏移。
+        const text = getText();
+        let at = appliedSpan || locateQuote(item, text);
+        // 同主面板：没有正文（编辑器未 hydrate）或没有引文时先用原偏移。
+        if (!at.found && Number(item.start) >= 0 && (!text || !String(item.quote || ''))) {
+          at = { start: Number(item.start), end: Number(item.end), found: true };
+        }
+        const s = at.start;
+        const e = at.end;
         if (s >= 0 && typeof api.setHighlights === 'function') {
           api.setHighlights([{ start: s, end: e, id: item.id, active: true }]);
+          if (typeof api.centerRange === 'function') api.centerRange(s, e);
+        } else if (String(item.quote || '') && typeof p.onToast === 'function') {
+          p.onToast(NW.t('原文已经改动，这一处暂时定位不到'), 'warn');
         }
-        if (s >= 0 && typeof api.centerRange === 'function') api.centerRange(s, e);
       },
-      [applied, p.editorApi],
+      [applied, getText, p.editorApi, p.onToast],
     );
 
     /**
@@ -2237,18 +2436,14 @@
         const revised = String(item.revised || '');
         if (!revised || typeof api.replaceRange !== 'function') return;
         const text = getText();
-        let s = Number(item.start);
-        let e = Number(item.end);
         const quote = String(item.quote || '');
-        if (!(s >= 0 && e > s && text.slice(s, e) === quote)) {
-          const at = quote ? text.indexOf(quote) : -1;
-          if (at < 0) {
-            if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
-            return;
-          }
-          s = at;
-          e = at + quote.length;
+        const at = locateQuote(item, text);
+        if (!at.found) {
+          if (typeof p.onToast === 'function') p.onToast(NW.t('原文已经改动，替换不了这一处'), 'warn');
+          return;
         }
+        const s = at.start;
+        const e = at.end;
         api.replaceRange(s, e, revised);
         setApplied((prev) =>
           Object.assign({}, prev, { [item.id]: { start: s, end: s + revised.length, before: quote, after: revised } }),
@@ -2322,6 +2517,17 @@
     const acceptItem = useCallback(
       async (item) => {
         if (!item || !chapterId || typeof p.onAccept !== 'function') return;
+        // R101 (A4): 同悬浮坞——写库期间锁住这张卡，失败/返回空行就回滚。
+        if (acceptingRef.current[item.id]) return;
+        acceptingRef.current[item.id] = true;
+        const fail = (message) => {
+          setDecided((prev) => {
+            const next = Object.assign({}, prev);
+            delete next[item.id];
+            return next;
+          });
+          if (typeof p.onToast === 'function') p.onToast(message, 'error');
+        };
         setDecided((prev) => Object.assign({}, prev, { [item.id]: 'accepted' }));
         setSavingId(item.id);
         try {
@@ -2339,18 +2545,17 @@
           });
           if (row && row.id) {
             madeRef.current = Object.assign({}, madeRef.current, { [item.id]: String(row.id) });
+          } else {
+            fail(NW.t('保存失败：这条建议没有写进数据库，请重试'));
           }
         } catch (err) {
-          setDecided((prev) => {
-            const next = Object.assign({}, prev);
-            delete next[item.id];
-            return next;
-          });
+          fail(NW.t('保存失败：{0}', errText(err, '章节可能已经切换')));
         } finally {
+          delete acceptingRef.current[item.id];
           setSavingId('');
         }
       },
-      [chapterId, p.onAccept],
+      [chapterId, p.onAccept, p.onToast],
     );
 
     const rejectItem = useCallback((item) => {
@@ -2573,4 +2778,6 @@
   NW.AdviceCard = AdviceCard;
   NW.AcceptedPanel = AcceptedPanel;
   NW.SelectionAdvice = SelectionAdvice;
+  // R101: 纯函数，供 scripts/verify-dialogs-audit.mjs 直接验证 B22 的定位规则。
+  NW.adviceAnchor = { ANCHOR_CTX, anchorQuote, anchorItem, anchorItems, locateQuote };
 })();

@@ -86,6 +86,14 @@
   .nw-btn:hover:not(:disabled),
   .nw-dock-btn:hover,.nw-journal-item:hover,
   .nw-choice:hover{transform:none !important;}
+  /* P2-4: 加载指示器靠持续旋转表达「还在跑」。和别的动效一起冻住，它就成了
+     一个静止的半圆，用户只会以为卡死了。保留旋转，只把节奏放慢。
+     锁屏的按钮在 45-dialogs-css 里叫 .nw-lock-go-spinner，不要写成猜的名字。 */
+  .nw-root .nw-spin,
+  .nw-lock-go-spinner{
+    animation-duration:1.6s !important;
+    animation-iteration-count:infinite !important;
+  }
 }
 `);
 })();

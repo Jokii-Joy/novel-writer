@@ -6,7 +6,7 @@
 
 **从第一句到投稿箱，一张纸就够了。**
 
-[![Version](https://img.shields.io/badge/version-1.9.0-8a6b48?style=flat-square)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.10.0-8a6b48?style=flat-square)](docs/CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-2f6d5f?style=flat-square)](LICENSE)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4d6bfe?style=flat-square)](https://github.com/deepseek-ai)
 [![Deps](https://img.shields.io/badge/runtime%20dependencies-0-2f6d5f?style=flat-square)](package.json)

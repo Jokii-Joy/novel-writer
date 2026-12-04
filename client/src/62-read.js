@@ -2344,11 +2344,24 @@
     });
     const [speakVoice, setSpeakVoice] = React.useState(() => String(readSpeakPref('voice') || ''));
     const speakRef = React.useRef({ gen: 0, list: [] });
+    // R239：语速换档的 30ms 重启计时器。用户在这 30ms 里按了停止/关了读页，
+    // 它不能再把朗读拉起来。
+    const restartTimerRef = React.useRef(0);
 
     // 关掉阅读页（Esc / 关闭按钮 / 换书）时一定把声音停掉：组件卸载后
     // speechSynthesis 仍然会把队列念完，那就会在写作页里突然有人开口。
     React.useEffect(() => () => {
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      // R239：先作废这一轮朗读，再停引擎。在线/自定义引擎的播放链
+      // （`onended → play(at+1)`）和预取都靠 gen 拦住；只 cancel() 停得掉
+      // 系统语音，却停不住复用的 Audio，关掉读页后它会一直念到书末。
+      speakRef.current.gen += 1;
+      speakRef.current.list = [];
+      if (restartTimerRef.current) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = 0;
+      }
+      dropAudio();
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -2413,6 +2426,12 @@
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
       speakRef.current.gen += 1;
       speakRef.current.list = [];
+      // 换档后 30ms 的自动重念也算「正在进行的朗读」：用户按停止时一并取消，
+      // 否则刚停下的声音会自己又响起来。
+      if (restartTimerRef.current) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = 0;
+      }
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -2436,6 +2455,19 @@
     }, []);
 
     /**
+     * R239：朗读的段落表只留一份。`startSpeakHere` / `restartAt` 用这张表
+     * 取下标，`speakFrom` / `speakRemote` 也从同一张表取段落——以前一边按
+     * 未过滤的段落列表算下标、另一边从过滤后的 `list` 取段落，单字段落被
+     * 跳过，换页或换语速时下标还会整体错位。只有空段落不念。
+     */
+    const speechParagraphs = React.useCallback(() => {
+      const flow = flowRef.current;
+      if (!flow) return [];
+      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
+      return all.filter((el) => String(el.textContent || '').trim().length > 0);
+    }, []);
+
+    /**
      * 在线 / 自定义引擎：一段一段问宿主要音频，播完再要下一段。
      *
      * 复用同一个 Audio 元素（不是每段 new 一个）：Chromium 只在用户点过之后
@@ -2445,8 +2477,7 @@
     const speakRemote = React.useCallback((startIndex) => {
       const flow = flowRef.current;
       if (!flow || !NW.io || !NW.io.tts) return;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
-      const list = all.filter((el) => String(el.textContent || '').trim().length > 1);
+      const list = speechParagraphs();
       if (!list.length) return;
 
       const gen = speakRef.current.gen + 1;
@@ -2486,6 +2517,9 @@
           })
           .then((payload) => audioBlob(payload));
         pending[at] = job;
+        // 预取失败要等真正播到那一段时才提示；这里先把 rejection 标记为
+        // 已处理，否则当前段还在播的时候控制台会先冒一条 unhandledrejection。
+        job.catch(() => {});
         return job;
       };
 
@@ -2532,7 +2566,7 @@
       };
 
       play(Math.max(0, Math.min(list.length - 1, startIndex)));
-    }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, stopSpeak]);
+    }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, speechParagraphs, stopSpeak]);
 
     // 句子在纸上换页时把纸翻过去：念到一半跳页很刺眼，所以只在「下一段不在
     // 当前这一页」时瞬移，和手动翻页走同一个落位函数（quietRef 会挡住回弹）。
@@ -2546,8 +2580,7 @@
       const flow = flowRef.current;
       // 没有引擎就静静地不开始：朗读是锦上添花，不该弹一个错误框打断阅读。
       if (!synth || !flow) return;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
-      const list = all.filter((el) => String(el.textContent || '').trim().length > 1);
+      const list = speechParagraphs();
       if (!list.length) return;
       const gen = speakRef.current.gen + 1;
       speakRef.current.gen = gen;
@@ -2614,7 +2647,13 @@
       };
 
       say(Math.max(0, Math.min(list.length - 1, startIndex)));
-    }, [markSpeaking, maxPage, scrollToPage, speakRate, speakRemote, speakVoice, step, stopSpeak]);
+    }, [markSpeaking, maxPage, scrollToPage, speakRate, speakRemote, speechParagraphs, speakVoice, step, stopSpeak]);
+
+    // R239：换档重念要等 30ms 让新语速/新音色先落到 state 上，但定时器里
+    // 抓到的还是换档前那一帧的 speakFrom（旧语速闭包）。这里每次渲染都把
+    // 最新的 speakFrom 放进 ref，定时器到点再取，重念和后续每一段才吃新值。
+    const speakFromRef = React.useRef(speakFrom);
+    speakFromRef.current = speakFrom;
 
     const startSpeakHere = React.useCallback(() => {
       if (speaking) {
@@ -2624,25 +2663,35 @@
       const flow = flowRef.current;
       if (!flow) return;
       const stepNow = step > 0 ? step : 1;
-      const all = Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p'));
+      const list = speechParagraphs();
+      if (!list.length) return;
       const now = pageRef.current;
-      // 从「当前这一页的第一段」念起，而不是从全书第一段。
-      let start = all.findIndex((el) => Math.max(0, Math.floor((el.offsetLeft || 0) / stepNow)) === now);
-      if (start < 0) start = Math.max(0, all.findIndex((el) => Math.floor((el.offsetLeft || 0) / stepNow) > now));
-      speakFrom(start < 0 ? 0 : start);
-    }, [speakFrom, speaking, step, stopSpeak]);
+      // 从「当前这一页的第一段」念起，而不是从全书第一段。`list` 与
+      // `speakFrom` 用的是同一张表，下标才对得上。
+      const pageOf = (el) => Math.max(0, Math.floor((el.offsetLeft || 0) / stepNow));
+      let start = list.findIndex((el) => pageOf(el) === now);
+      if (start < 0) {
+        const next = list.findIndex((el) => pageOf(el) > now);
+        start = next < 0 ? list.length - 1 : next;
+      }
+      speakFrom(start);
+    }, [speakFrom, speaking, speechParagraphs, step, stopSpeak]);
 
     /** 语速只对「下一段」生效，所以换档时把正在念的那一段重念一遍。 */
     const restartAt = React.useCallback(() => {
       const flow = flowRef.current;
       const cur = flow ? flow.querySelector('.nw-read-p.is-speaking') : null;
-      const all = flow ? Array.prototype.slice.call(flow.querySelectorAll('p.nw-read-p')) : [];
-      const at = cur ? all.indexOf(cur) : -1;
+      const list = speechParagraphs();
+      const at = cur ? list.indexOf(cur) : -1;
       stopSpeak();
       if (at >= 0) {
-        window.setTimeout(() => { speakFrom(at); }, 30);
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = 0;
+          // R239：取最新一帧的 speakFrom，重念和后续每一段才用上新语速/新音色。
+          speakFromRef.current(at);
+        }, 30);
       }
-    }, [speakFrom, stopSpeak]);
+    }, [speechParagraphs, stopSpeak]);
 
     const changeRate = React.useCallback((next) => {
       const value = Number(next);

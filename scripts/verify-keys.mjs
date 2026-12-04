@@ -144,7 +144,7 @@ check('Ctrl+S 是窗口级捕获监听，焦点不在纸面上也存得住', () 
   const fn = code.slice(code.indexOf('const onSaveShortcut'), code.indexOf('const onSaveShortcut') + 700);
   assert(/ctrlKey \|\| ev\.metaKey/.test(fn), '没有认 Ctrl / Cmd');
   assert(/toLowerCase\(\) !== 's'/.test(fn), '没有只认 s 键');
-  assert(/closest\('\.nw-modal-mask'\)/.test(fn), '没有让对话框先拿这个键');
+  assert(/inDialogShell\(ev\.target\)/.test(fn), '没有让对话框先拿这个键');
   assert(/flushNow\(\)/.test(fn), '没有真的保存');
   assert(/addEventListener\('keydown', onSaveShortcut, true\)/.test(code), '没有装上去');
   assert(/removeEventListener\('keydown', onSaveShortcut, true\)/.test(code), '卸载时没有摘掉');

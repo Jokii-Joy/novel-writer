@@ -13,6 +13,12 @@ param(
   # the process) so Add_Closing can flush the characters typed since the last
   # 280ms tick. Missing/empty means "no graceful close requested".
   [string]$StopFile = '',
+  # R239: 宿主进程号；宿主一消失，纸条自己关掉，不留在桌面上当孤儿。
+  [string]$OwnerPid = '',
+  # R239: 宿主下次启动会读的待恢复草稿路径（moyu-pending.json）。
+  [string]$PendingFile = '',
+  [string]$ChapterId = '',
+  [string]$NovelId = '',
   [switch]$SelfTest
 )
 
@@ -89,6 +95,16 @@ $script:hostWindow = [NwMoyuWin]::GetForegroundWindow()
 $script:hostPid = $hostPid
 $script:hostTucked = $false
 $script:stripHandle = [IntPtr]::Zero
+
+# R239: 宿主进程还在不在。空/非法值表示旧宿主没传（页面只更新了一半），
+# 这时不做孤儿检测，保持 R236 的行为。
+$script:ownerPid = 0
+$ownerParsed = 0
+if (-not [string]::IsNullOrWhiteSpace($OwnerPid)) {
+  if ([int]::TryParse($OwnerPid, [ref]$ownerParsed) -and $ownerParsed -gt 0) { $script:ownerPid = $ownerParsed }
+}
+$script:ownerStartAt = [DateTime]::UtcNow
+$script:orphanSaved = $false
 
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -230,6 +246,50 @@ $track.Add_Tick({
 })
 $track.Start()
 
+# R239: 宿主进程没了，纸条不能变成永远置顶的孤儿。插件宿主是纸条的父进程，
+# 宿主崩溃/被结束时 Windows 不会连带结束子进程；最后敲的字也只留在
+# %TEMP%/nw-moyu-*/out.txt，宿主重启后客户端再也找不到。每 500ms 查一次父
+# 进程，确认消失后先把草稿写进宿主的 pending 文件（客户端下次启动会恢复并
+# 写回章节），再走正常关闭流程（Add_Closing 仍会 flush 一次）。
+function Save-NwPendingDraft {
+  if ([string]::IsNullOrWhiteSpace($PendingFile) -or [string]::IsNullOrWhiteSpace($ChapterId)) { return }
+  try {
+    $now = [long][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $payload = [ordered]@{
+      text = [string]$box.Text
+      chapterId = $ChapterId
+      novelId = $NovelId
+      title = [string]$win.Title
+      at = $now
+      revision = $now
+    }
+    $dir = Split-Path -Parent $PendingFile
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    [IO.File]::WriteAllText($PendingFile, ($payload | ConvertTo-Json -Compress), $utf8)
+  } catch { }
+}
+
+if ($script:ownerPid -gt 0) {
+  $ownerWatch = New-Object System.Windows.Threading.DispatcherTimer
+  $ownerWatch.Interval = [TimeSpan]::FromMilliseconds(500)
+  $ownerWatch.Add_Tick({
+    try {
+      if ($null -ne (Get-Process -Id $script:ownerPid -ErrorAction SilentlyContinue)) { return }
+      # 启动瞬间宿主可能还在初始化：给 1.5s 宽限，别把自己关掉。
+      $age = ([DateTime]::UtcNow - $script:ownerStartAt).TotalMilliseconds
+      if ($age -lt 1500 -or $script:orphanSaved) { return }
+      $script:orphanSaved = $true
+      $ownerWatch.Stop()
+      Save-NwPendingDraft
+      $track.Stop()
+      $win.Close()
+    } catch { }
+  })
+  $ownerWatch.Start()
+}
+
 # R236: closing from the host must run Add_Closing (which flushes the TextBox).
 # Killing the process skipped it and lost however much had been typed since the
 # last 280ms tick. The host writes this sentinel, waits briefly, then falls back
@@ -251,6 +311,8 @@ if (-not [string]::IsNullOrWhiteSpace($StopFile)) {
 $win.Add_Closing({
   $track.Stop()
   & $save
+  # R239: 关窗就停掉孤儿检测，避免退出瞬间再触发一次回落写盘。
+  if ($null -ne $ownerWatch) { $ownerWatch.Stop() }
   # R223b: 关纸条只关纸条。用户的原话是「按 ESC 只让摸鱼框消失，不要弹出宿主窗口」，
   # 所以这里**不**还原宿主：它留在后台，等用户自己点托盘图标回来。
   # R228: 宿主现在用 SW_HIDE 藏到后台（不是最小化），任务栏不再留按钮。

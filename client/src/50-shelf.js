@@ -33,6 +33,39 @@
     return a != null && b != null && String(a) === String(b);
   }
 
+  /**
+   * 搜索匹配（纯函数）：标题命中排前、正文命中排后。
+   *
+   * B37: 搜索框的 Enter 以前读的是防抖 300ms 后的 `term`，刚敲完就回车会跳到
+   * 上一次的旧结果。抽成纯函数后，回车直接用 `rawQuery` 现算一遍。
+   */
+  function matchChapters(chapters, novels, query) {
+    const q = String(query == null ? '' : query).trim();
+    if (!q) return { lower: '', items: [], novelTitles: new Map() };
+    const lower = q.toLowerCase();
+    const titleHits = [];
+    const contentHits = [];
+    const novelTitles = new Map();
+    const list = Array.isArray(chapters) ? chapters : EMPTY;
+    const books = Array.isArray(novels) ? novels : EMPTY;
+    for (let i = 0; i < books.length; i += 1) {
+      if (books[i] && books[i].id != null) novelTitles.set(String(books[i].id), books[i].title || '');
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      if (titleHits.length + contentHits.length >= SEARCH_RESULT_LIMIT) break;
+      const ch = list[i];
+      if (!ch || ch.id == null) continue;
+      const title = typeof ch.title === 'string' ? ch.title : '';
+      if (title && title.toLowerCase().indexOf(lower) >= 0) {
+        titleHits.push(ch);
+        continue;
+      }
+      const content = typeof ch.content === 'string' ? ch.content : '';
+      if (content && content.toLowerCase().indexOf(lower) >= 0) contentHits.push(ch);
+    }
+    return { lower, items: titleHits.concat(contentHits), novelTitles };
+  }
+
   // ---------------------------------------------------------------- icons ---
   // R20: the private 16×16 copy of the icon table is gone. It was only ever a
   // fallback for a build without 42-icons.js (which the build order guarantees
@@ -398,15 +431,15 @@
                     api.cancelMenuOpen();
                     api.scheduleMenuClose();
                   },
-                  onFocus: (ev) => api.openMenuAt(ev.currentTarget, 'chapter', ch),
                   onBlur: (ev) => {
                     if (ev.currentTarget.contains(ev.relatedTarget)) return;
                     api.scheduleMenuClose();
                   },
                 },
                 makeIconBtn(icon('more', 15), tr('更多操作'), (ev) => {
-                  ev.stopPropagation();
-                  api.openMenuAt(ev.currentTarget.parentElement || ev.currentTarget, 'chapter', ch);
+                  // B36: onFocus 不再自动弹菜单（Tab 经过就展开太吵）；只有键盘
+                  // 激活（Enter/Space 触发的 click detail 为 0）才把焦点送进菜单。
+                  api.openMenu(ev, 'chapter', ch);
                 }),
               ),
             )
@@ -450,13 +483,17 @@
   });
 
   // ---------------------------------------------------------------- Shelf ---
+  // P2-11: 收起目录时 90-app 会把整列 Shelf 卸掉，搜索词、折叠分支和滚动位置
+  // 都跟着组件一起消失，再打开就像第一次进。缓存在模块级对象里：只活在当前
+  // 页面会话，不写盘，也不跨书串状态（id 变了自然不会命中）。
+  const shelfUiCache = { rawQuery: '', term: '', collapsed: new Set(), scrollTop: 0 };
   NW.Shelf = function Shelf(props) {
     const P = props || {};
     const showWords = !(P.settings && P.settings.showWordCount === false);
 
-    const [rawQuery, setRawQuery] = React.useState('');
-    const [term, setTerm] = React.useState('');
-    const [collapsedIds, setCollapsedIds] = React.useState(() => new Set());
+    const [rawQuery, setRawQuery] = React.useState(() => shelfUiCache.rawQuery);
+    const [term, setTerm] = React.useState(() => shelfUiCache.term);
+    const [collapsedIds, setCollapsedIds] = React.useState(() => new Set(shelfUiCache.collapsed));
     // 行内「更多操作」菜单：{kind:'novel'|'chapter', id, entity, x, y} 或 null。
     const [menu, setMenu] = React.useState(null);
     // R177: low-frequency shelf actions live behind one «更多» menu per bar.
@@ -510,6 +547,21 @@
       return () => clearTimeout(timer);
     }, [rawQuery]);
 
+    // P2-11: 把这三样留给下一次挂载。写回是同步的，不必等卸载。
+    React.useEffect(() => {
+      shelfUiCache.rawQuery = rawQuery;
+    }, [rawQuery]);
+    React.useEffect(() => {
+      shelfUiCache.term = term;
+    }, [term]);
+    React.useEffect(() => {
+      shelfUiCache.collapsed = new Set(collapsedIds);
+    }, [collapsedIds]);
+    React.useEffect(() => {
+      const scroller = scrollRef.current;
+      if (scroller && shelfUiCache.scrollTop) scroller.scrollTop = shelfUiCache.scrollTop;
+    }, []);
+
     React.useEffect(
       () => () => {
         if (menuCloseTimerRef.current) {
@@ -538,7 +590,12 @@
       const onKeyDown = (ev) => {
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         ev.stopPropagation();
+        const node = menuRef.current;
+        // 捕获阶段的 Esc 会先于菜单自己的 onKeyDown 跑，所以焦点归还要在
+        // 这里做；否则键盘用户按 Esc 后焦点掉回 <body>。
+        const inside = !!(node && node.contains(document.activeElement));
         setMenu(null);
+        if (inside) returnMenuFocus();
       };
       const onPointerDown = (ev) => {
         const node = menuRef.current;
@@ -559,11 +616,28 @@
       const onKeyDown = (ev) => {
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         ev.stopPropagation();
+        const node = toolMenuRef.current;
+        // P2-13: 键盘关菜单时焦点在菜单项上，卸掉后不能掉回 <body>。
+        const inside = node && node.contains(document.activeElement);
+        const wrap = node && node.parentElement;
         setToolMenu(null);
+        if (inside && wrap) {
+          const trigger = wrap.querySelector('button');
+          if (trigger) {
+            try {
+              trigger.focus();
+            } catch (err) {
+              /* ignore */
+            }
+          }
+        }
       };
       const onPointerDown = (ev) => {
         const node = toolMenuRef.current;
         if (node && ev.target && node.contains(ev.target)) return;
+        // P2-13: 触发器自己也算「里面」，否则 mousedown 先关、click 又开，
+        // 鼠标永远点不灭这扇菜单。
+        if (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('.nw-shelf-toolwrap')) return;
         setToolMenu(null);
       };
       document.addEventListener('keydown', onKeyDown, true);
@@ -639,31 +713,10 @@
     }, [P.chapters]);
 
     // 搜索：标题命中排前、正文命中排后，片段在渲染时截取。
-    const search = React.useMemo(() => {
-      if (!term) return null;
-      const list = Array.isArray(P.chapters) ? P.chapters : EMPTY;
-      const novels = Array.isArray(P.novels) ? P.novels : EMPTY;
-      const lower = term.toLowerCase();
-      const titleHits = [];
-      const contentHits = [];
-      const novelTitles = new Map();
-      for (let i = 0; i < novels.length; i += 1) {
-        if (novels[i] && novels[i].id != null) novelTitles.set(String(novels[i].id), novels[i].title || '');
-      }
-      for (let i = 0; i < list.length; i += 1) {
-        if (titleHits.length + contentHits.length >= SEARCH_RESULT_LIMIT) break;
-        const ch = list[i];
-        if (!ch || ch.id == null) continue;
-        const title = typeof ch.title === 'string' ? ch.title : '';
-        if (title && title.toLowerCase().indexOf(lower) >= 0) {
-          titleHits.push(ch);
-          continue;
-        }
-        const content = typeof ch.content === 'string' ? ch.content : '';
-        if (content && content.toLowerCase().indexOf(lower) >= 0) contentHits.push(ch);
-      }
-      return { lower, items: titleHits.concat(contentHits), novelTitles };
-    }, [P.chapters, P.novels, term]);
+    const search = React.useMemo(
+      () => (term ? matchChapters(P.chapters, P.novels, term) : null),
+      [P.chapters, P.novels, term],
+    );
 
     const novels = Array.isArray(P.novels) ? P.novels : EMPTY;
     const activeNovelId = P.activeNovelId == null ? null : P.activeNovelId;
@@ -778,6 +831,8 @@
 
     const menuAnchorRef = React.useRef(null);
     const menuWasOpenRef = React.useRef(false);
+    // P2-13: 键盘激活「更多操作」时，菜单展开后要把焦点送进第一项。
+    const toolMenuKeyRef = React.useRef(false);
 
     /** R210: 把焦点还给打开菜单的那个「⋯」。 */
     const returnMenuFocus = () => {
@@ -843,6 +898,27 @@
       menuKeyNav(ev, toolMenuRef.current, () => setToolMenu(null));
     };
 
+    /** P2-13: 再点一次收起（以前只会 setToolMenu(where)，关不掉）；键盘激活时
+     *  菜单展开后把焦点送到第一项，否则方向键落在「⋯」按钮上什么也不做。 */
+    const toggleToolMenu = (where) => (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      toolMenuKeyRef.current = !!(ev && ev.detail === 0);
+      setToolMenu((cur) => (cur === where ? null : where));
+    };
+
+    React.useEffect(() => {
+      if (!toolMenu || !toolMenuKeyRef.current) return;
+      toolMenuKeyRef.current = false;
+      const node = toolMenuRef.current;
+      const first = node && node.querySelector('[role="menuitem"]');
+      if (!first) return;
+      try {
+        first.focus();
+      } catch (err) {
+        /* 菜单可能已经卸掉 */
+      }
+    }, [toolMenu]);
+
     React.useEffect(() => {
       if (!menu) {
         menuWasOpenRef.current = false;
@@ -869,7 +945,15 @@
       const hostRect = rectOf(shelfRef.current);
       const rect = anchor ? rectOf(anchor) : null;
       const menuW = 184;
-      const menuH = 136;
+      // B35: 高度以前写死 136px，可章节菜单最多会渲染 6 项（读这一章 / 新建子章节 /
+      // 导出 / 重命名 / 章节信息 / 删除），实际约 236px，翻上去时被裁掉半截。
+      // 菜单行高 36 + 间隔 2，加上 4px 内边距与 2px 边框 —— 按真实项数算。
+      const childCount =
+        kind === 'chapter'
+          ? (index.byParent.get(bucketKey(entity.novelId, entity.id)) || EMPTY).length
+          : 0;
+      const itemCount = kind === 'chapter' ? (childCount > 0 ? 6 : 5) : 4;
+      const menuH = 8 + 38 * itemCount;
       let x = 8;
       let y = 8;
       if (rect && hostRect) {
@@ -1217,7 +1301,10 @@
           return;
         }
         if (ev.key !== 'Enter') return;
-        const hits = (search && search.items) || [];
+        // B37: `term` 是防抖 300ms 后的值。刚敲完就回车，命中的是上一次查询的
+        // 旧结果（甚至把用户带到无关章节）。回车按输入框里的原文现算。
+        const typed = String(rawQuery == null ? '' : rawQuery).trim();
+        const hits = typed ? matchChapters(P.chapters, P.novels, typed).items : [];
         if (hits.length === 0) return;
         ev.preventDefault();
         openChapter(hits[0]);
@@ -1278,9 +1365,13 @@
           className: 'nw-shelf-novel' + (isActive ? ' is-active' : ''),
           'data-menu-open':
             menu && menu.kind === 'novel' && sameId(menu.id, n.id) ? '1' : '0',
-          role: 'button',
+          // P2-3: 这张卡里有 + / 重命名 / 删除 / ⋯ 四个真按钮，容器再声明
+          // role="button" 会被读屏压平成一个按钮，还带一个假的 aria-pressed。
+          // 改成带名字的可聚焦分组：回车/空格仍能打开，内部按钮语义保留。
+          role: 'group',
           tabIndex: 0,
-          'aria-pressed': isActive ? 'true' : 'false',
+          'aria-current': isActive ? 'true' : undefined,
+          'aria-label': n.title || tr('无标题'),
           title: n.title || tr('无标题'),
           onClick: open,
           onKeyDown: (ev) => {
@@ -1326,15 +1417,14 @@
                 api.cancelMenuOpen();
                 api.scheduleMenuClose();
               },
-              onFocus: (ev) => api.openMenuAt(ev.currentTarget, 'novel', n),
               onBlur: (ev) => {
                 if (ev.currentTarget.contains(ev.relatedTarget)) return;
                 api.scheduleMenuClose();
               },
             },
             makeIconBtn(icon('more', 15), tr('更多操作'), (ev) => {
-              ev.stopPropagation();
-              api.openMenuAt(ev.currentTarget.parentElement || ev.currentTarget, 'novel', n);
+              // B36: 同上，键盘激活才把焦点送进菜单。
+              api.openMenu(ev, 'novel', n);
             }),
           ),
         ),
@@ -1720,7 +1810,9 @@
           'pencil',
           tr('重命名'),
           () => {
-            if (typeof P.onRename === 'function') P.onRename(menu.kind, menu.id, title);
+            // P2-12: 以前预填的是占位文案「无标题」，用户不改名直接确认就真的
+            // 把章节叫「无标题」。把真实标题（可能为空）交给对话框，占位交给它自己。
+            if (typeof P.onRename === 'function') P.onRename(menu.kind, menu.id, entity.title || '');
           },
           false,
         ),
@@ -1810,7 +1902,6 @@
                 className: 'nw-shelf-toolwrap',
                 onMouseEnter: () => setToolMenu('top'),
                 onMouseLeave: () => setToolMenu((cur) => (cur === 'top' ? null : cur)),
-                onFocus: () => setToolMenu('top'),
                 onBlur: (ev) => {
                   if (ev.currentTarget.contains(ev.relatedTarget)) return;
                   setToolMenu((cur) => (cur === 'top' ? null : cur));
@@ -1825,10 +1916,7 @@
                   'aria-label': tr('更多操作'),
                   'aria-haspopup': 'menu',
                   'aria-expanded': toolMenu === 'top' ? 'true' : 'false',
-                  onClick: (ev) => {
-                    ev.stopPropagation();
-                    setToolMenu('top');
-                  },
+                  onClick: (ev) => toggleToolMenu('top')(ev),
                 },
                 icon('more', 15),
               ),
@@ -1862,6 +1950,9 @@
         {
           ref: scrollRef,
           className: 'nw-shelf-scroll',
+          onScroll: (ev) => {
+            shelfUiCache.scrollTop = ev.currentTarget.scrollTop;
+          },
           onDragLeave: (ev) => {
             const next = ev.relatedTarget;
             if (next && ev.currentTarget && ev.currentTarget.contains(next)) return;
@@ -1895,7 +1986,6 @@
               className: 'nw-shelf-toolwrap',
               onMouseEnter: () => setToolMenu('foot'),
               onMouseLeave: () => setToolMenu((cur) => (cur === 'foot' ? null : cur)),
-              onFocus: () => setToolMenu('foot'),
               onBlur: (ev) => {
                 if (ev.currentTarget.contains(ev.relatedTarget)) return;
                 setToolMenu((cur) => (cur === 'foot' ? null : cur));
@@ -1910,10 +2000,7 @@
                 'aria-label': tr('更多操作'),
                 'aria-haspopup': 'menu',
                 'aria-expanded': toolMenu === 'foot' ? 'true' : 'false',
-                onClick: (ev) => {
-                  ev.stopPropagation();
-                  setToolMenu('foot');
-                },
+                onClick: (ev) => toggleToolMenu('foot')(ev),
               },
               icon('more', 18),
             ),
@@ -2384,6 +2471,12 @@
 .nw-shelf-novel:hover .nw-shelf-novel-title,
 .nw-shelf-novel:focus-within .nw-shelf-novel-title,
 .nw-shelf-novel[data-menu-open="1"] .nw-shelf-novel-title{padding-right:var(--nw-sp-6);}
+/* B39: 触屏没有 hover，靠 :hover 才出现的动作条等于永远不出现。触屏上直接
+   常显，并把标题右内边距留足，避免书名被按钮压住。 */
+@media (hover: none){
+  .nw-shelf-novel .nw-row-actions{opacity:1;pointer-events:auto;}
+  .nw-shelf-novel .nw-shelf-novel-title{padding-right:var(--nw-sp-6);}
+}
 
 /* --------------------------------------------------- 「⋯」动作菜单 ---- */
 /* 绝对定位在 .nw-shelf 内（侧栏 overflow:hidden 会裁切，所以 JS 已把

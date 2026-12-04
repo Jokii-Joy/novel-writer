@@ -251,6 +251,9 @@
 }
 
 @media (prefers-reduced-motion: reduce){
+  /* 根节点自己的背景/墨色过渡不在这条 * 选择器的覆盖范围里，主题慢速过渡
+     （data-theme-slow）因此会在减弱动效时仍然拖 1.2 秒。把根节点也列进来。 */
+  .nw-root,
   .nw-root *,.nw-root *::before,.nw-root *::after{
     animation-duration:.001ms !important;animation-iteration-count:1 !important;
     transition-duration:.001ms !important;scroll-behavior:auto !important;
@@ -311,6 +314,11 @@
       role: 'separator',
       'aria-orientation': 'vertical',
       'aria-label': '调整目录宽度',
+      // P2-6: 可聚焦的 separator 必须报出当前值，否则读屏只知道「分隔条」。
+      // auto 模式（props.width 为空）报重置宽度，和第一次按方向键的起点一致。
+      'aria-valuemin': min,
+      'aria-valuemax': max,
+      'aria-valuenow': Math.max(min, Math.min(max, Number(props.width) || props.resetWidth || 272)),
       'data-drag': dragging ? '1' : '0',
       tabIndex: 0,
       title: '拖拽调整目录宽度（双击重置）',
@@ -320,8 +328,17 @@
       },
       onDoubleClick: () => onWidth(props.resetWidth ?? 272),
       onKeyDown: (ev) => {
-        if (ev.key === 'ArrowLeft') onWidth(Math.max(min, (props.width ?? 272) - 16));
-        if (ev.key === 'ArrowRight') onWidth(Math.min(max, (props.width ?? 272) + 16));
+        // P2-6: auto 模式没有 props.width，以前键盘起点和 aria-valuenow 不一致，
+        // 第一次按方向键会跳一下；现在两边都从同一个数起算。
+        const base = Math.max(min, Math.min(max, Number(props.width) || props.resetWidth || 272));
+        if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          onWidth(Math.max(min, base - 16));
+        }
+        if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          onWidth(Math.min(max, base + 16));
+        }
       },
     });
   };

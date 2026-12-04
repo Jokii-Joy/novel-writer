@@ -43,24 +43,69 @@
     return body;
   }
 
+  /** The abort error every caller checks with `err.code === 'aborted'`. */
+  function abortedError(message) {
+    const err = new Error(message || '已取消');
+    err.code = 'aborted';
+    return err;
+  }
+
   /**
    * One request. `options.timeoutMs` guards against a hung host (R81): the old
    * code had no deadline at all, so a stuck mirror/AI call left the button
    * spinning forever and the promise never settled. AI calls pass a much larger
    * budget than ordinary settings/library calls.
+   *
+   * B21: `options.signal` is the caller's own AbortSignal (the option name the
+   * advice panel passes down as `input.signal`). It is composed with the timeout
+   * controller so "the panel closed" and "the host hung" both settle the call,
+   * and an external abort always rejects with `code:'aborted'` — never a raw
+   * DOMException the UI would report as a model failure.
    */
   function api(method, payload, options) {
     const name = String(method == null ? '' : method).trim();
     if (!name) return Promise.reject(new Error('缺少接口方法名'));
     const opts = options && typeof options === 'object' ? options : {};
     const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : API_TIMEOUT_MS;
-    const controller = typeof AbortController === 'function' && timeoutMs > 0 ? new AbortController() : null;
+    const external = opts.signal && typeof opts.signal === 'object' ? opts.signal : null;
+    const controller =
+      typeof AbortController === 'function' && (timeoutMs > 0 || external) ? new AbortController() : null;
+    const abortNow = () => {
+      if (!controller) return;
+      try {
+        if (!controller.signal.aborted) controller.abort();
+      } catch (err) {
+        /* nothing else to do */
+      }
+    };
+    const onExternalAbort = () => abortNow();
     let timer = 0;
-    if (controller) timer = setTimeout(() => controller.abort(), timeoutMs);
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+      if (external) {
+        if (external.aborted) abortNow();
+        else if (typeof external.addEventListener === 'function') {
+          try {
+            external.addEventListener('abort', onExternalAbort, { once: true });
+          } catch (err) {
+            /* older WebViews */
+          }
+        }
+      }
+    }
     const clear = () => {
       if (timer) clearTimeout(timer);
       timer = 0;
+      if (external && typeof external.removeEventListener === 'function') {
+        try {
+          external.removeEventListener('abort', onExternalAbort);
+        } catch (err) {
+          /* ignore */
+        }
+      }
     };
+    const isAborted = () => (controller && controller.signal.aborted) || !!(external && external.aborted);
+    if (!controller && external && external.aborted) return Promise.reject(abortedError());
     const url = apiUrl(name);
     let response;
     try {
@@ -69,10 +114,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload === undefined ? {} : payload),
         credentials: 'same-origin',
-        ...(controller ? { signal: controller.signal } : {}),
+        ...(controller ? { signal: controller.signal } : external ? { signal: external } : {}),
       });
     } catch (err) {
       clear();
+      if (isAborted()) return Promise.reject(abortedError());
       return Promise.reject(new Error('网络请求失败：' + (err && err.message ? err.message : String(err))));
     }
     return Promise.resolve(response)
@@ -92,11 +138,7 @@
       .catch((err) => {
         // An abort is indistinguishable from "host hung" for the caller; expose
         // the code so the AI fallback can stop instead of walking the list.
-        if (controller && controller.signal.aborted) {
-          const aborted = new Error('请求超时或已取消');
-          aborted.code = 'aborted';
-          throw aborted;
-        }
+        if (isAborted()) throw abortedError();
         throw err instanceof Error ? err : new Error('请求失败');
       })
       .finally(clear);
@@ -136,25 +178,93 @@
     return out;
   }
 
-  function readFileText(file) {
+  /** Reads raw bytes; accepts File/Blob with arrayBuffer() or falls back to FileReader. */
+  function readFileBytes(file) {
     return new Promise((resolve, reject) => {
       if (!file) {
         reject(new Error('没有选中文件'));
         return;
       }
-      if (typeof file.text === 'function') {
-        Promise.resolve(file.text()).then(resolve, reject);
+      if (typeof file.arrayBuffer === 'function') {
+        Promise.resolve(file.arrayBuffer()).then((buffer) => resolve(new Uint8Array(buffer)), reject);
         return;
       }
       try {
         const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onload = () => {
+          const buffer = reader.result;
+          resolve(buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : new Uint8Array(0));
+        };
         reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
-        reader.readAsText(file, 'utf-8');
+        reader.readAsArrayBuffer(file);
       } catch (err) {
         reject(err instanceof Error ? err : new Error('读取文件失败'));
       }
     });
+  }
+
+  /** Fraction of U+FFFD replacement characters; a mostly-replaced text is garbage. */
+  function replacementRatio(text) {
+    if (!text) return 0;
+    let bad = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 0xfffd) bad += 1;
+    }
+    return bad / text.length;
+  }
+
+  const MAX_REPLACEMENT_RATIO = 0.05;
+
+  /**
+   * A7: decode text as UTF-8 first, then GBK/GB18030.
+   *
+   * TXT/MD novels written on Chinese Windows are usually GBK. `file.text()` and
+   * `readAsText(file,'utf-8')` turn every Chinese byte into U+FFFD, and that
+   * garbage used to be imported and written to IndexedDB. Strict UTF-8 tells
+   * "this really is UTF-8" from "this is some other encoding" without guessing;
+   * GB18030 is a superset of GBK/GB2312 and also contains the common characters.
+   */
+  function decodeFileText(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    const decode = (label, fatal) => new TextDecoder(label, { fatal: !!fatal }).decode(u8);
+    let text = '';
+    let encoding = 'utf-8';
+    try {
+      text = decode('utf-8', true);
+    } catch (err) {
+      encoding = 'gb18030';
+      try {
+        text = decode('gb18030', true);
+      } catch (err2) {
+        throw new Error('无法识别文件编码（既不是 UTF-8 也不是 GBK/GB18030），请另存为 UTF-8 后重试');
+      }
+    }
+    if (replacementRatio(text) > MAX_REPLACEMENT_RATIO) {
+      // The decoder claimed success but produced mostly U+FFFD: try the other
+      // family and keep the cleaner one; refuse when neither is readable.
+      const altEncoding = encoding === 'utf-8' ? 'gb18030' : 'utf-8';
+      let alt = '';
+      try {
+        alt = decode(altEncoding, true);
+      } catch (err) {
+        alt = '';
+      }
+      if (alt && replacementRatio(alt) < replacementRatio(text)) {
+        text = alt;
+        encoding = altEncoding;
+      }
+      if (replacementRatio(text) > MAX_REPLACEMENT_RATIO) {
+        throw new Error('文件编码无法识别（UTF-8/GBK 解码结果大部分是乱码），请另存为 UTF-8 后重试');
+      }
+    }
+    // TextDecoder strips the usual UTF-8 BOM, but keep a manual guard for
+    // decoders/labels that do not.
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    return text;
+  }
+
+  function readFileText(file) {
+    return readFileBytes(file).then(decodeFileText);
   }
 
   function readFileBase64(file) {
@@ -496,6 +606,8 @@
       onRetry: body.onRetry,
     });
     if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // Cancelling is the writer's own action — never pop the model picker for it.
+    if (result.error && result.error.code === 'aborted') throw result.error;
     const picked = await askModelForRetry({
       kind: 'revise',
       label: 'AI建议',
@@ -530,6 +642,8 @@
       onRetry: body.onRetry,
     });
     if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // Cancelling is the writer's own action — never pop the model picker for it.
+    if (result.error && result.error.code === 'aborted') throw result.error;
     const picked = await askModelForRetry({
       kind: 'revise',
       label: '选中改写',
@@ -987,7 +1101,12 @@
     if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
     else if (body.focus) payload.focus = String(body.focus);
     if (body.note) payload.note = String(body.note);
-    return api('revise', payload, { timeoutMs: AI_TIMEOUT_MS });
+    // B21: optional cancellation — `input.signal` (AbortSignal). The advice
+    // panel owns it and aborts when it closes; the rejection carries
+    // `code:'aborted'` so no failover prompt reopens the panel.
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('revise', payload, requestOptions);
   }
 
   /**
@@ -1009,7 +1128,110 @@
     // R76: 「再改一版」 — the version the writer just read, so the model can be
     // told to come back with something different.
     if (body.previous) payload.previous = String(body.previous);
-    return api('revise.selection', payload, { timeoutMs: AI_TIMEOUT_MS });
+    // B21: same `input.signal` contract as `revise` — see the note there.
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('revise.selection', payload, requestOptions);
+  }
+
+  // -------------------------------- streaming --------------------------------
+  //
+  // P2-14: both NDJSON surfaces used to own a bare read loop. On an abort (the
+  // panel closed, or 「再改一版」 started a newer request) `reader.read()` rejected
+  // with a bare DOMException that had no `code`, the reader was never canceled,
+  // and a host that stopped sending mid-stream left the promise pending forever.
+  // One helper now owns the loop: normalize abort errors, cancel the reader in
+  // `finally`, and bound both the idle gap and the total time.
+
+  const STREAM_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+
+  function streamTimeoutError() {
+    const err = new Error('读取 AI 响应超时，请重试');
+    err.code = 'stream-timeout';
+    return err;
+  }
+
+  function isAbortLike(err) {
+    if (!err) return false;
+    if (err.name === 'AbortError') return true;
+    const code = err.code || (err.cause && err.cause.code);
+    return code === 'ABORT_ERR' || code === 20;
+  }
+
+  /** One `reader.read()` bounded by the idle timeout; abort/limit become coded errors. */
+  async function readStreamChunk(reader, signal) {
+    if (signal && signal.aborted) throw abortedError();
+    let timer = 0;
+    const idle = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(streamTimeoutError()), STREAM_IDLE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([reader.read(), idle]);
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Consumes an NDJSON body through `handleLine`, then always releases the reader.
+   *
+   * The total budget is the same `AI_TIMEOUT_MS` the unary AI route uses, so a
+   * host that keeps the socket alive but never finishes cannot hold the panel.
+   */
+  async function consumeStream(response, handleLine, signal) {
+    const deadline = Date.now() + AI_TIMEOUT_MS;
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for (;;) {
+          if (signal && signal.aborted) throw abortedError();
+          if (Date.now() >= deadline) throw streamTimeoutError();
+          // eslint-disable-next-line no-await-in-loop
+          const step = await readStreamChunk(reader, signal);
+          if (step.done) break;
+          buffer += decoder.decode(step.value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl >= 0) {
+            handleLine(buffer.slice(0, nl));
+            buffer = buffer.slice(nl + 1);
+            nl = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        handleLine(buffer);
+      } finally {
+        try {
+          await reader.cancel();
+        } catch (err) {
+          /* the stream may already be closed */
+        }
+      }
+      return;
+    }
+    let text;
+    try {
+      text = await response.text();
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    }
+    if (signal && signal.aborted) throw abortedError();
+    String(text).split('\n').forEach(handleLine);
+  }
+
+  /** `response.text()` for the unary fallback, with abort normalized the same way. */
+  async function readBodyText(response, signal) {
+    try {
+      return await response.text();
+    } catch (err) {
+      if (isAbortLike(err) || (signal && signal.aborted)) throw abortedError();
+      throw err;
+    }
   }
 
   /**
@@ -1063,7 +1285,7 @@
       (response.headers && typeof response.headers.get === 'function' && response.headers.get('content-type')) || '',
     ).toLowerCase();
     if (contentType.indexOf('ndjson') < 0 && contentType.indexOf('application/json') >= 0) {
-      const raw = await response.text();
+      const raw = await readBodyText(response, signal);
       let envelope = null;
       try {
         envelope = JSON.parse(raw);
@@ -1127,27 +1349,11 @@
       }
     };
 
-    if (response.body && typeof response.body.getReader === 'function') {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        // eslint-disable-next-line no-await-in-loop
-        const step = await reader.read();
-        if (step.done) break;
-        buffer += decoder.decode(step.value, { stream: true });
-        let nl = buffer.indexOf('\n');
-        while (nl >= 0) {
-          handleLine(buffer.slice(0, nl));
-          buffer = buffer.slice(nl + 1);
-          nl = buffer.indexOf('\n');
-        }
-      }
-      handleLine(buffer);
-    } else {
-      const text = await response.text();
-      String(text).split('\n').forEach(handleLine);
-    }
+    // P2-14: one loop for both surfaces — abort normalization, reader cancel in
+    // `finally`, idle/total timeout. It throws before we look at `failure`, so a
+    // cancelled run is reported as cancelled instead of "no suggestions".
+    await consumeStream(response, handleLine, signal);
+    if (signal && signal.aborted) throw abortedError();
 
     if (failure && suggestions.length === 0) throw failure;
     // R99: same two fallbacks as reviseStream. Without them an empty answer or
@@ -1214,7 +1420,7 @@
       (response.headers && typeof response.headers.get === 'function' && response.headers.get('content-type')) || '',
     ).toLowerCase();
     if (contentType.indexOf('ndjson') < 0 && contentType.indexOf('application/json') >= 0) {
-      const raw = await response.text();
+      const raw = await readBodyText(response, signal);
       let envelope = null;
       try {
         envelope = JSON.parse(raw);
@@ -1278,27 +1484,9 @@
       }
     };
 
-    if (response.body && typeof response.body.getReader === 'function') {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        // eslint-disable-next-line no-await-in-loop
-        const step = await reader.read();
-        if (step.done) break;
-        buffer += decoder.decode(step.value, { stream: true });
-        let nl = buffer.indexOf('\n');
-        while (nl >= 0) {
-          handleLine(buffer.slice(0, nl));
-          buffer = buffer.slice(nl + 1);
-          nl = buffer.indexOf('\n');
-        }
-      }
-      handleLine(buffer);
-    } else {
-      const text = await response.text();
-      String(text).split('\n').forEach(handleLine);
-    }
+    // P2-14: the same guarded loop as `reviseSelectionStream`.
+    await consumeStream(response, handleLine, signal);
+    if (signal && signal.aborted) throw abortedError();
 
     // Partial suggestions are still useful; only a stream that produced nothing
     // counts as a failure, which is what lets the panel fall back cleanly.

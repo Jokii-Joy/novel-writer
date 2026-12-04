@@ -267,6 +267,12 @@
   }
   NW.useModalEscape = useEscapeOwner;
 
+  // ---- R229/B49: one Tab trap owns the page -------------------------------
+  // 每个对话框都往 window 上挂 Tab 捕获。上层对话框打开时，下层还没卸掉，
+  // 两个陷阱同时抢 Tab：下层按自己的焦点环把焦点拽回自己框里，用户在上层
+  // 怎么按都不动。和 Esc 一样维护一个所有者栈，只有最上层处理 Tab。
+  const focusStack = [];
+
   // ---- R210: 键盘进得去、出得来 -------------------------------------------
   // 以前对话框只是「画在屏幕上」：打开后焦点还留在身后的纸面上，Tab 会一路
   // 走进被蒙住的背景控件，关掉之后焦点掉回 <body>，键盘用户得从页面开头重新
@@ -321,6 +327,8 @@
     React.useEffect(() => {
       const prev = document.activeElement;
       const back = prev && prev !== document.body ? prev : null;
+      const id = {};
+      focusStack.push(id);
       const box = boxRef.current;
       const first = box ? firstStopIn(box) : null;
       try {
@@ -333,6 +341,7 @@
         /* 焦点拿不到也不能让对话框开不出来 */
       }
       const onKey = (ev) => {
+        if (focusStack[focusStack.length - 1] !== id) return;
         if (ev.key !== 'Tab' || !boxRef.current) return;
         const list = focusablesIn(boxRef.current);
         if (!list.length) {
@@ -352,6 +361,12 @@
       window.addEventListener('keydown', onKey, true);
       return () => {
         window.removeEventListener('keydown', onKey, true);
+        const wasTop = focusStack[focusStack.length - 1] === id;
+        const at = focusStack.lastIndexOf(id);
+        if (at >= 0) focusStack.splice(at, 1);
+        // 只有关闭的时候还在最上层，才把焦点还给打开它的控件；下层随整棵树
+        // 一起卸掉时乱还焦点会把焦点丢到仍然开着的对话框外面。
+        if (!wasTop) return;
         if (back && back.isConnected && typeof back.focus === 'function') {
           try {
             back.focus();
@@ -392,7 +407,9 @@
           'div',
           { className: 'nw-modal-head' },
           h('h2', null, p.title),
-          h(IconBtn, { label: '✕', title: NW.t('关闭'), onClick: p.onClose }),
+          // P2-15: IconBtn 是位置参数组件（label,title,onClick），h() 会把一个
+          // props 对象当成第一个参数传进去——图标变成对象、onClick 丢失。
+          IconBtn('✕', NW.t('关闭'), p.onClose),
         ),
         h('div', { className: 'nw-modal-body' }, p.children),
         p.footer ? h('div', { className: 'nw-modal-foot' }, p.footer) : null,

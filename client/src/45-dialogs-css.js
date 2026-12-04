@@ -256,9 +256,10 @@
   font-family:var(--nw-ui-font);font-size:15px;letter-spacing:.24em;outline:none;
   transition:border-color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
 }
-.nw-lock-input::placeholder{letter-spacing:.08em;color:var(--nw-fg-soft);opacity:.72;}
+.nw-lock-input::placeholder{letter-spacing:.08em;color:color-mix(in srgb,var(--nw-fg) 38%,var(--nw-fg-soft));opacity:1;}
 .nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}
-.nw-lock-input:focus-visible{outline:none;}
+/* P2-5: 键盘用户仍要看得见焦点；鼠标点进来保持原来的下划线样式。 */
+.nw-lock-input:focus-visible{outline:2px solid var(--nw-brand);outline-offset:3px;border-bottom-color:var(--nw-brand);}
 .nw-lock-input.is-error{border-bottom-color:var(--nw-danger);}
 .nw-lock-input:disabled{opacity:.6;}
 .nw-lock-go{

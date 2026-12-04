@@ -217,7 +217,8 @@ check('Esc 先收目录，不关整本书', () => {
   assert(at >= 0, '找不到阅读页的 Esc 总入口');
   const body = code.slice(at, at + 520);
   assert(/if \(tocOpen\) \{[\s\S]{0,80}setTocOpen\(false\);[\s\S]{0,40}return;/.test(body), '目录没有先于整本书处理 Escape');
-  assert(!/const onKey = \(ev\) => \{\s*if \(ev\.key !== 'Escape'\) return;/.test(code), '旧的目录 Esc 监听还在');
+  // Scoped to the reader: another dialog may legitimately own its own Esc key.
+  assert(!/const onKey = \(ev\) => \{\s*if \(ev\.key !== 'Escape'\) return;[\s\S]{0,200}setTocOpen\(false\)/.test(code), '旧的目录 Esc 监听还在');
 });
 
 check('翻页时把「章 + 第几个字」报上去', () => {

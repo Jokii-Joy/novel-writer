@@ -157,38 +157,92 @@
   }
 
   /**
-   * The JSON form. Fences are stripped, then the first array (or an object
-   * with `suggestions`) is parsed. A chapter's quotes can contain `]`, so the
-   * slice is taken greedily to the last bracket; a malformed paste falls back
-   * to the labelled parser instead of failing the import.
+   * R101 (B26): 从 `start` 处的 `[` 或 `{` 找到配对的右括号。
+   *
+   * 不能再用 lastIndexOf：粘贴内容末尾常带 `[1]` 这类脚注，最后一个 `]` 就
+   * 跑到脚注上去了；引文本身也可能含 `]`。逐字符数括号，字符串里的括号和
+   * 转义引号一律不算数。
+   */
+  function findBalancedEnd(text, start) {
+    const open = text.charAt(start);
+    const close = open === '{' ? '}' : ']';
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text.charAt(i);
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === open) {
+        depth += 1;
+      } else if (ch === close) {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 逐个括号块尝试解析；坏掉的一块跳过，后面的块继续。 */
+  function jsonBlocks(text, open) {
+    const out = [];
+    let i = 0;
+    while (i < text.length) {
+      i = text.indexOf(open, i);
+      if (i < 0) break;
+      const end = findBalancedEnd(text, i);
+      // 括号没配平就跳过这个起点，继续找后面的块；直接 break 会让一个坏
+      // `[` 把整段粘贴里后面能用的 JSON 一起吞掉。
+      if (end < 0) {
+        i += 1;
+        continue;
+      }
+      try {
+        out.push(JSON.parse(text.slice(i, end + 1)));
+      } catch (err) {
+        // 这一段不是合法 JSON：从下一个字符继续找，别让一块坏文本拖垮整次导入。
+      }
+      i = end + 1;
+    }
+    return out;
+  }
+
+  /**
+   * The JSON form. Fences are stripped, then every balanced array/object block
+   * is tried on its own. The array with the most object entries wins (a trailing
+   * `[1]` footnote loses); `{suggestions:[…]}` is accepted too. A malformed
+   * paste still falls back to the labelled parser.
    */
   function parseJson(raw) {
     let text = raw.trim();
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     if (!text) return null;
-    const attempt = (value) => {
-      try {
-        return JSON.parse(value);
-      } catch (err) {
-        return null;
+    const arrays = jsonBlocks(text, '[').filter(Array.isArray);
+    let best = null;
+    let bestCount = -1;
+    arrays.forEach((list) => {
+      const entries = list.filter((entry) => entry && typeof entry === 'object');
+      if (entries.length > bestCount) {
+        best = entries;
+        bestCount = entries.length;
       }
-    };
-    let data = null;
-    const arrayStart = text.indexOf('[');
-    const arrayEnd = text.lastIndexOf(']');
-    if (arrayStart >= 0 && arrayEnd > arrayStart) {
-      data = attempt(text.slice(arrayStart, arrayEnd + 1));
+    });
+    if (best && best.length) return best;
+    const objects = jsonBlocks(text, '{').filter((value) => value && typeof value === 'object' && !Array.isArray(value));
+    for (let i = 0; i < objects.length; i += 1) {
+      const object = objects[i];
+      if (Array.isArray(object.suggestions)) {
+        const list = object.suggestions.filter((entry) => entry && typeof entry === 'object');
+        if (list.length) return list;
+      }
     }
-    if (!data) {
-      const objectStart = text.indexOf('{');
-      const objectEnd = text.lastIndexOf('}');
-      if (objectStart < 0 || objectEnd <= objectStart) return null;
-      const object = attempt(text.slice(objectStart, objectEnd + 1));
-      if (!object) return null;
-      data = Array.isArray(object) ? object : object.suggestions;
-    }
-    if (Array.isArray(data)) return data.filter((entry) => entry && typeof entry === 'object');
-    if (data && typeof data === 'object') return [data];
+    if (objects.length) return [objects[0]];
     return null;
   }
 
