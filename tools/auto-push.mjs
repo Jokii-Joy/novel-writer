@@ -237,6 +237,14 @@ async function pushNow() {
       log('ok: ' + config.owner + '/' + config.repo + ' ' + branch + (ip ? ' via ' + ip : ''));
       return 0;
     }
+    // This rejection is permanent for the current token: GitHub refuses any
+    // push whose commits add or edit a workflow file unless the token carries
+    // the `workflow` scope. Retrying four times only delays the explanation.
+    if (/workflow/i.test(last.detail) && /scope/i.test(last.detail)) {
+      log('fail: Token 缺 workflow 权限，GitHub 拒绝整次推送；请给 Token 勾上 workflow scope，或从历史里移除 .github/workflows/verify.yml 后再推。');
+      try { fs.writeFileSync(PENDING, new Date().toISOString() + '\n' + last.detail + '\n'); } catch { /* ignore */ }
+      return 1;
+    }
     log('retry ' + (i + 1) + '/4: ' + last.detail);
   }
 
@@ -261,6 +269,14 @@ if (mode === '--status') {
   console.log('token:    ' + (readToken() ? 'present' : 'missing'));
   console.log('last ok:  ' + stamp);
   console.log('pending:  ' + pending);
+  // The two questions behind "自动提交推送又不行了": is there anything
+  // committed to push, and is the local branch ahead of the remote ref?
+  const branch = (config && config.branch) || 'main';
+  const ahead = git(['rev-list', '--count', 'refs/remotes/origin/' + branch + '..HEAD']);
+  console.log('ahead:    ' + (ahead.status === 0 ? String(ahead.stdout || '').trim() + ' commit(s)' : '(no origin/' + branch + ')'));
+  const dirty = git(['status', '--porcelain']);
+  const dirtyCount = dirty.status === 0 ? String(dirty.stdout || '').trim().split('\n').filter(Boolean).length : 0;
+  console.log('dirty:    ' + dirtyCount + ' path(s) not committed');
   console.log('log:      ' + LOG);
   process.exit(0);
 }
