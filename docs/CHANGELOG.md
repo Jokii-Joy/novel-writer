@@ -1,5 +1,105 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百三十八轮（R238）**自动锁屏先盖住正文，不再「看到内容才锁」**：
+  - 用户反馈：「自动锁屏太慢，有时候我打开，看到里面的内容了，才锁屏。」
+  - 根因不在密码校验，而在锁屏出现的时机：`doLock` 在 `setLocked(true)` 之前要先 `flushEditor()`、拍快照、`encryptAll()`（加密有 4 秒截止、另有 6 秒看门狗）。这段时间 React 仍在渲染正文，于是窗口恢复后先看到稿子，1–6 秒后锁屏才盖上。自动锁检查又是 5 秒一跳，最坏再晚 5 秒。
+  - 现在 auto-lock 一触发就同步 `setLocking(true)`，根节点立刻渲染一层不透明遮罩（`nw-lock-curtain`，主题背景色，z-index 高于 toast），把正文和对话框全盖住；等 `doLock` 完成、`locked` 变真，真正的锁屏替换它。`requestLock` 增加 `lockingRef` 互斥，避免封库期间第二次唤醒并发再跑一遍；释放放在 `finally`，出错也不会把界面永久盖死。
+  - 自动锁检查从 **5 秒**改成 **1 秒**（`setInterval(check, 1000)`），到期后最多一秒就盖住。唤醒时原有的 `visibilitychange`/`focus`/`pageshow` 补检保留。
+  - 不改密码学：仍然要等 flush 与封库完成才认为「已锁」，遮罩只是让这段时间不再露内容；手动锁（Ctrl/Cmd+Shift+L）同样生效。
+  - 护栏：`verify-autolock` 新增「锁定瞬间先盖住正文」检查、互斥与 curtain 释放断言，并把计时器断言从 5000 改为 1000；**17 项全过**。`build-client` EXIT 0；32 个可用 verify 全过。
+  - 生效方式：纯客户端改动，**刷新窗口**即可。
+
+- 第二百三十七轮（R237）**「更多操作」菜单不再在指针移到菜单项之前自己收起**：
+  - 用户反馈：「目录栏下方的更多选项按钮，展开后，我未来得及点击，就已经收起了。」
+  - 根因：菜单是 `position:absolute`，与触发按钮之间留了 `6px` 的视觉缝（`.is-foot{bottom:calc(100% + 6px)}` / `.is-top{top:calc(100% + 6px)}`），而这 6px 不属于按钮也不属于菜单。指针从按钮移向菜单项时必须经过它，`mouseleave` 立刻触发、`toolMenu` 被清空——菜单在点击前就卸载了。顶部栏和底部栏的两处「更多操作」都有这个问题。
+  - 修法：给面板加一个透明搭桥 `::before`（7px，压在缝上、与面板同属一个 hover 包裹），指针经过时仍算停在包裹内；视觉缝隙保持不变。`client/src/50-shelf.js` 的 `.nw-shelf-toolmenu::before`。
+  - 护栏：`verify-shelf-detail` 新增「更多操作面板与按钮之间的缝有透明搭桥」1 项（25 项全过）。
+  - 验收：`build-client` EXIT 0；32 个可用 verify 全过。纯客户端改动，刷新窗口即生效。
+
+- 第二百三十六轮（R236）**摸鱼纸条里的字不再因为关窗/切章/刷新而丢**：
+  - 用户反馈：「我写的内容没同步，丢了一些。」根因有四个，都在「纸条进程」与「正文进程」交接的缝里：① 关纸条走的是 `child.kill()`，WPF 的 `Add_Closing` 根本没跑，最后不到 280ms 的字只留在 TextBox 里；② 切章时 `close()` 立即返回，紧接着的 `poll` 可能读到旧 revision，随后新 session 建好，旧进程退出时的 commit 因 `session !== own` 被丢弃；③ 客户端先推进 revision 再写正文，写盘失败后这一版再也不会重试；④ 页面刷新/宿主隐藏后定时器被节流，最后一个 closed 包没人认领。
+  - 现在关纸条先走**优雅关闭**：宿主写一个 stop 哨兵文件，`moyu.ps1` 每 120ms 看一次，命中就 `$win.Close()`，让 `Add_Closing` 把 TextBox 最后的内容落盘；宿主最多等 900ms，等不到才兜底 kill。`stopPowershell()` 本身也在 kill 前先读一次 `out.txt` 并 commit。
+  - `commitSession` 会把仍未确认的草稿写到 `<DSH_HOME>/novel-writer/moyu-pending.json`；`poll()` 在没有活动 session 时返回这份 pending；客户端写回正文成功后才 `moyu.ack` 删除。页面重载时客户端会主动 `poll(0)` 恢复，并用 `row.updatedAt > pending.at + 2000` 做陈旧保护，避免旧纸条盖掉后来改过的正文。
+  - 客户端轮询加了 `polling` 互斥，并把 revision 推进挪到 `applyMoyuDraft` 成功之后；失败时保留 pending，下次还能重试。
+  - 护栏：`verify-moyu-focus` 从 71 项涨到 **81 项**（关前 commit、pending 文件、ack 路由、poll 互斥、先写后推 revision、重载恢复、陈旧保护、StopFile 哨兵）。`build-client` EXIT 0；32 个可用 verify 全过；PS 5.1 `-SelfTest` 带 `-StopFile` 仍通过。
+  - 限制：IME 组合态里还没上屏的候选字仍可能丢；**已经丢掉的文字找不回来**（旧宿主既没写 pending，临时目录也已删除）。这次修复保证的是此后的关闭/切章/刷新不再丢。宿主代码需要重启 DSH 才生效，客户端刷新页面即可。
+
+- 第二百三十五轮（R235）**摸鱼框按层叠顺序让路：在 WPS / Office 前面，被其他软件压住**：
+  - R234 把「界面的上方 / 下方」误读成了屏幕坐标（贴在窗口上沿 / 下沿），用户随即纠正：「我的意思是视图的底层，这样我用其他软件不遮挡视线。」——要的是 **z-order**，不是位置。R234 的坐标跟随已全部移除，纸条回到原来的底部居中位置。
+  - 现在 PowerShell 纸条每 400ms 看一次前台进程：WPS（`wps/wpp/et/wpspdf/wpsoffice`）与 Microsoft Office（`winword/excel/powerpnt/outlook/onenote/msaccess/mspub/visio`）在前台时，`Topmost = $true` 并 `SetWindowPos(HWND_TOPMOST)`，纸条浮在办公软件上面，可以直接写；其他任何软件在前台时，`Topmost = $false` 并 `SetWindowPos(HWND_BOTTOM)`，把纸条压到所有窗口下面，不再挡住视线。两种切换都带 `SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE`，不会挪动纸条、不会抢焦点，只在层级真正变化时执行一次。
+  - 纸条自己是前台时跳过（正在写、正在拖）；前台切回 DSH 宿主（按 PID 认）时纸条自动关闭，关闭时停追踪定时器并照常落盘。只有纸条自己先拿到过前台才开始认宿主，避免 `SW_HIDE` 还没生效时第一跳误关。
+  - 护栏：`verify-moyu-focus` 仍 **71 项**（坐标断言替换为 `HWND_TOPMOST` / `HWND_BOTTOM` / `Topmost` 开关的断言），`verify-moyu-strip` 24 项兼容 `$track.Stop()`。`build-client` EXIT 0；32 个可用 verify 全过；PS 5.1 `-SelfTest` EXIT 0。
+  - 生效方式：PowerShell 纸条每次打开现读脚本，**关掉纸条重开**即可，不用重启 DSH。Electron 开发面（非打包桌面端）没有跨进程 z-order 能力，仍按原样显示。
+
+- 第二百三十四轮（R234）**已撤销**：曾把「上方 / 下方」实现成贴着前台窗口上沿 / 下沿，按用户澄清改为 R235 的层叠顺序。
+
+- 第二百三十三轮（R233）**摸鱼框里按 Tab 会缩进，不再把焦点跳出去**：
+  - 用户原话：「bug：摸鱼框不能使用Tab键」。
+  - 原因很直接：三个渲染面都是单行输入控件——WPF `TextBox` 默认 Tab 是「焦点导航」，HTML/画中画的 `textarea` 默认 Tab 也是把焦点移到下一个控件，所以按一下 Tab 纸条就「不接收输入了」。
+  - 现在三面都截住无修饰键的 Tab，插入写作页同款的**两个全角空格**（编辑器 `TAB_TEXT` 就是 `\u3000\u3000`）。PowerShell 用 `PreviewKeyDown` 在 `$box.SelectedText` 处替换并推进 caret；HTML 与画中画用 `setRangeText` 后立即 `commitInput()` / 派发 `input`，草稿镜像照常走。Shift+Tab 不拦，仍留给系统做焦点回退，与编辑器一致。
+  - 编码坑沿用 R232：`moyu.ps1` 是 UTF-8 无 BOM，PS 5.1 按 ANSI 读，所以全角空格写成 `([string][char]0x3000)`，不在脚本里放中文字面量。
+  - 护栏：`verify-moyu-focus` 涨到 **67 项**，新增三面 Tab 处理的断言。`build-client` EXIT 0；32 个可用 verify 全过；`moyu.ps1 -SelfTest` 在 PS 5.1 仍 EXIT 0。
+  - 生效方式：刷新窗口后重新点摸鱼模式；PowerShell 纸条关掉重开即可。
+
+- 第二百三十二轮（R232）**摸鱼纸条不管字号多大都只显示两行**：
+  - 用户原话：「摸鱼框大小改成可自动变的，不管字体多大只完整显示两行。」
+  - 之前三面高度都写死：PowerShell 的 XAML 是 97.5（实际内容区约 61）、Electron 窗口 188、浏览器画中画 188。字号 11 时纸条空一大截，字号 42 时只露出不到两行。
+  - 现在高度跟着当前字体算：WPF 用 `FormattedText` 量一行真实高度（TextBox 没有 LineHeight，不能用字号乘系数），窗口高 = 行高 ×2 + 上下 padding 24；Electron 与画中画用 `fontSize × 1.9 × 2 + padding`（27 与 28，分别含 13px 拖条与 14px 底部内边距）。字体 11–42 全程只显示两行，内容超出时在框内滚动。
+  - 实测（Windows PowerShell 5.1）：字号 20 时行高 28.74、窗口 81.48、内容区 57.48＝2×28.74；字号 42 时 60.3533 / 144.67 / 120.67＝2×60.35。
+  - 顺手记下一个编码坑：`moyu.ps1` 是 UTF-8 无 BOM，Windows PowerShell 5.1 会按 ANSI 读；直接写中文字面量 `'测'` 时第三个字节 `8B` 会和后面的引号拼成 GBK 双字节，把引号吞掉，整段脚本语法错误。脚本里需要「测」这种探针字时写成 `([string][char]0x6D4B)`。
+  - 护栏：`verify-moyu-focus` 涨到 **64 项**——新增 PiP 高度、宿主窗口高度、WPF `FormattedText` 与 `$win.Height` 断言。`build-client` EXIT 0；32 个可用 verify 全过；`moyu.ps1 -SelfTest` 在 PS5.1/pwsh7 仍 EXIT 0。
+  - 生效方式：刷新窗口后重新点摸鱼模式；PowerShell 纸条每次打开现算，关掉重开即可。字号改了以后已经开着的纸条不会自己变高，重开一次。
+
+- 第二百三十一轮（R231）**摸鱼纸条改用写作页自己的字体**：
+  - 用户原话：「摸鱼框的字体要和编辑页面一致。」
+  - 之前三个渲染面各写各的：PowerShell 的 WPF 纸条固定 `FangSong / 仿宋 / SimSun`、21.33；`lib/moyu.html` 是 `15.5px/1.9 "DengXian"`；浏览器画中画是 `17px/1.9 "Noto Serif SC"`。写作页却在用 `settings.fontFamily / fontSize / lineHeight`（当前是 Noto Serif SC、21px、2.8 倍行距），所以纸条看起来像另一个软件。
+  - 现在 `openMoyu` 把编辑页的字体家族与字号一起发给宿主：`fontFamily`（CSS 栈原样）、`fontSize`（夹 11–42）。宿主 `lib/moyu.js` 把它们存进 session，`nw-moyu:init` 一并交给 Electron 纸条页；`openPowershell` 通过新增的 `-Font` / `-FontSize` 传给 `moyu.ps1`。行距不跟着搬：纸条只有三五行高，编辑页的 2.8 倍行距会让它只剩一行半，所以 HTML 与画中画仍用紧凑的 1.9。
+  - PowerShell 侧新增 `ConvertTo-WpfFont`：把 CSS 栈拆成逗号分隔的 WPF `FontFamily` 列表，去掉引号，并把 `serif` / `sans-serif` / `monospace` 映射到 `SimSun` / `Microsoft YaHei` / `Consolas`；再按 `-FontSize` 覆盖 XAML 里写死的 21.33。TextBox 没有 `LineHeight` 属性，WPF 纸条也只同步家族与字号。
+  - 宿主进程是长活的：更新 `lib/moyu.js` 后，旧宿主仍在内存里跑旧代码，spawn 纸条时不会带 `-Font`，纸条就还是 XAML 的仿宋——看起来像「字体锁死」。所以 `moyu.ps1` 在没收到 `-Font` 时直接读 `<DSH_HOME>/novel-writer/client-state.json` 里的 `settings.fontFamily / fontSize`（写临时参数时以参数为准）。这样客户端更新后，**关掉纸条再重开**就能用上新字体，不必先重启 DSH；重启后宿主显式传参，行为一致。
+  - 实测（Windows PowerShell 5.1）：回退读设置后 `$box.FontFamily.Source = "Noto Serif SC, Source Han Serif SC, Songti SC, SimSun"`、`$box.FontSize = 21`；显式传 `-Font SimSun,serif -FontSize 15` 时为 `SimSun, SimSun | 15`。
+  - 打开纸条前还会把设置镜像立即推一次（`saveSettings(await getSettings())`），不再等 1.5 秒防抖——否则「刚改完字体就点摸鱼」会读到上一笔。
+  - 护栏：`verify-moyu-focus` 从 49 项涨到 **61 项**——新增客户端 payload、PiP CSS、宿主 session/init、ps1 参数与 FontFamily 转换、HTML 应用字体、旧宿主回退读设置、开纸条前冲刷镜像的断言，并保留 R230b 的末尾光标断言；`verify-moyu-strip` 不变。
+  - 验收：`node scripts/build-client.mjs` EXIT 0；32 个可用 verify 全过；`moyu.ps1 -SelfTest` 带 `-Font '"Noto Serif SC"...' -FontSize 20` 仍 EXIT 0。
+  - 生效方式：字体是客户端 + 宿主参数 + ps1 回退三层改动。**刷新窗口**后改字体，再**关掉纸条重新点摸鱼模式**即可看到；旧宿主进程也能通过 ps1 自读设置生效，不必先重启 DSH。
+
+- 第二百三十轮（R230）**摸鱼纸条一打开就停在正文末尾，光标在最后一个字/标点之后**：
+  - 用户原话：「点击摸鱼模式，光标聚焦点没在最后一行的最后一个字或者标点之后。」；改完第一版后补充：「不是末尾，跑到下一行了。」
+  - 根因一：R223 为了「光标接力」，`openMoyu` 会从编辑页 `caretSeed()` 取 `selectionStart` 交给纸条；但章节刚切过来、编辑器还没重新聚焦、或光标停在旧位置时，这个值可能是 0／中间某处，纸条就开在开头或半截。
+  - 根因二：正文末尾常带一个（或几个）段落换行。第一版直接把 `caret` 设成 `text.length`，插入点正好落在换行之后的空行上，看起来就是「跑到下一行了」。
+  - 修法：客户端不再继承编辑页光标，先去掉尾部空白（换行、空格都算）再取长度——`const caret = text.replace(/\s+$/, '').length;`，插入点落在最后一个可见字符（或标点）之后。三个渲染面同步把「最后一个可见行」滚到底边，而不是居中留白或把空行当末尾：PiP `<textarea>` 与 `lib/moyu.html` 都用 `lastText = value.replace(/\s+$/, '').length`，`at >= lastText` 时 `scrollTop = scrollHeight`；`lib/moyu.ps1` 用 `$tail = $box.Text.Substring($at)`，`$tail.Trim().Length -eq 0` 才 `ScrollToEnd()`，否则保留 `ScrollToLine(line-2)` 的两行上下文；`Add_Activated` 重新 `Focus()` 之后再按同一判据补一次 `ScrollToEnd()`。
+  - 护栏：`verify-moyu-focus` 从 45 项涨到 **49 项**——新增「openMoyu 不许再调 `caretSeed()`」「末尾换行不算可见行」「PiP / html / ps1 三面都要把最后一个可见行滚到底边」等断言；`moyu.ps1 -SelfTest` 仍通过。
+  - 验收：`node scripts/build-client.mjs` EXIT 0；32 个可用 verify 全过。
+  - 生效方式：客户端改动**刷新窗口即生效**；PowerShell 纸条每次点开都现读 `moyu.ps1`，下一次打开摸鱼模式就是末尾。
+
+- 第二百二十九轮（R229）**浅色主题按本地钟的 :00 / :30 换，改 15 秒看一次表**：
+  - 用户原话：「浅色主题改成以本地之间为准，每到00或者30就换，如何监听你自己选择。」
+  - R228 用的是「epoch 半小时边界」`(floor(now/H)+1)*H`：对东八区恰好落在 :00/:30，但对 +05:30、+05:45 和夏令时并不等于本地整/半点，用户要的是**本地墙上的钟**。这一轮显式用 `new Date()` 的 `getFullYear/getMonth/getDate/getHours/getMinutes` 拼槽键（`YYYY-M-D-H:00|:30`），槽一变才换。
+  - 监听方式改成 **15 秒一次看表**：不再挂 30 分钟的长 `setTimeout`（窗口隐藏会被节流、系统睡眠/改表会漂），`tick` 每次只比较「当前本地槽」与「上次换色槽」；`visibilitychange` 与 `focus` 时立即补看一次。睡眠、切时区、手动改系统时间后，下一跳会自我纠正，最坏 15 秒内生效。
+  - `rotate(force)` 用槽相等做幂等（`if (!force && slot === lastSlot) return false;`），同一槽只换一次，天然挡住 visibilitychange + focus 双触发；启动三分支：主题不在池内/缺失 → `rotate(true)` 强制播种；没有时间戳 → 以现在为起点、不立刻换色；上次槽早于当前槽 → 补换一次。R228 的 `settings.themeRotatedAt` 持久化、`Math.max(settings, localStorage)` 与 `applySettings` 只合并本键全部保留；R228 的「距上次 30 分钟」判断与 `arm()`/`setTimeout` 已删除——它会在 10:05 补换后拒绝 10:30（才 25 分钟），正好漏掉用户要的半点。
+  - 护栏：`verify-theme-rotate` 同步重写为 26 项（`THEME_WATCH_MS = 15 * 1000`、`slotOf` 读本地 `getHours()`/`getMinutes() < 30`、`setInterval` + `wake`、`rotate(true)`、缺时间戳采纳现在、跨槽补换、槽相等不重复换、bundle 含新常量）。`node scripts/build-client.mjs` EXIT 0；32 个可用 verify 全过（bundle 1,719,326 B）。
+  - 生效方式：客户端改动，**刷新窗口即生效**；第一次加载后会按当前本地槽与上次记录决定是否立刻补换，之后每到本地 :00 / :30 的 15 秒内换一套。
+
+- 第二百二十八轮（R228）**主题轮换不再被「每次启动的新端口」重置；摸鱼模式把宿主藏到后台，不再最小化**：
+  - 用户原话：「浅色主题定时轮换还是有问题。点击摸鱼模式，改成宿主直接在后台运行，不是最小化。」
+  - **轮换的三个真问题**：① R225 把「上次换主题的时刻」只记在 `localStorage`，而 `localStorage` 按 origin 隔离——网页端口变化、桌面壳与网页壳切换、清站点数据都会让它丢，于是每次打开都「补换一次」，看起来仍是乱换；现在同时写进 `settings.themeRotatedAt`（随设置持久化、能被宿主副本带回），读取时取 `max(settings, localStorage)`，换一个 origin 也不会重来；升级后第一次打开如果已有合法浅色主题、只是缺时间戳，就以「现在」起算等下一个整/半点，不再立刻换一件「衣服」。② `visibilitychange` 与 `focus` 会先后各补一次，`rotate()` 原先不幂等，一次回前台可能连换两套主题；现在 30 分钟内已换过就直接返回，且 seed/补换之后不再提前 `return`，而是照常 `arm()` 排下一跳——即使设置写盘失败，定时器也不会停。③ `applySettings` 成功回包原先用整份设置快照覆盖 state，轮换与别的设置（字号滑杆等）并发时，较慢的旧回包会把刚换的 `themeLight` 倒回去；现在只把本次 `patch` 里的键从回包中合并，互不覆盖。
+  - 另外把 `themeLight` 放进 ref 读取，effect 只在 `autoTheme / systemDark / themeLight / themeRotatedAt / applySettings` 变化时重建；主题换成哪一套不再决定定时器有没有装上。
+  - **摸鱼模式宿主改后台**：Electron 面 `minimizeHost()` → `backgroundHost()`，用 `hostWin.hide()`（不是 `minimize()`）；PowerShell 面 `ShowWindowAsync($hwnd, 6)` → `0`（`SW_HIDE`，不是 `SW_MINIMIZE`），并去掉 `IsIconic` 前置条件。宿主进程继续跑、屏幕与任务栏都不留窗口，点 DSH 托盘图标即可回来；关纸条仍不主动弹出宿主（R223b 不变）。
+  - 护栏：`verify-theme-rotate` 从 19 项涨到 **26 项**——新增 settings 时间戳合并、`themeRotatedAt` 写入、rotate 幂等窗口、seed/缺时间戳不得立刻换色、seed 后必须 arm、`applySettings` 只合并本键等断言；`verify-moyu-focus` 45 项改为断言 `backgroundHost()` 与 `ShowWindowAsync(..., 0)`，并保留「Loaded 里不许动宿主」「关纸条不还原」。
+  - 验收：`node scripts/build-client.mjs` 全绿；32 个可用 verify 全过；`moyu.ps1 -SelfTest` 仍通过。
+  - 生效方式：主题是客户端改动，**刷新窗口即生效**；摸鱼宿主走 PowerShell 时每次打开现读 `moyu.ps1`，**下一次点摸鱼模式就生效**（只有开发态 Electron 分支需要重启 DSH）。
+
+- 第二百二十七轮（R227）**保存失败不再静默换掉正文；全书搜索的旧跳转不再跟到下一章**：
+  - 用户要求只修「写作与阅读自己的稿子」相关的部分，并「一块做完」。
+  - **保存失败丢字**：`saveChapter` 记录失败章 id；`flushEditor` 返回最后这次写盘是否成功。切章、新建章节、删除当前章/书之前都 `await` 它，失败就留在当前章并提示检查存储空间。编辑器侧在保存失败时把正文写进草稿（带 `base` 签名），重新打开还能恢复；成功后才删草稿。
+  - **全书搜索 jumpTo 残留**：App 只把 `chapterId` 与当前章相等的跳转交给编辑器，编辑器应用后回调 `onJumpHandled` 清空。用一次全书搜索后再切章，不会自动跳到旧位置、弹出旧查找词。
+  - **数字行误判标题**：`1.5倍的差距…`、`3.14 是圆周率。`、`5. 他推门进来。`、`2023.11 我开始写作` 不再被一键排版改写成「第X章」，导入分章也不从句子中间切开；`1. 初见` 这类编号标题仍识别。新增 `scripts/verify-typeset.mjs`（4 项）与构建门禁。
+  - **输入法 Esc**：`useEscapeOwner` 在 `isComposing` / `keyCode 229` 时直接返回，取消候选词不再关掉对话框。
+  - **阅读设置持久化**：字体、行距、栏数改走 `applySettings` 落盘；字号仍只存本机 `nw.read.font`。
+  - **目录交互**：改成点击/Enter/ArrowDown 开合，打开后滚到当前章并把焦点交给键盘用户；一次 Esc 只收目录（朗读菜单、阅读设置同理），点面板外只收面板、不顺手翻页；触摸不再依赖 hover。
+  - **双栏页号**：`pageOfOffsetAt`、章节起始页、开卷定位统一向下取整，第二栏不再被算到下一页。
+  - 护栏：`verify-read-nav`、`verify-read-tts`、`verify-draft-guard` 按新行为更新；`build-client` 全绿，32 个可用 verify 全过。
+  - 生效方式：纯客户端，**刷新窗口即生效**。
+
 - 第二百二十六轮（R226）**首页「正在创作」只列最近三本，不再有「展开全部」**：
   - 用户原话：「首页正在创作列表，只列出最近的三个就行」。
   - 这一块回答的是「我昨天写到哪了」，不是书库。之前是三行 + 一个「展开全部 N 条」——那个按钮一出现，这张卡读起来就像「全部作品」，于是有人会以为那三本就是全部；而真正的全量入口在左边书架，一次点击就到。

@@ -15,6 +15,28 @@
   const CHAPTER_RE =
     /^\s*(?:第[零一二三四五六七八九十百千万两0-9]+[章节回卷篇部集]|Chapter\s+\d+|序章|楔子|尾声|后记|番外|(?:[0-9]{1,4})[、.．]\s*\S)/;
 
+  // R227: `1.5倍…`、`3.14 是圆周率。`、`5. 他推门进来。` 都是正文，不是章标题。
+  // 旧规则只要「数字 + 分隔符 + 非空」就当标题，一键排版会把第一句改成「第五章」，
+  // 导入分章也会从句子中间切开。这里只给数字开头的候选行加一道「像标题吗」的判断；
+  // 第X章 / Chapter / 序章 等显式写法不受影响。
+  const NUMBERED_PREFIX_RE = /^([0-9]{1,4})\s*[、.．]\s*(.*)$/;
+
+  function numberedHeadingBody(text) {
+    const m = NUMBERED_PREFIX_RE.exec(String(text || '').trim());
+    return m ? m[2].trim() : null;
+  }
+
+  function isNumericHeadingText(text) {
+    const body = numberedHeadingBody(text);
+    if (body == null || body === '') return true;
+    // `1.5`、`2023.11`：分隔符后面还有数字，是小数/日期，不是编号。
+    if (/^[0-9]/.test(body)) return false;
+    // `5. 他推门进来。`：带句末标点的编号行是正文段落，不是标题。
+    if (/[。！？!?；;…]/.test(body)) return false;
+    if (/[，,、：:]$/.test(body)) return false;
+    return true;
+  }
+
   const CN_DIGITS = '零一二三四五六七八九';
 
   function isCjk(ch) {
@@ -271,7 +293,7 @@
   function isHeadingLine(line) {
     const text = String(line || '').trim();
     if (!text || text.length > 60) return false;
-    return CHAPTER_RE.test(text);
+    return CHAPTER_RE.test(text) && isNumericHeadingText(text);
   }
 
   /**
@@ -664,7 +686,7 @@
     const lines = src.split('\n');
     const marks = [];
     for (let i = 0; i < lines.length; i += 1) {
-      if (CHAPTER_RE.test(lines[i])) marks.push(i);
+      if (isHeadingLine(lines[i])) marks.push(i);
     }
 
     const chapters = [];

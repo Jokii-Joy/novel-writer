@@ -156,6 +156,12 @@
  * the structure and the lamp are shared. 「lockDark」 pins data-theme to night,
  * which is also why no separate “dark mode” block exists.
  */
+/* R238: opaque cover shown from the instant auto-lock fires until doLock has
+   flushed and sealed the library and the real lock screen can replace it. */
+.nw-lock-curtain{
+  position:fixed;inset:0;z-index:calc(var(--nw-z-toast) + 1);
+  background:var(--nw-bg);
+}
 .nw-lock{
   position:relative;height:100%;width:100%;overflow:hidden;
   background:

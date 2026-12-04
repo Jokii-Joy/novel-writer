@@ -248,6 +248,9 @@
       const id = {};
       escapeStack.push(id);
       const onKey = (ev) => {
+        // R227: Esc is also how an IME cancels its candidate window. Swallowing
+        // that Esc used to close the dialog and throw away the half-typed word.
+        if (ev.isComposing || ev.keyCode === 229) return;
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         if (escapeStack[escapeStack.length - 1] !== id) return;
         ev.preventDefault();

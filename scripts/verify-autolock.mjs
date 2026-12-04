@@ -151,8 +151,8 @@ check('调度器通过 ref 读最新设置，不随 settings 重建', () => {
   assert.ok(schedBlock.includes('const live = lockSettingsRef.current || {};'));
 });
 
-check('计时器只建一次：5s 一跳，依赖里没有设置项', () => {
-  assert.ok(schedBlock.includes('const timer = setInterval(check, 5000);'));
+check('计时器只建一次：1s 一跳，依赖里没有设置项', () => {
+  assert.ok(schedBlock.includes('const timer = setInterval(check, 1000);'));
   assert.ok(schedBlock.includes('}, [ready, locked, wantAutoLock, requestLock]);'));
   assert.equal(
     /\[ready, locked, settings\./.test(schedBlock),
@@ -181,8 +181,22 @@ check('touchActivity 先判过期再续命（回来第一下就锁）', () => {
 
 check('锁请求有去重，避免并发 flush/加密', () => {
   assert.ok(schedBlock.includes('const lockAgeRef = useRef(0);'));
+  assert.ok(schedBlock.includes('const lockingRef = useRef(false);'));
   assert.ok(schedBlock.includes('if (now - lockAgeRef.current < 1000) return;'));
+  assert.ok(schedBlock.includes('if (lockingRef.current) return;'));
   assert.ok(schedBlock.includes('Promise.resolve(doLockRef.current && doLockRef.current())'));
+});
+
+check('锁定瞬间先盖住正文，不等内容封完才显示锁屏', () => {
+  assert.ok(appSrc.includes("className: 'nw-lock-curtain'"));
+  assert.ok(schedBlock.includes('setLocking(true);'), 'curtain is not raised before doLock');
+  assert.ok(
+    schedBlock.includes('.finally(() => {\n          lockingRef.current = false;\n          setLocking(false);\n        });'),
+    'curtain is not released when doLock settles',
+  );
+  const lockCss = read('45-dialogs-css.js');
+  assert.ok(lockCss.includes('.nw-lock-curtain{'));
+  assert.ok(lockCss.includes('z-index:calc(var(--nw-z-toast) + 1)'));
 });
 
 check('移动/按键/滚轮都算活动（根节点绑了三处 touchActivity）', () => {

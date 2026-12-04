@@ -142,20 +142,35 @@
         try {
           const state = await window.moyu.init();
           if (state && typeof state.text === 'string') editor.value = state.text;
+          // R231: the writing page's font/size/line-height, so the strip reads
+          // like the manuscript instead of Word's 仿宋 default.
+          if (state && typeof state.fontFamily === 'string' && state.fontFamily) {
+            editor.style.fontFamily = state.fontFamily;
+          }
+          if (state && Number.isFinite(Number(state.fontSize))) {
+            editor.style.fontSize = Math.max(11, Math.min(42, Number(state.fontSize))) + 'px';
+          }
           if (state && typeof state.caret === 'number') caret = state.caret;
         } catch (err) {
           editor.value = '';
         }
         const len = editor.value.length;
-        // R223: inherit the manuscript's caret; no caret inherited (opened from the
-        // shelf) still means the end of the chapter, which is where this used to land.
+        // R223: inherit the manuscript's caret when one was sent. R230/R230b: the
+        // app seeds the end of the visible text (trailing newlines excluded), so
+        // the caret sits after the last character/punctuation and the box is
+        // scrolled to its bottom edge.
+        const lastText = editor.value.replace(/\s+$/, '').length;
         const at = Math.max(0, Math.min(len, Math.round(caret == null ? len : caret)));
         requestAnimationFrame(() => {
-          const top = caretTopOf(at);
-          if (top != null) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
-          else editor.scrollTop = editor.scrollHeight;
           try { editor.setSelectionRange(at, at); } catch (err) { /* noop */ }
           editor.focus();
+          if (at >= lastText) {
+            editor.scrollTop = editor.scrollHeight;
+          } else {
+            const top = caretTopOf(at);
+            if (top != null) editor.scrollTop = Math.max(0, top - editor.clientHeight / 2);
+            else editor.scrollTop = editor.scrollHeight;
+          }
         });
       }
 
@@ -167,6 +182,15 @@
 
       editor.addEventListener('input', commitInput);
       editor.addEventListener('keydown', (event) => {
+        // R233: Tab indents instead of walking focus out of the only text box.
+        // The editor's Tab is two full-width spaces, so the strip matches it.
+        if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          event.preventDefault();
+          const start = editor.selectionStart;
+          editor.setRangeText('\u3000\u3000', start, editor.selectionEnd, 'end');
+          commitInput();
+          return;
+        }
         if (event.key === 'Escape') {
           event.preventDefault();
           hide();

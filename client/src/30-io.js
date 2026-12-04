@@ -1368,6 +1368,10 @@
     return api('moyu.poll', { since: Number(since) || 0 }, { timeoutMs: 15000 });
   }
 
+  function moyuAck(revision) {
+    return api('moyu.ack', { revision: Number(revision) || 0 }, { timeoutMs: 15000 });
+  }
+
   function moyuClose() {
     return api('moyu.close', {}, { timeoutMs: 15000 });
   }
@@ -1405,6 +1409,7 @@
     moyu: {
       open: moyuOpen,
       poll: moyuPoll,
+      ack: moyuAck,
       close: moyuClose,
     },
     /** R131: one paragraph of speech from the host (Edge online / custom API). */

@@ -1545,7 +1545,9 @@
       else break;
     }
     if (!pick) pick = paras[0];
-    return Math.max(0, Math.round((pick.offsetLeft || 0) / step));
+    // R227: 双栏时第二栏的 offsetLeft 正好在 paper 中线，round 会进到下一页。
+    // 页号只认「这一栏属于哪张纸」，一律向下取整。
+    return Math.max(0, Math.floor((pick.offsetLeft || 0) / step));
   }
 
   NW.ReadView = function ReadView(props) {
@@ -1686,6 +1688,20 @@
     // R50：批注小窗开着时，Esc 先收小窗，再按一次才离开「读一遍」。
     // R53：新批注的便签也算一层。
     NW.useModalEscape(true, () => {
+      // R227: overlays close first — one Esc must never close the book while the
+      // TOC / speak menu / reading settings panel is the thing on screen.
+      if (tocOpen) {
+        setTocOpen(false);
+        return;
+      }
+      if (speakMenu) {
+        setSpeakMenu(false);
+        return;
+      }
+      if (readSetOpen) {
+        setReadSetOpen(false);
+        return;
+      }
       if (composer) {
         closeComposer();
         return;
@@ -2315,26 +2331,8 @@
     // 最笨的一步，读者的手本来就在右上角。指针从按钮走到展开的面板上会穿过
     // 一条 8px 的缝，所以收起要等一小会儿（和标注小卡同一个 150ms 的思路）。
     const [tocOpen, setTocOpen] = React.useState(false);
-    const tocCloseTimerRef = React.useRef(0);
-    const cancelTocClose = React.useCallback(() => {
-      if (tocCloseTimerRef.current) {
-        window.clearTimeout(tocCloseTimerRef.current);
-        tocCloseTimerRef.current = 0;
-      }
-    }, []);
-    const openToc = React.useCallback(() => {
-      cancelTocClose();
-      // R219：两个浮层锚在同一个角上，开一个就把另一个收掉，不许叠在一起。
-      setReadSetOpen(false);
-      setTocOpen(true);
-    }, [cancelTocClose]);
-    const scheduleTocClose = React.useCallback(() => {
-      if (tocCloseTimerRef.current) return;
-      tocCloseTimerRef.current = window.setTimeout(() => {
-        tocCloseTimerRef.current = 0;
-        setTocOpen(false);
-      }, 150);
-    }, []);
+    const tocPanelRef = React.useRef(null);
+    const tocFocusRef = React.useRef(false);
     // R219：阅读页自己的设置面板（字号、行距、栏数、字体）。它跟目录不一样：
     // 目录是「看一眼就走」，所以悬停开合；这里是「摸一遍才走」，所以点开、
     // 点别处或 Esc 收——滑杆被指针拖着的时候不能因为手抖离开面板就关掉。
@@ -2364,17 +2362,9 @@
         const bar = ev.target && ev.target.closest ? ev.target.closest('.nw-read-speakbar') : null;
         if (!bar) setSpeakMenu(false);
       };
-      const onKey = (ev) => {
-        if (ev.key === 'Escape') {
-          ev.stopPropagation();
-          setSpeakMenu(false);
-        }
-      };
       document.addEventListener('pointerdown', onDown, true);
-      document.addEventListener('keydown', onKey, true);
       return () => {
         document.removeEventListener('pointerdown', onDown, true);
-        document.removeEventListener('keydown', onKey, true);
       };
     }, [speakMenu]);
 
@@ -3387,7 +3377,7 @@
         const key = row && row.id != null ? String(row.id) : '';
         const el = key ? marksRef.current[key] : null;
         if (!el) continue;
-        const at = step > 0 ? Math.round(el.offsetLeft / step) : 0;
+        const at = step > 0 ? Math.floor(el.offsetLeft / step) : 0;
         starts.push({
           id: key,
           page: Math.max(0, Math.min(at, total - 1)),
@@ -3425,7 +3415,7 @@
         } else if (!chapterStart) {
           const mark = marksRef.current[startId];
           if (mark && typeof mark.offsetLeft === 'number' && step > 0) {
-            start = Math.round(mark.offsetLeft / step);
+            start = Math.floor(mark.offsetLeft / step);
           }
         }
         start = Math.max(0, Math.min(start, fit));
@@ -3983,19 +3973,50 @@
       document.addEventListener('pointerdown', onDown, true);
       return () => document.removeEventListener('pointerdown', onDown, true);
     }, [readSetOpen]);
-    // Esc 走弹层自己的栈：面板开着时一次 Esc 只收面板，不会把整本书关掉。
-    NW.useModalEscape(readSetOpen, () => setReadSetOpen(false));
-
-    // 目录开着的时候，Esc 先收目录——别让一次 Esc 把整本书关掉。
+    // R227: 目录改为点击/Enter 开合，不再用悬停。pointerenter 会和 click 打架：
+    // 触摸一按先触发 enter 再触发 click，面板刚开就被同一下“切换”关掉。
+    // 打开后点别处只负责收起目录，并吃掉这一次点击，避免顺手翻页。
     React.useEffect(() => {
       if (!tocOpen) return undefined;
-      const onKey = (ev) => {
-        if (!ev || ev.key !== 'Escape') return;
-        ev.stopPropagation();
+      const onDown = (ev) => {
+        const node = ev.target;
+        const inside = !!(node && typeof node.closest === 'function'
+          && (node.closest('.nw-read-toc') || node.closest('[data-read-toc]')));
+        if (inside) return;
+        dismissedRef.current = Date.now();
         setTocOpen(false);
       };
-      window.addEventListener('keydown', onKey, true);
-      return () => window.removeEventListener('keydown', onKey, true);
+      document.addEventListener('pointerdown', onDown, true);
+      return () => document.removeEventListener('pointerdown', onDown, true);
+    }, [tocOpen]);
+
+    // R227: 长书打开目录时先滚到当前章；键盘打开则把焦点送进目录，
+    // 让 Tab / 方向键有落点，而不是停在按钮上、面板却已失焦关闭。
+    React.useEffect(() => {
+      if (!tocOpen) return undefined;
+      const timer = window.setTimeout(() => {
+        const panel = tocPanelRef.current;
+        if (!panel) return;
+        const current =
+          panel.querySelector('.nw-read-toc-row[aria-current="true"]') ||
+          panel.querySelector('.nw-read-toc-row');
+        if (!current) return;
+        const top = current.offsetTop - panel.clientHeight / 2 + current.offsetHeight / 2;
+        if (typeof panel.scrollTo === 'function') {
+          panel.scrollTo({ top: Math.max(0, top) });
+        } else {
+          panel.scrollTop = Math.max(0, top);
+        }
+        if (tocFocusRef.current && typeof current.focus === 'function') {
+          try {
+            current.focus({ preventScroll: true });
+          } catch (err) {
+            current.focus();
+          }
+        }
+        tocFocusRef.current = false;
+      }, 0);
+      return () => window.clearTimeout(timer);
     }, [tocOpen]);
 
     // R211: 记位置不再记页号。页号只在当前字号与栏宽下成立，调一次字号就错位；
@@ -4493,13 +4514,23 @@
               'data-on': tocOpen ? '1' : '0',
               'aria-expanded': tocOpen ? 'true' : 'false',
               'aria-label': NW.t('目录'),
+              'aria-haspopup': 'dialog',
+              'data-read-toc': '1',
               title: NW.t('目录'),
-              onPointerEnter: openToc,
-              onPointerLeave: scheduleTocClose,
-              onFocus: openToc,
-              onBlur: scheduleTocClose,
-              // 触摸屏没有悬停，点一下仍然要能开合。
-              onClick: () => setTocOpen((v) => !v),
+              onClick: (ev) => {
+                const next = !tocOpen;
+                if (next) setReadSetOpen(false);
+                // 键盘（Enter/Space）打开时把焦点送进目录；鼠标点击则留在按钮上。
+                tocFocusRef.current = !!(ev && ev.detail === 0);
+                setTocOpen(next);
+              },
+              onKeyDown: (ev) => {
+                if (ev.key !== 'ArrowDown') return;
+                ev.preventDefault();
+                tocFocusRef.current = true;
+                setReadSetOpen(false);
+                setTocOpen(true);
+              },
             },
             NW.t('目录'),
           ),
@@ -4684,8 +4715,8 @@
                   className: 'nw-read-toc',
                   role: 'dialog',
                   'aria-label': NW.t('目录'),
-                  onPointerEnter: cancelTocClose,
-                  onPointerLeave: scheduleTocClose,
+                  ref: tocPanelRef,
+                  tabIndex: -1,
                 },
                 tocRows.length
                   ? tocRows.map((row) =>

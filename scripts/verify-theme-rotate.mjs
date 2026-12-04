@@ -24,52 +24,73 @@ const ok = (cond, message) => {
   if (!cond) problems.push(message);
 };
 
-const start = app.indexOf('const THEME_ROTATE_MS');
-ok(start > 0, '90-app.js: the half-hour rotation constant is gone');
+const start = app.indexOf('const THEME_WATCH_MS');
+ok(start > 0, '90-app.js: the theme watcher constant is gone');
 const block = start > 0 ? app.slice(start, app.indexOf('const themeSettings = useMemo', start)) : '';
 
-// --- 1. the cadence is wall-clock aligned ------------------------------------
-ok(/const THEME_ROTATE_MS = 30 \* 60 \* 1000;/.test(block), 'the rotation is no longer every half hour');
-ok(/dueAt = \(Math\.floor\(now \/ THEME_ROTATE_MS\) \+ 1\) \* THEME_ROTATE_MS;/.test(block),
-  'the rotation no longer snaps to the next :00 / :30 boundary');
-ok(/window\.setTimeout\(/.test(block) && !/window\.setInterval\(/.test(block),
-  'a bare setInterval is back: the countdown restarts on every panel reload, so the writer never sees it fire');
-ok(/Math\.max\(1000, dueAt - now\)/.test(block), 'the first tick is no longer clamped to a second');
+// --- 1. the cadence is local wall-clock :00 / :30 ----------------------------
+ok(/const THEME_WATCH_MS = 15 \* 1000;/.test(block), 'the theme watcher is no longer a short local-clock poll');
+ok(/window\.setInterval\(tick, THEME_WATCH_MS\)/.test(block) && !/window\.setTimeout\(/.test(block),
+  'the rotation still waits on a long setTimeout, which is throttled while the window is hidden');
+ok(/const slotOf = \(at\) => \{[\s\S]{0,220}?d\.getHours\(\)[\s\S]{0,80}?d\.getMinutes\(\) < 30/.test(block),
+  'the half-hour slot is not read from the local wall clock (getHours/getMinutes)');
+ok(/\(d\.getMinutes\(\) < 30 \? ':00' : ':30'\)/.test(block),
+  'the slot does not snap to :00 / :30');
 
 // --- 2. a boundary missed while hidden is caught up --------------------------
-ok(/document\.addEventListener\('visibilitychange', catchUp\)/.test(block),
+ok(/document\.addEventListener\('visibilitychange', wake\)/.test(block),
   'returning to the window no longer catches up a missed boundary');
-ok(/window\.addEventListener\('focus', catchUp\)/.test(block),
+ok(/window\.addEventListener\('focus', wake\)/.test(block),
   'regaining focus no longer catches up a missed boundary');
-ok(/Date\.now\(\) >= dueAt/.test(block), 'the catch-up no longer checks whether the boundary actually passed');
 ok(/document\.visibilityState === 'visible'/.test(block), 'the catch-up fires while the window is hidden');
-ok(/window\.clearTimeout\(timer\)/.test(block), 'the pending tick is no longer cleared on teardown');
+ok(/window\.clearInterval\(timer\)/.test(block), 'the watcher is no longer cleared on teardown');
 
 // --- 3. what it rotates through, and how the theme is resolved --------------
 ok(/const pool = \['claude', 'eye', 'newspaper', 'magazine'\];/.test(block),
   'the light-theme pool changed shape');
-ok(/if \(!pool\.includes\(current\)\) \{[\s\S]{0,120}rotate\(\);/.test(block),
-  'a missing themeLight no longer seeds a value (the writer would sit on claude for ever)');
+ok(/if \(!pool\.includes\(currentLight\)\) \{[\s\S]{0,400}?rotate\(true\);/.test(block),
+  'a missing themeLight no longer seeds a pool colour (the writer would sit on claude for ever)');
+ok(/else if \(!lastRotatedAt\) \{[\s\S]{0,500}?themeRotatedAt: lastRotatedAt/.test(block),
+  'a lost clock record repaints a different theme on every launch instead of adopting "now"');
+ok(/else if \(lastSlot !== slotOf\(Date\.now\(\)\)\) \{[\s\S]{0,400}?rotate\(\);/.test(block),
+  'opening after a :00/:30 boundary no longer catches up once');
+ok(!/rotate\(\);\s*\n\s*return undefined;/.test(block),
+  'the seed/catch-up path returns before installing the watcher');
 
 // --- 3b. R225: a restart after the boundary must rotate immediately ----------
 // R224 只盯墙上的钟，于是 16:31 重启就要等到 17:00 —— 而人几乎总在边界之后才打开
 // 面板，撞见的永远是「刚错过」，看起来就是「设了轮换，可它从来不变」。
 ok(/window\.localStorage\.getItem\('nw\.themeRotatedAt'\)/.test(block),
   'the last rotation time is no longer remembered, so a restart after the boundary waits for the next one');
-ok(/window\.localStorage\.setItem\('nw\.themeRotatedAt', String\(Date\.now\(\)\)\)/.test(block),
+ok(/window\.localStorage\.setItem\('nw\.themeRotatedAt', String\(at\)\)/.test(block),
   'rotating no longer records when it happened');
-ok(/if \(Date\.now\(\) - readRotatedAt\(\) >= THEME_ROTATE_MS\) \{[\s\S]{0,120}rotate\(\);/.test(block),
-  'a rotation older than half an hour no longer catches up on load');
-ok(/const rotate = \(\) => \{[\s\S]{0,120}markRotated\(\);[\s\S]{0,200}applySettings\(/.test(block),
+ok(/let lastSlot = lastRotatedAt \? slotOf\(lastRotatedAt\) : '';/.test(block),
+  'the slot of the last rotation is not restored, so a reload inside the same slot rotates again');
+ok(/Math\.max\(themeRotatedAt, readLocalRotatedAt\(\)\)/.test(block),
+  'the persisted settings timestamp is not merged with the local fallback');
+ok(/applySettings\(\{ themeLight: next, themeRotatedAt: now \}\)/.test(block),
+  'the rotation timestamp is not written into settings, so a new WebView origin forgets it');
+ok(/if \(!force && slot === lastSlot\) return false;/.test(block),
+  'visibilitychange + focus can rotate twice for the same :00/:30 slot');
+ok(/lastRotatedAt = now;[\s\S]{0,200}rememberRotated\(now\);/.test(block) &&
+   /rememberRotated\(now\);[\s\S]{0,260}applySettings\(/.test(block),
   'the timestamp must be written before the theme changes, or a failed write rotates on every render');
+ok(/const tick = \(\) => \{\s*if \(slotOf\(Date\.now\(\)\) !== lastSlot\) rotate\(\);/.test(block),
+  'the watcher does not compare the current local slot before rotating');
 ok(/settings\[systemDark \? 'themeDark' : 'themeLight'\]/.test(app),
   'the resolved theme no longer reads themeLight / themeDark');
 ok(/if \(!autoTheme \|\| systemDark\) return undefined;/.test(block),
   'rotation must stay off when the system is dark or auto-follow is off');
 
-// --- 4. the built bundle carries it -----------------------------------------
-ok(/THEME_ROTATE_MS = 30 \* 60 \* 1000/.test(bundle) && /nw\.themeRotatedAt/.test(bundle),
-  'client.js: the built bundle predates the wall-clock rotation — rebuild before shipping');
+// --- 4. concurrent settings writes keep each other's keys ------------------
+ok(/Object\.keys\(asked\)\.forEach/.test(app) &&
+   /hasOwnProperty\.call\(saved, key\)/.test(app),
+  'applySettings replaces the whole settings snapshot, so a slower write can rewind a theme rotation');
+
+// --- 5. the built bundle carries it -----------------------------------------
+ok(/THEME_WATCH_MS = 15 \* 1000/.test(bundle) && /nw\.themeRotatedAt/.test(bundle) &&
+   /themeRotatedAt: now/.test(bundle) && /getMinutes\(\) < 30/.test(bundle),
+  'client.js: the built bundle predates the local-clock watcher — rebuild before shipping');
 
 if (problems.length) {
   console.error(`verify-theme-rotate: ${problems.length} problem(s), ${checks} checks`);

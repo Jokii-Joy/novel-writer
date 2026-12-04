@@ -284,6 +284,14 @@ check('本地目录写入对瞬时 Windows 文件锁重试', () => {
   assert.ok(library.includes("console.warn('[novel-writer] mirror failed:', error)"), 'the host logs the real cause');
 });
 
+check('更多操作面板与按钮之间的缝有透明搭桥，指针移过去不会先收起', () => {
+  const shelf = read('50-shelf.js');
+  assert.ok(shelf.includes('.nw-shelf-toolmenu::before{content:'), 'bridge pseudo-element exists');
+  assert.ok(shelf.includes('.nw-shelf-toolmenu.is-top::before{top:-7px;}'), 'top menu bridge covers the gap');
+  assert.ok(shelf.includes('.nw-shelf-toolmenu.is-foot::before{bottom:-7px;}'), 'foot menu bridge covers the gap');
+  assert.ok(shelf.includes('.nw-shelf-toolmenu.is-top{top:calc(100% + 6px);}'), 'the 6px gap is unchanged visually');
+});
+
 // --- summary ---------------------------------------------------------------
 console.log('');
 if (failed) {

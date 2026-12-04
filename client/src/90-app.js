@@ -1344,6 +1344,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const modelPickerRef = useRef(null);
     const [toasts, setToasts] = useState([]);
     const [locked, setLocked] = useState(false);
+    // R238: sealing a library takes I/O (flush + snapshot + encryptAll). The
+    // lock screen used to wait for that whole chain, so on wake the writer saw
+    // the manuscript for a second or two before it appeared. A curtain paints
+    // the moment auto-lock fires; the real lock screen replaces it when the
+    // seal finishes.
+    const [locking, setLocking] = useState(false);
     const [busy, setBusy] = useState('');
     /**
      * R207: progress for the long jobs (导出单本 / 导出全部 / 导入多文件).
@@ -1553,9 +1559,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R102: the last chapter write, kept so flushEditor() can wait for a save
     // whose editor has already unmounted (the 首页 → 继续写 race).
     const pendingSaveRef = useRef(null);
+    // R227: the chapter whose last write failed, so a chapter switch can stop
+    // instead of replacing a buffer that never reached IndexedDB.
+    const saveErrorRef = useRef(null);
     // R184: native document strip. `armed` stays true while the Electron window
     // is open; `revision` is the last poll result the client has applied.
     const moyuRef = useRef({ armed: false, revision: 0, chapterId: null, novelId: null });
+    // R236: serialize polls so a slow save cannot let a newer revision be
+    // overwritten by an older one; only advance `revision` after the draft has
+    // actually reached the manuscript.
+    const moyuPollingRef = useRef(false);
+    const moyuRecoveredRef = useRef(false);
     // R187: the browser fallback strip (Document Picture-in-Picture).
     const pipRef = useRef(null);
     const rootRef = useRef(null);
@@ -2611,6 +2625,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           !known.locked &&
           text === String(known.content == null ? '' : known.content)
         ) {
+          if (saveErrorRef.current && String(saveErrorRef.current.id) === String(targetId)) {
+            saveErrorRef.current = null;
+          }
           if (aliveRef.current) setSaveState(dirtyDuringSaveRef.current ? 'dirty' : 'saved');
           return;
         }
@@ -2619,6 +2636,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         dirtyDuringSaveRef.current = false;
         try {
           await NW.db.saveChapterContent(targetId, text);
+          if (saveErrorRef.current && String(saveErrorRef.current.id) === String(targetId)) {
+            saveErrorRef.current = null;
+          }
           if (!aliveRef.current) return;
           const words = NW.format.wordCount(text, {
             includePunctuation: settings.countPunctuation !== false,
@@ -2665,6 +2685,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             );
           }
         } catch (err) {
+          saveErrorRef.current = { id: targetId, err: err };
           if (aliveRef.current) {
             setSaveState('error');
             const message = err && err.message ? String(err.message) : '';
@@ -2685,21 +2706,31 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       [patchChapterInList, pushToast, settings.countPunctuation],
     );
 
-    const flushEditor = useCallback(() => {
+    const flushEditor = useCallback(async () => {
       const api = editorRef.current;
       // R102: an unmounted editor's flush is a promise we can no longer call
       // into, so remember the last save and wait for it too. Without this a
       // fast 首页 → 继续写 reopened the chapter before the unmount write landed
       // and the final sentence was missing until something forced a repaint.
       const pending = pendingSaveRef.current;
-      const flush = !api || typeof api.flush !== 'function'
-        ? Promise.resolve()
-        : Promise.resolve()
-            .then(() => api.flush())
-            .catch(() => {});
-      return Promise.resolve(flush)
-        .then(() => (pending ? pending.catch(() => {}) : undefined))
-        .catch(() => {});
+      try {
+        if (api && typeof api.flush === 'function') await api.flush();
+      } catch (err) {
+        /* saveChapter already surfaced the error */
+      }
+      if (pending) {
+        try {
+          await pending;
+        } catch (err) {
+          /* same: the editor owns the dirty state and the toast */
+        }
+      }
+      // R227: a failed write must be visible to the callers that are about to
+      // replace the buffer (chapter switch / new chapter / delete).
+      const failed = saveErrorRef.current;
+      const active = chapterRef.current;
+      if (!failed || !active) return true;
+      return String(failed.id) !== String(active.id);
     }, []);
 
     // R184: apply a committed draft from the native document strip. The window
@@ -2741,22 +2772,93 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     const pollMoyu = useCallback(async () => {
       if (!moyuRef.current.armed) return;
-      let state;
+      if (moyuPollingRef.current) return;
+      moyuPollingRef.current = true;
       try {
-        state = await NW.io.moyu.poll(moyuRef.current.revision);
-      } catch (err) {
-        return;
+        let state;
+        try {
+          state = await NW.io.moyu.poll(moyuRef.current.revision);
+        } catch (err) {
+          return;
+        }
+        if (!state || state.session === false) return;
+        const revision = Number(state.revision) || 0;
+        if (revision <= moyuRef.current.revision) return;
+        const closed = !!state.closed;
+        // R236: apply first, then remember the revision. If the write throws,
+        // the next tick retries the same text instead of skipping it for ever.
+        await applyMoyuDraft(state, { live: !closed });
+        moyuRef.current.revision = revision;
+        if (closed) {
+          moyuRef.current.armed = false;
+          // R236: only clear the host's copy after the manuscript accepted it.
+          try {
+            await NW.io.moyu.ack(revision);
+          } catch (err) {
+            /* the pending file stays for the next page load */
+          }
+        }
+      } finally {
+        moyuPollingRef.current = false;
       }
-      if (!state || state.session === false) return;
-      const revision = Number(state.revision) || 0;
-      if (revision <= moyuRef.current.revision) return;
-      moyuRef.current.revision = revision;
-      const closed = !!state.closed;
-      if (closed) moyuRef.current.armed = false;
-      // R222: the strip mirrors live now — every flushed revision lands in the
-      // manuscript immediately instead of at Esc, which is the one key the
-      // writer presses when someone walks up behind them.
-      await applyMoyuDraft(state, { live: !closed });
+    }, [applyMoyuDraft]);
+
+    // R236: the strip can outlive the page that opened it (reload, DSH restart,
+    // a hidden window whose timers were throttled). The host keeps the last
+    // committed draft until acked; recover it once on start instead of letting
+    // the writer believe those paragraphs were saved.
+    React.useEffect(() => {
+      if (moyuRecoveredRef.current) return undefined;
+      moyuRecoveredRef.current = true;
+      let alive = true;
+      (async () => {
+        let state;
+        try {
+          state = await NW.io.moyu.poll(0);
+        } catch (err) {
+          return;
+        }
+        if (!alive || !state) return;
+        const hasText = state.text != null && String(state.text).length > 0;
+        if (!hasText || state.chapterId == null) return;
+        if (state.session !== false && !state.closed) {
+          // The strip is still open (page reloaded underneath it): adopt it.
+          moyuRef.current = {
+            armed: true,
+            revision: Number(state.revision) || 0,
+            chapterId: state.chapterId,
+            novelId: state.novelId,
+          };
+          try {
+            await applyMoyuDraft(state, { live: true });
+          } catch (err) {
+            /* a later tick retries */
+          }
+          return;
+        }
+        // A stale pending draft can be older than a save made after the strip
+        // closed; never clobber a chapter that has moved on.
+        const row = (chaptersRef.current || []).find(
+          (item) => item && String(item.id) === String(state.chapterId),
+        );
+        if (row && row.updatedAt && state.at && Number(row.updatedAt) > Number(state.at) + 2000) {
+          try {
+            await NW.io.moyu.ack(state.revision);
+          } catch (err) {
+            /* retry next start */
+          }
+          return;
+        }
+        try {
+          await applyMoyuDraft(state, { live: false });
+          await NW.io.moyu.ack(state.revision);
+        } catch (err) {
+          /* keep the pending draft; the next start retries */
+        }
+      })();
+      return () => {
+        alive = false;
+      };
     }, [applyMoyuDraft]);
 
     // R187: the native strip needs an Electron main process, and the packaged
@@ -2765,12 +2867,20 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // always-on-top strip in Chromium; closing it writes the draft back through
     // the normal save path.
     const openMoyuPip = useCallback(
-      async ({ text, caret, chapterId, title }) => {
+      async ({ text, caret, chapterId, title, fontFamily, fontSize }) => {
         const pip = typeof window === 'undefined' ? null : window.documentPictureInPicture;
         if (!pip || typeof pip.requestWindow !== 'function') return false;
+        // R231: the strip must speak in the manuscript's own typeface. The writer
+        // sets fontFamily / fontSize / lineHeight on the writing page; the three
+        // strip surfaces (PiP, Electron page, PowerShell WPF) all take these.
+        const cssFamily = String(fontFamily || '"Noto Serif SC","Songti SC",serif').replace(/[;{}]/g, '');
+        const cssSize = Math.max(11, Math.min(42, Number(fontSize) || 20));
+        // R232: two lines at the page's 1.9 leading, plus the textarea's 14+14
+        // padding. The old fixed 188px showed five lines at 11px and clipped at 42.
+        const pipHeight = Math.ceil(cssSize * 1.9 * 2 + 28);
         let win;
         try {
-          win = await pip.requestWindow({ width: 900, height: 188 });
+          win = await pip.requestWindow({ width: 900, height: pipHeight });
         } catch (err) {
           return false;
         }
@@ -2780,8 +2890,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const style = doc.createElement('style');
         style.textContent = [
           'html,body{margin:0;height:100%;overflow:hidden;background:#17171a;color:#e6e2da}',
-          'body{font-family:"Noto Serif SC","Songti SC",serif}',
-          'textarea{box-sizing:border-box;width:100%;height:100%;padding:14px 22px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:17px;line-height:1.9;scrollbar-width:none}',
+          'body{font-family:' + cssFamily + '}',
+          'textarea{box-sizing:border-box;width:100%;height:100%;padding:14px 22px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:' + cssSize + 'px;line-height:1.9;scrollbar-width:none}',
           'textarea::-webkit-scrollbar{width:0;height:0}',
         ].join('');
         const area = doc.createElement('textarea');
@@ -2791,7 +2901,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         doc.body.append(style, area);
         /**
          * R223: continue where the writer was, not at the top of the chapter.
-         * The strip is 188px tall — about five lines — so with a long chapter the
+         * The strip is only two lines tall, so with a long chapter the
          * inherited caret is usually many screens down. Focusing the textarea
          * does make Chromium reveal the caret, but only after the box has already
          * scrolled somewhere; measuring the caret line first and scrolling there
@@ -2829,9 +2939,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         };
         const placeCaret = () => {
           const len = area.value.length;
+          // R230b: trailing newlines are paragraph separators, not a line the
+          // writer wants the caret on. Treat the last visible character as "end".
+          const lastText = area.value.replace(/\s+$/, '').length;
           const at = Math.max(0, Math.min(len, Math.round(typeof caret === 'number' ? caret : len)));
-          const top = caretTopOf(at);
-          if (top != null) area.scrollTop = Math.max(0, top - area.clientHeight / 2);
           try {
             area.setSelectionRange(at, at);
           } catch (err) {
@@ -2842,8 +2953,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           } catch (err) {
             /* ignore */
           }
+          // R230: the app seeds the end of the chapter, so show the last line at
+          // the bottom edge instead of centering it (which left blank paper below).
+          if (at >= lastText) {
+            area.scrollTop = area.scrollHeight;
+          } else {
+            const top = caretTopOf(at);
+            if (top != null) area.scrollTop = Math.max(0, top - area.clientHeight / 2);
+          }
         };
         doc.addEventListener('keydown', (event) => {
+          // R233: Tab indents. Without this the browser moves focus out of the
+          // only text box and the strip stops accepting typing.
+          if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            event.preventDefault();
+            const start = area.selectionStart;
+            area.setRangeText('\u3000\u3000', start, area.selectionEnd, 'end');
+            area.dispatchEvent(new win.Event('input', { bubbles: true }));
+            return;
+          }
           if (event.key === 'Escape') win.close();
         });
         let committed = false;
@@ -2904,24 +3032,36 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         }
       }
       await flushEditor();
+      // R231b: the strip may be spawned by a host process that predates the font
+      // payload. Its PowerShell side then reads the host-side settings copy, so
+      // flush the mirror now instead of waiting for the 1.5s debounce — otherwise
+      // opening the strip right after changing the font reads the previous value.
+      try {
+        if (NW.io && NW.io.client && typeof NW.io.client.saveSettings === 'function') {
+          await NW.io.client.saveSettings(await NW.db.getSettings());
+        }
+      } catch (err) {
+        /* best effort: the strip falls back to its own defaults */
+      }
+      // R231: carry the writing page's typeface and size into the strip, so the
+      // window that is supposed to feel like "the same page" does not switch to
+      // 仿宋. Line spacing stays the strip's compact 1.9 — the bar is only a few
+      // lines tall, and the editor's 2.8 leading would leave ~1.5 lines visible.
+      const font = {
+        fontFamily: String(settings.fontFamily == null ? '' : settings.fontFamily),
+        fontSize: clampNum(Number(settings.fontSize) || 20, 11, 42),
+      };
       const text =
         editorRef.current && typeof editorRef.current.getContent === 'function'
           ? String(editorRef.current.getContent())
           : String(current.content == null ? '' : current.content);
-      // R223: the strip opens on the offset the writer left in the manuscript.
-      // No editor mounted (opened from the shelf) or no seed at all → the end of
-      // the chapter, which is where "接着写" has always meant.
-      let caret = text.length;
-      const editor = editorRef.current;
-      if (editor && typeof editor.caretSeed === 'function') {
-        try {
-          const seed = editor.caretSeed();
-          if (seed && typeof seed.caret === 'number') caret = seed.caret;
-        } catch (err) {
-          /* a seed is a convenience; never fail the open over it */
-        }
-      }
-      caret = Math.max(0, Math.min(text.length, Math.round(caret)));
+      // R230: 摸鱼模式是「接着写」的窗口，插入点必须在全章最后一个字（或标点）
+      // 之后。R223 会继承编辑页的 selectionStart；章节刚切过来、或光标停在旧位置
+      // 时，纸条就开在中间甚至开头。这里不再继承。
+      // R230b: 正文末尾常带一个（或几个）换行，它们只是段落分隔；把光标放在
+      // text.length 会落到下一张空行上，看起来「不是末尾」。先去掉尾部的换行，
+      // 再把光标放在最后一个可见字符之后。
+      const caret = text.replace(/\s+$/, '').length;
       try {
         const result = await NW.io.moyu.open({
           text,
@@ -2929,6 +3069,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           chapterId: current.id,
           novelId: current.novelId,
           title: current.title,
+          ...font,
         });
         if (result && result.ok !== false) {
           moyuRef.current = {
@@ -2941,17 +3082,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         }
         // R187: no Electron main process here — fall back to the in-browser
         // always-on-top strip instead of leaving the feature dead.
-        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title })) return;
+        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title, ...font })) return;
         if (result && result.reason === 'electron-unavailable') {
           pushToast('摸鱼模式需要 Chrome / Edge 浏览器（画中画窗口）', 'warn');
         } else {
           pushToast('摸鱼窗口没有打开', 'error');
         }
       } catch (err) {
-        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title })) return;
+        if (await openMoyuPip({ text, caret, chapterId: current.id, title: current.title, ...font })) return;
         pushToast(errText(err, '摸鱼模式打开失败'), 'error');
       }
-    }, [flushEditor, openMoyuPip, pollMoyu, pushToast]);
+    }, [flushEditor, openMoyuPip, pollMoyu, pushToast, settings.fontFamily, settings.fontSize]);
 
     // If the writer moves to another chapter while the strip is open, close
     // and commit it immediately. The draft is written back to its original
@@ -3057,7 +3198,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const seq = chapterOpenSeqRef.current;
         // R102: the write must land before getChapter() reads, otherwise a quick
         // "go home → 继续写" reopens the chapter without its last sentence.
-        await flushEditor();
+        // R227: if the write failed, stay where the unsaved text still is.
+        const flushed = await flushEditor();
+        if (!flushed) {
+          if (aliveRef.current) {
+            pushToast('正文还没有保存成功，已留在当前章。请检查存储空间后重试。', 'error');
+          }
+          return;
+        }
         await snapshotVersion();
         try {
           const record = await NW.db.getChapter(id);
@@ -3198,6 +3346,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           setView('write');
           return;
         }
+        // R227: the branch below replaces the buffer with a brand-new chapter, so
+        // it must not run over a buffer whose last write failed.
+        const flushed = await flushEditor();
+        if (!flushed) {
+          pushToast('正文还没有保存成功，已留在当前章。请检查存储空间后重试。', 'error');
+          return;
+        }
         try {
           const created = await NW.db.createChapter(id, { title: NW.t('新章节') });
           if (!aliveRef.current || !created) return;
@@ -3211,7 +3366,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           pushToast(errText(err, '新建章节失败'), 'error');
         }
       },
-      [chapters, chapter, selectChapter, pushToast],
+      [chapters, chapter, flushEditor, selectChapter, pushToast],
     );
 
     // ------------------------------------------------- novel / chapter CRUD --
@@ -3844,7 +3999,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         try {
-          flushEditor();
+          // R227: never create-and-switch away from a buffer that failed to save.
+          const flushed = await flushEditor();
+          if (!flushed) {
+            pushToast('正文还没有保存成功，先不新建章节。请检查存储空间后重试。', 'error');
+            return;
+          }
           // R22: number the default title. Every chapter used to be called
           // 新章节, so a book of ten chapters showed ten identical rows.
           // R183: number from the largest existing 「新章节 N」 rather than
@@ -3978,7 +4138,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (!ok) return;
         let trashId = null;
         try {
-          flushEditor();
+          // R227: deleting the chapter that is open would discard a buffer whose
+          // last write failed; keep the text on screen and ask for a retry.
+          const flushed = await flushEditor();
+          if (
+            !flushed &&
+            String(kind === 'novel' ? activeNovelId : activeChapterId) === String(id)
+          ) {
+            pushToast('正文还没有保存成功，先不删除。请检查存储空间后重试。', 'error');
+            return;
+          }
           // R22: remember where the doomed chapter sat before the delete, so the
           // cursor can fall through to its neighbour instead of the library head.
           const novelOf = (gone && gone.novelId) || activeNovelId;
@@ -4067,9 +4236,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const applySettings = useCallback(
       async (patch) => {
         try {
-          setSettings((prev) => Object.assign({}, prev, patch || {}));
-          const saved = await NW.db.saveSettings(patch || {});
-          if (aliveRef.current && saved) setSettings(Object.assign({}, NW.db.DEFAULT_SETTINGS || {}, saved));
+          const asked = patch || {};
+          setSettings((prev) => Object.assign({}, prev, asked));
+          const saved = await NW.db.saveSettings(asked);
+          // R228: merge back only the keys this call owns. The old code replaced
+          // the whole settings object with the server snapshot, so two overlapping
+          // writes (e.g. a half-hour theme rotation and a font-size slider) could
+          // let the slower answer rewind the other one.
+          if (aliveRef.current && saved) {
+            setSettings((prev) => {
+              const next = Object.assign({}, prev);
+              Object.keys(asked).forEach((key) => {
+                if (Object.prototype.hasOwnProperty.call(saved, key)) next[key] = saved[key];
+              });
+              return next;
+            });
+          }
           // R80: keep the host copy current; a host reinstall replaces the WebView
           // profile, not DSH_HOME, so this is the copy that brings settings back.
           pushSettingsSoon();
@@ -4237,6 +4419,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const lockSettingsRef = useRef(settings);
     const doLockRef = useRef(doLock);
     const lockAgeRef = useRef(0);
+    // R238: sealing takes a while; without this a second wake/tick 1.1s later
+    // could start a parallel doLock and double-seal the same rows.
+    const lockingRef = useRef(false);
 
     useEffect(() => {
       lockSettingsRef.current = settings;
@@ -4263,9 +4448,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // seal three times at once is how a library gets double-sealed.
     const requestLock = useCallback(() => {
       const now = Date.now();
+      if (lockingRef.current) return;
       if (now - lockAgeRef.current < 1000) return;
       lockAgeRef.current = now;
-      Promise.resolve(doLockRef.current && doLockRef.current()).catch(() => {});
+      lockingRef.current = true;
+      setLocking(true);
+      Promise.resolve(doLockRef.current && doLockRef.current())
+        .catch(() => {})
+        .finally(() => {
+          lockingRef.current = false;
+          setLocking(false);
+        });
     }, []);
 
     const touchActivity = useCallback(() => {
@@ -4292,7 +4485,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const onWake = () => {
         check();
       };
-      const timer = setInterval(check, 5000);
+      // R238: one second, not five. The old tick could be up to five seconds
+      // late, which is long enough to read a paragraph before the lock lands.
+      const timer = setInterval(check, 1000);
       document.addEventListener('visibilitychange', onWake);
       window.addEventListener('focus', onWake);
       window.addEventListener('pageshow', onWake);
@@ -4942,6 +5137,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           : 0;
     // R77 (B2): 主题最终落到哪一套。手动时就是 settings.theme，自动时按系统亮暗取。
     const autoTheme = settings.themeAuto === true;
+    const themeLight = String(settings.themeLight || '');
+    // Keep the freshest light theme in a ref so the rotate closure never reads a
+    // stale render value; the effect is rebuilt after a rotation, and the ref
+    // makes that rebuild harmless even before settings land.
+    const themeLightRef = useRef(themeLight);
+    themeLightRef.current = themeLight;
+    const themeRotatedAt = Number(settings.themeRotatedAt) || 0;
     const effectiveTheme = autoTheme
       ? String(settings[systemDark ? 'themeDark' : 'themeLight'] || (systemDark ? 'night' : 'claude'))
       : String(settings.theme || 'claude');
@@ -4952,9 +5154,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R224: 「每半小时」按墙上时钟的 :00 / :30 算，不是从面板打开那一刻起的 30 分钟
     // 倒计时。旧实现是裸 setInterval(30 * 60 * 1000)：桌面版每次重启都从零计时，而
     // 用户一天里重启好几次，于是几乎永远撞不上那个点 —— 看起来就是「根本不会换」。
-    // 现在装上就排到下一个整/半点；窗口被挂起（休眠、最小化、切走）错过边界时，
-    // 回到前台立刻补一次，不等下一跳。
-    const THEME_ROTATE_MS = 30 * 60 * 1000;
+    // R225: 记下「上一次换主题的时刻」，重启后若已过半小时先补换一次。
+    // R228: 时间戳同时写进 settings（themeRotatedAt），不再只靠 localStorage；rotate
+    // 也做了去重，避免 visibilitychange + focus 连着换两套。
+    // R229: 用户要求「以本地时间为准，每到 00 或 30 就换」。上一版用 epoch 半小时边界
+    // （(floor(now/H)+1)*H）——对 +08:00 恰好是整/半点，但对 +05:30 或夏令时并不是真正
+    // 的本地 :00/:30；而且长 setTimeout 在窗口隐藏时会被节流，睡眠/改系统时间后还会
+    // 漂。现在改成 15 秒看一次本地钟：用 Date 的本地年月日时分拼出「半小时槽」，
+    // 槽一变就换一次；定时器只负责看表，不攒时间，所以睡眠、改时区、手动改表之后都
+    // 能在下一跳自己纠正。切回前台 / 窗口聚焦时立即补看一次。
+    const THEME_WATCH_MS = 15 * 1000;
     useEffect(() => {
       if (!autoTheme || systemDark) return undefined;
       const pool = ['claude', 'eye', 'newspaper', 'magazine'];
@@ -4962,66 +5171,89 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const rest = pool.filter((v) => v !== avoid);
         return rest[Math.floor(Math.random() * rest.length)] || pool[0];
       };
-      const current = String(settings.themeLight || '');
-      // R225: 面板关着的时候，整点/半点照样会过去。上一版只盯墙上的钟，于是重启之后
-      // 第一次换主题要等下一个整点或半点 —— 而人几乎总是在边界之后才打开面板，撞见的
-      // 永远是「刚错过」，看起来就是「设了轮换，可它从来不变」（R224 上线当天就是这么
-      // 被反馈的：16:31 重启，下一次要等到 17:00）。
-      // 现在把「上一次换主题的时刻」记在 localStorage（`nw.themeRotatedAt`）：装上的
-      // 这一刻如果距上次已经超过半小时（或从没记过），先补换一次，再接着按 :00/:30 走。
-      // 记在 localStorage 而不是 settings 里，是因为 settings 会被宿主的快照覆盖，
-      // 而这个时间戳只对这台机器的这个浏览器有意义。
-      const readRotatedAt = () => {
+      // A missing themeLight (fresh install, or a value that is not in the pool)
+      // must seed a pool colour; otherwise effectiveTheme falls back to claude and
+      // the rotation never starts.
+      const readLocalRotatedAt = () => {
         try {
           return Number(window.localStorage.getItem('nw.themeRotatedAt')) || 0;
         } catch (err) {
           return 0;
         }
       };
-      const markRotated = () => {
+      const rememberRotated = (at) => {
         try {
-          window.localStorage.setItem('nw.themeRotatedAt', String(Date.now()));
+          window.localStorage.setItem('nw.themeRotatedAt', String(at));
         } catch (err) {
-          /* 存储不可用就当没记过，最坏是下次打开再补换一次 */
+          /* 存储不可用就当没记过；settings 里那份仍是主记录 */
         }
       };
-      const rotate = () => {
-        markRotated();
-        applySettings({ themeLight: pickOne(String(settings.themeLight || current)) });
+      // Local wall-clock slot: YYYY-M-D-H:00 / :30. Using the local Date parts
+      // (not epoch division) keeps :00/:30 right in +05:30 zones and across DST.
+      const slotOf = (at) => {
+        const d = new Date(at);
+        return (
+          d.getFullYear() +
+          '-' +
+          (d.getMonth() + 1) +
+          '-' +
+          d.getDate() +
+          '-' +
+          d.getHours() +
+          (d.getMinutes() < 30 ? ':00' : ':30')
+        );
       };
-      if (!pool.includes(current)) {
-        rotate();
-        return undefined;
-      }
-      if (Date.now() - readRotatedAt() >= THEME_ROTATE_MS) {
-        rotate();
-        return undefined;
-      }
-      let timer = 0;
-      let dueAt = 0;
-      const arm = () => {
+      let lastRotatedAt = Math.max(themeRotatedAt, readLocalRotatedAt());
+      let lastSlot = lastRotatedAt ? slotOf(lastRotatedAt) : '';
+      const rotate = (force) => {
         const now = Date.now();
-        dueAt = (Math.floor(now / THEME_ROTATE_MS) + 1) * THEME_ROTATE_MS;
-        timer = window.setTimeout(() => {
-          if (Date.now() + 500 < dueAt) {
-            arm(); // 系统时钟被往回拨了，或者这一跳提前了
-            return;
-          }
-          rotate();
-        }, Math.max(1000, dueAt - now));
+        const slot = slotOf(now);
+        // One change per local half-hour. This also collapses the duplicate
+        // visibilitychange + focus callbacks that fire for the same boundary.
+        if (!force && slot === lastSlot) return false;
+        lastSlot = slot;
+        lastRotatedAt = now;
+        rememberRotated(now);
+        const next = pickOne(String(themeLightRef.current || ''));
+        applySettings({ themeLight: next, themeRotatedAt: now });
+        return true;
       };
-      const catchUp = () => {
-        if (document.visibilityState === 'visible' && dueAt > 0 && Date.now() >= dueAt) rotate();
+      const currentLight = themeLightRef.current;
+      if (!pool.includes(currentLight)) {
+        // The seed colour is not a pool colour: change it now even if this slot
+        // already has a timestamp, otherwise the writer sits on claude until the
+        // next half-hour.
+        rotate(true);
+      } else if (!lastRotatedAt) {
+        // A valid pool colour with no clock record: the timestamp was lost (an
+        // upgrade from R225, or cleared site data), not "never rotated". Adopt
+        // now instead of painting a different theme on every launch.
+        lastRotatedAt = Date.now();
+        lastSlot = slotOf(lastRotatedAt);
+        rememberRotated(lastRotatedAt);
+        applySettings({ themeRotatedAt: lastRotatedAt });
+      } else if (lastSlot !== slotOf(Date.now())) {
+        // Opened after a :00/:30 boundary: catch up once, then wait for the next.
+        rotate();
+      }
+      const tick = () => {
+        if (slotOf(Date.now()) !== lastSlot) rotate();
       };
-      arm();
-      document.addEventListener('visibilitychange', catchUp);
-      window.addEventListener('focus', catchUp);
+      const wake = () => {
+        if (document.visibilityState === 'visible') tick();
+      };
+      // The watcher only reads the local clock; it never accumulates time, so a
+      // sleeping machine or a clock change cannot leave it waiting for the wrong
+      // wall time. 15s means the change lands within a few seconds of :00/:30.
+      const timer = window.setInterval(tick, THEME_WATCH_MS);
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('focus', wake);
       return () => {
-        window.clearTimeout(timer);
-        document.removeEventListener('visibilitychange', catchUp);
-        window.removeEventListener('focus', catchUp);
+        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', wake);
+        window.removeEventListener('focus', wake);
       };
-    }, [autoTheme, systemDark, settings.themeLight, applySettings]);
+    }, [autoTheme, systemDark, themeLight, themeRotatedAt, applySettings]);
     const themeSettings = useMemo(
       () => (settings.theme === effectiveTheme ? settings : Object.assign({}, settings, { theme: effectiveTheme })),
       [settings, effectiveTheme],
@@ -5491,7 +5723,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       onToggleAdvice: () => setAdviceOpen((v) => !v),
                       // R212: Ctrl+Shift+F 与查找条上的「全书」都走这里。
                       onBookSearch: openBookSearch,
-                      jumpTo: jumpTo,
+                      // R227: a jump is a one-shot request for one chapter. Do not
+                      // hand a stale target to a freshly mounted editor.
+                      jumpTo:
+                        jumpTo && chapter && String(jumpTo.chapterId) === String(chapter.id)
+                          ? jumpTo
+                          : null,
+                      onJumpHandled: (nonce) =>
+                        setJumpTo((prev) => (prev && prev.nonce === nonce ? null : prev)),
                       onSave: (content) => {
                         const pending = saveChapter(content, chapter.id);
                         pendingSaveRef.current = pending;
@@ -5693,7 +5932,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             settings: themeSettings,
             // R131：朗读引擎里的「声音」下拉要能改设置（在线音色存进 settings），
             // 阅读页本身不持有设置，只把改动交回来。
-            onReadSetting: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
+            onReadSetting: (patch) => applySettings(patch),
             // R183: remember the chapter under the current page, so closing the
             // reader and re-opening the book resumes where the writer stopped.
             onChapterChange: (chapterId) => rememberReadChapter(activeNovelId, chapterId),
@@ -5951,6 +6190,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               if (typeof resolve === 'function') resolve(picked || null);
             },
           })
+        : null,
+      // R238: cover the manuscript the instant auto-lock fires. doLock still has
+      // to flush and seal the library before the real lock screen can show; the
+      // curtain keeps that window from exposing what was on screen.
+      locking && !locked
+        ? h(
+            'div',
+            { className: 'nw-lock-curtain', role: 'presentation' },
+            h('div', { className: 'nw-center' }, NW.ui.spinner(NW.t('正在锁定…'))),
+          )
         : null,
       h(Toasts, { toasts: toasts, onDismiss: dismissToast }),
       h(ProgressStrip, { prog: prog }),

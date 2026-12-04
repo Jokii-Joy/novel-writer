@@ -2050,6 +2050,13 @@
 }
 .nw-shelf-toolmenu.is-top{top:calc(100% + 6px);}
 .nw-shelf-toolmenu.is-foot{bottom:calc(100% + 6px);}
+/* R237: the 6px gap between the trigger and the panel belongs to neither box.
+   Moving the pointer from the button to an item crossed it, fired the wrap's
+   mouseleave and unmounted the panel before it could be clicked. A transparent
+   strip (part of the panel, so still inside the hover wrap) bridges the seam. */
+.nw-shelf-toolmenu::before{content:'';position:absolute;left:0;right:0;height:7px;}
+.nw-shelf-toolmenu.is-top::before{top:-7px;}
+.nw-shelf-toolmenu.is-foot::before{bottom:-7px;}
 .nw-shelf-toolitem{
   display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;
   border:0;border-radius:7px;background:transparent;color:var(--nw-fg);

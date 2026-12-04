@@ -3004,6 +3004,7 @@ const SEL_EMIT_MS = 120;
       // hooking each of them. `lastSavedRef` still holds the text of the
       // previous save at this point, which is exactly what the diff needs.
       const previous = lastSavedRef.current;
+      const saveId = chapterIdRef.current;
       if (typeof previous === 'string' && previous !== text && typeof propsRef.current.onMarksShift === 'function') {
         const d = diffEnds(previous, text);
         if (d.oldMid || d.newMid) {
@@ -3032,20 +3033,25 @@ const SEL_EMIT_MS = 120;
           return result.then(
             () => {
               // R99: the write landed, so the crash/close copy is redundant.
-              dropDraft(chapterIdRef.current);
+              dropDraft(saveId);
             },
             () => {
               // Persist failed: keep the buffer dirty so the next pass retries.
               lastSavedRef.current = null;
               dirtyRef.current = true;
+              // R227: the buffer is about to be replaced if the writer switches
+              // chapters. Keep a synchronous copy keyed to *this* chapter so the
+              // text can still be recovered instead of vanishing with the DOM.
+              writeDraftFor(saveId, text, previous);
             },
           );
         }
-        dropDraft(chapterIdRef.current);
+        dropDraft(saveId);
         return result;
       } catch (err) {
         lastSavedRef.current = null;
         dirtyRef.current = true;
+        writeDraftFor(saveId, text, previous);
         return null;
       }
     }
@@ -3054,30 +3060,29 @@ const SEL_EMIT_MS = 120;
      * R99: synchronous draft for the close-the-tab case. Called only when the
      * buffer is dirty; the caller then flushes as usual.
      */
+    function writeDraftFor(id, text, baseText) {
+      const settings = propsRef.current.settings || {};
+      if (id == null || settings.encryption === true) return;
+      try {
+        // R208: `base` is the signature of the text this draft typed on top of,
+        // so reopening can refuse a draft the row has since outgrown.
+        const record = { text: String(text == null ? '' : text), at: nowMs() };
+        if (typeof baseText === 'string') record.base = textSig(baseText);
+        window.localStorage.setItem(draftKeyOf(id), JSON.stringify(record));
+      } catch (err) {
+        /* quota / private mode: the flush below is still the primary path */
+      }
+    }
+
     function writeDraftNow() {
       const id = chapterIdRef.current;
       const ta = taRef.current;
       if (id == null || !ta) return;
-      const settings = propsRef.current.settings || {};
-      if (settings.encryption === true) return;
       if (lastSavedRef.current !== null && ta.value === lastSavedRef.current) {
         dropDraft(id);
         return;
       }
-      try {
-        // R208: `base` is the signature of the text this draft typed on top of,
-        // so reopening can refuse a draft the row has since outgrown.
-        window.localStorage.setItem(
-          draftKeyOf(id),
-          JSON.stringify({
-            text: ta.value,
-            at: nowMs(),
-            base: textSig(lastSavedRef.current == null ? '' : lastSavedRef.current),
-          }),
-        );
-      } catch (err) {
-        /* quota / private mode: the flush below is still the primary path */
-      }
+      writeDraftFor(id, ta.value, lastSavedRef.current);
     }
 
     function flushNow() {
@@ -5101,6 +5106,15 @@ const SEL_EMIT_MS = 120;
     // 阅读页用的坐标是同一套，章换了也不怕。
     React.useEffect(() => {
       if (!jumpTo || jumpTo.nonce == null) return;
+      // R227: a jump belongs to one chapter. When the writer opens another
+      // chapter the old request must not replay its offset and search query.
+      if (
+        jumpTo.chapterId != null &&
+        chapterId != null &&
+        String(jumpTo.chapterId) !== String(chapterId)
+      ) {
+        return;
+      }
       const ta = taRef.current;
       if (!ta) return;
       const at = clampNum(numOf(jumpTo.offset, 0), 0, ta.value.length);
@@ -5133,6 +5147,15 @@ const SEL_EMIT_MS = 120;
         scheduleMeasure(false);
       }
       if (typeof ta.focus === 'function') ta.focus();
+      // R227: consume the request so it can never be replayed on a later mount.
+      const handled = propsRef.current.onJumpHandled;
+      if (typeof handled === 'function') {
+        try {
+          handled(jumpTo.nonce);
+        } catch (err) {
+          /* a broken listener must not break the jump */
+        }
+      }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [jumpTo && jumpTo.nonce, chapterId]);
 

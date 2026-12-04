@@ -213,12 +213,11 @@ check('目录行标出当前在讲哪一章，空目录有话可说', () => {
 });
 
 check('Esc 先收目录，不关整本书', () => {
-  const at = code.indexOf('if (!tocOpen) return undefined;');
-  assert(at >= 0, '找不到目录的 Esc 处理');
-  const body = code.slice(at, at + 420);
-  assert(/ev\.key !== 'Escape'/.test(body), '目录没有处理 Escape');
-  assert(/ev\.stopPropagation\(\)/.test(body), '目录的 Escape 没有拦下来，会连书一起关');
-  assert(/window\.addEventListener\('keydown', onKey, true\)/.test(body), 'Esc 没有在捕获阶段接');
+  const at = code.indexOf('NW.useModalEscape(true, () => {');
+  assert(at >= 0, '找不到阅读页的 Esc 总入口');
+  const body = code.slice(at, at + 520);
+  assert(/if \(tocOpen\) \{[\s\S]{0,80}setTocOpen\(false\);[\s\S]{0,40}return;/.test(body), '目录没有先于整本书处理 Escape');
+  assert(!/const onKey = \(ev\) => \{\s*if \(ev\.key !== 'Escape'\) return;/.test(code), '旧的目录 Esc 监听还在');
 });
 
 check('翻页时把「章 + 第几个字」报上去', () => {
@@ -267,16 +266,27 @@ check('阅读页的行距走自己的设置', () => {
   assert(/NW\.t\('行距'\)/.test(code), '阅读面板里没有「行距」这一条');
   assert(/patchReadSettings\(\{ readLineHeight: Number\(ev\.target\.value\) \}\)/.test(code), '面板里的行距没有写进 readLineHeight');
 });
-// R217：目录按钮与字号之间要有缝，目录要「停上去开、移开收」。
-check('目录与字号分开，目录改成悬停展开', () => {
+// R217：目录按钮与字号之间要有缝。R227：目录改成点击/键盘开合，不再靠悬停。
+check('目录与字号分开，目录改成点击开合', () => {
   assert(/\.nw-read-navgap\{/.test(code), '没有 .nw-read-navgap');
   assert(/className: 'nw-read-navgap'/.test(code), '导航条里没有插那道细缝');
-  assert(/const tocCloseTimerRef = React\.useRef\(0\);/.test(code), '没有目录的收起定时器');
-  assert(/onPointerEnter: openToc/.test(code), '目录按钮没有悬停展开');
-  assert(/onPointerLeave: scheduleTocClose/.test(code), '目录按钮没有移开收起');
-  const at = code.indexOf("className: 'nw-read-toc'");
-  const body = code.slice(at, at + 260);
-  assert(/onPointerEnter: cancelTocClose/.test(body), '指针走进目录面板时会被收起');
+  assert(code.indexOf('tocCloseTimerRef') < 0, '目录还在用收起定时器');
+  assert(code.indexOf('onPointerEnter: openToc') < 0, '目录还在悬停展开');
+  assert(/const tocPanelRef = React\.useRef\(null\);/.test(code), '没有目录面板 ref');
+  assert(/const tocFocusRef = React\.useRef\(false\);/.test(code), '没有目录焦点标记');
+  const at = code.indexOf("'aria-haspopup': 'dialog'");
+  assert(at >= 0, '目录按钮没有声明弹出层');
+  const body = code.slice(at, at + 1000);
+  assert(/'data-read-toc': '1'/.test(body), '目录按钮没有标记');
+  assert(/onClick: \(ev\) => \{[\s\S]{0,220}const next = !tocOpen;/.test(body), '目录按钮没有点击开合');
+  assert(/if \(next\) setReadSetOpen\(false\)/.test(body), '目录打开时没有收起阅读设置');
+  assert(/ev\.key !== 'ArrowDown'/.test(body) && /setTocOpen\(true\)/.test(body), '键盘不能打开目录');
+  const panelAt = code.indexOf("className: 'nw-read-toc'");
+  assert(panelAt > 0, '找不到目录面板');
+  const panel = code.slice(panelAt, panelAt + 420);
+  assert(/ref: tocPanelRef/.test(panel), '目录面板没有挂 ref');
+  assert(/tabIndex: -1/.test(panel), '目录面板不能接住焦点');
+  assert(panel.indexOf('onPointerEnter') < 0, '目录面板还在用悬停取消收起');
 });
 // ---------------------------------------------------------------------------
 // R218：阅读字体与写作字体分开。空的 readFontFamily 要回落写作那个值，
@@ -301,8 +311,8 @@ check('阅读设置搬到阅读页上方，设置对话框里不再留一套', (
   assert(/className: 'nw-read-set'/.test(code), '阅读页没有设置面板');
   assert(/NW\.icon\('gear'/.test(code), '面板没有入口按钮');
   assert(/patchReadSettings\(\{ readColumns: 2 \}\)/.test(code), '面板里没有「双栏」');
-  assert(/NW\.useModalEscape\(readSetOpen/.test(code), '面板没有登记 Esc 层');
-  assert(/setReadSetOpen\(false\);\s*\r?\n\s*setTocOpen\(true\);/.test(code), '目录开时没把设置面板收起来');
+  assert(/if \(readSetOpen\) \{[\s\S]{0,80}setReadSetOpen\(false\);[\s\S]{0,40}return;/.test(code), '阅读设置没有并入 Esc 总入口');
+  assert(/if \(next\) setReadSetOpen\(false\);/.test(code), '目录开时没把设置面板收起来');
   assert(/if \(next\) setTocOpen\(false\);/.test(code), '面板开时没把目录收起来');
   assert(!/set\('readLineHeight'/.test(code), '设置对话框里还留着阅读行距');
   assert(!/set\('readFontFamily'/.test(code), '设置对话框里还留着阅读字体');

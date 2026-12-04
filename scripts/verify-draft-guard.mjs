@@ -127,9 +127,11 @@ check('两条整章替换路径共用 settleFullReplace 的记账', () => {
 });
 
 check('草稿写入带上它所基于的正文签名', () => {
-  const src = grab('writeDraftNow');
-  assert(/base: textSig\(/.test(src), 'writeDraftNow 不再记录 base');
-  assert(/at: nowMs\(\)/.test(src), 'writeDraftNow 不再记录时间');
+  const src = grab('writeDraftFor');
+  assert(/record\.base = textSig\(baseText\)/.test(src), 'writeDraftFor 不再记录 base');
+  assert(/at: nowMs\(\)/.test(src), 'writeDraftFor 不再记录时间');
+  const now = grab('writeDraftNow');
+  assert(/writeDraftFor\(id, ta\.value, lastSavedRef\.current\)/.test(now), 'writeDraftNow 不再把基准正文交给 writeDraftFor');
 });
 
 check('读草稿时把 base 一起读出来', () => {

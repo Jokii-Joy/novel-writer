@@ -108,7 +108,7 @@ notes.push('宿主：微软 / 百度 / OpenAI 兼容三种实现，一个 tts �
 
 // 设置浮层的两种收起手势：点别处、Esc（Esc 不能连带把整本书关掉）。
 has(reader, /closest\('\.nw-read-speakbar'\)/, '点别处收浮层', '62-read.js');
-has(reader, /ev\.stopPropagation\(\);\n\s*setSpeakMenu\(false\);/, 'Esc 只收浮层', '62-read.js');
+has(reader, /if \(speakMenu\) \{\n\s*setSpeakMenu\(false\);\n\s*return;/, 'Esc 只收浮层', '62-read.js');
 notes.push('浮层：点别处或按 Esc 收起，Esc 不会顺着把阅读页关掉');
 
 // ---- ④ 偏好留得住 ----------------------------------------------------------

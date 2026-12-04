@@ -88,6 +88,16 @@ if (highlight.status !== 0) {
   process.exit(1);
 }
 
+// R227: 数字开头的正文（1.5、3.14、2023.11、5. 他推门…）不是章标题。
+// 这条规则同时被一键排版和导入分章使用，回归会把整句吞进标题里。
+const typeset = spawnSync(process.execPath, [join(here, 'verify-typeset.mjs')], {
+  stdio: 'inherit',
+});
+if (typeset.status !== 0) {
+  console.error('build-client: 数字行又被当成章标题了（排版/分章会改坏正文）');
+  process.exit(1);
+}
+
 // R203: 「接受 / 拒绝」贴右（列容器默认 stretch，一个关键字就能把按钮拉回整卡宽），
 // 以及点页边签开卡必须**每次落在同一处**。后一条不能靠扫源码：这段把 bundle 里的
 // markAnchorOf / markCardSpotAt / openMarkView 抠出来，喂进假几何真算一遍，同一个
