@@ -332,8 +332,8 @@ mustNot(advice, 'api.getScrollRatio', 'P2-17 不再读 getScrollRatio');
 
 // -------------------------------------------------------------- CSS --
 const css = read('client/src/45-dialogs-css.js');
-must(css, '.nw-lock-input:focus-visible{outline:2px solid var(--nw-brand);', 'P2-5 锁屏输入框恢复键盘焦点环');
-must(css, 'outline:none;border-bottom-color:var(--nw-brand);}', 'P2-5 鼠标焦点保留下划线样式');
+mustNot(css, '.nw-lock-input:focus-visible{outline:2px solid', 'R240 锁屏输入框不再画聚焦外框');
+must(css, '.nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}', 'R240 焦点只保留下划线提示');
 
 // ------------------------------------------------------- 收尾硬化（复审） --
 {

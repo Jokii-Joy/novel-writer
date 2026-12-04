@@ -1,5 +1,10 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百四十轮（R240）**锁屏密码框不再画聚焦外框**：
+  - 去掉 `45-dialogs-css.js` 里锁屏输入框的 `2px outline`：那圈框在浅色主题里像贴了张便签，而且 Chromium 对文本输入框在鼠标点击时也会命中 `:focus-visible`，点一下就会冒出来。
+  - 焦点提示只保留下划线变品牌色，鼠标与键盘看到的是同一种安静样式；`verify-lock-screen` 与 `verify-dialogs-audit` 的断言同步改成「没有外框」。
+  - 生效方式：客户端改动刷新面板即可，无需重启宿主。
+
 - 第二百三十九轮（R239）**全量审计收口：《AUDIT-R226》的 A/B 清单与 17 项 P2 一次修完，另补掉审计后新发现的缺陷**：
   - 依据 `docs/AUDIT-R226.md` 的 A/B 清单与八条并行审计通道，本轮把「会丢稿 / 会写坏库 / 会卡死交互」的问题全部落地；除清单外还修掉了审计后新暴露的缺陷（IMAP 从未真的发 `STARTTLS`、镜像在快照写入前就删书、窄屏抽屉的 `showShelf` 进入暂时性死区等）。新增 8 个 `verify-*-audit.mjs`，`verify-all` 从 33 项增至 **41 项全绿**，`build-client` EXIT 0。
   - **数据与导入**：`A10/B18` 改密根因是 `setPassword` 的修改分支只做纯校验 `verifyPassword`（它不派生、不缓存 key），随后 `decryptAll` 因 key 冷返回 0，却仍然换掉了 key，旧密文从此打不开。现在三个入口（设置 / 修改 / 清除密码）都先 `unlock(old)` 再 `decryptAllStrict()`，失败段数 > 0 立即中止且不换 key；`encryptAllStrict` / `decryptAllStrict` 返回 `{done,failed,skipped}`，写盘失败会抛而不是折成 0。`A7` 导入按字节判定 UTF-8（含 BOM），失败回退 `gb18030`，再用 U+FFFD 比例二次确认，GBK 小说不再整本乱码。`B1` 新增 `readOneStrict` / `readAllStrict`，备份与恢复读不出来就报错，而不是产出空备份。`B2` 冷 key 保存明确抛 `code:'locked'`，不再静默丢一次编辑。`B3` 删除 / 恢复 / 清空都检查 `writeBatch` 结果。`B4` 宿主镜像失败回传 `host-mirror` 并保留 `localOnly`。`B5` 配置了加密但派生不可用时绝不明文落盘。

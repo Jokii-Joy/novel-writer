@@ -257,9 +257,10 @@
   transition:border-color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
 }
 .nw-lock-input::placeholder{letter-spacing:.08em;color:color-mix(in srgb,var(--nw-fg) 38%,var(--nw-fg-soft));opacity:1;}
+/* R240: 不再给聚焦画外框——那圈 2px outline 在浅色主题里像贴了张便签。
+   焦点只靠下划线变品牌色提示，鼠标点进来和键盘 Tab 进来看到同一种安静样式。 */
 .nw-lock-input:focus{outline:none;border-bottom-color:var(--nw-brand);}
-/* P2-5: 键盘用户仍要看得见焦点；鼠标点进来保持原来的下划线样式。 */
-.nw-lock-input:focus-visible{outline:2px solid var(--nw-brand);outline-offset:3px;border-bottom-color:var(--nw-brand);}
+.nw-lock-input:focus-visible{outline:none;border-bottom-color:var(--nw-brand);}
 .nw-lock-input.is-error{border-bottom-color:var(--nw-danger);}
 .nw-lock-input:disabled{opacity:.6;}
 .nw-lock-go{
