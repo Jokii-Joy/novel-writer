@@ -51,15 +51,23 @@ window.__ModuleLoader__.load({
   --nw-fs-second:14px;
   --nw-fs-micro:13px;
   --nw-fs-tiny:12px;
+  /* 11px is the floor. It exists for tabular badges and page-margin numbers
+     (mark tags), which used to be 9px and unreadable at 1x. Anything smaller
+     than this is a bug, not a size. */
+  --nw-fs-2xs:11px;
   --nw-fs-title:17px;
   --nw-lh-base:1.55;
 
   /* radii */
   --nw-r-hair:2px;
+  --nw-r-chip:6px;
   --nw-r-card:12px;
   --nw-r-control:10px;
   --nw-r-modal:16px;
   --nw-r-pill:999px;
+
+  /* focus — one ring for every focusable thing (buttons, inputs, cards). */
+  --nw-focus:2px solid color-mix(in srgb, var(--nw-brand) 70%, transparent);
 
   /* metrics */
   --nw-h-btn:36px;
@@ -121,6 +129,13 @@ window.__ModuleLoader__.load({
      as paper on a desk without turning the writing surface into a card. */
   --nw-shadow-paper:0 1px 1px color-mix(in srgb, var(--nw-fg) 5%, transparent),
                     0 12px 32px color-mix(in srgb, var(--nw-fg) 8%, transparent);
+  /* Shared card language: outline nodes, character cards and log cards all
+     resolve to these three, so one pass on a token moves every card together. */
+  --nw-card-r:var(--nw-r-card);
+  --nw-card-line:1px solid var(--nw-line);
+  --nw-card-shadow:var(--nw-shadow-1);
+  --nw-card-pad:12px;
+  --nw-meta-size:11px;--nw-meta-lh:15px;
   --nw-ring:0 0 0 2px var(--nw-bg), 0 0 0 4px color-mix(in srgb, var(--nw-brand) 55%, transparent);
   --nw-ring-soft:0 0 0 3px color-mix(in srgb, var(--nw-brand) 16%, transparent);
 
@@ -217,10 +232,26 @@ window.__ModuleLoader__.load({
   min-height:var(--nw-h-status);
   border-top:1px solid var(--nw-line-soft);
   background:var(--nw-bg);
-  color:var(--nw-fg-soft);font-size:var(--nw-fs-micro);letter-spacing:.01em;
+  /* Was --nw-fg-soft, which lands at ~3.1:1 on the cream paper — under the 4.5:1
+     the rest of the chrome holds to, and this is the one strip the writer reads
+     without aiming at it. Mixing toward the paper keeps the same "quiet" rank
+     while clearing ~5:1, and inverts correctly on the dark palettes. */
+  color:color-mix(in srgb, var(--nw-fg) 78%, var(--nw-bg));
+  font-size:var(--nw-fs-micro);letter-spacing:.01em;
   font-variant-numeric:tabular-nums;
 }
 .nw-status > span{display:inline-flex;align-items:center;gap:var(--nw-sp-0);min-width:0;white-space:nowrap;}
+.nw-status > .nw-status-main{flex:0 0 auto;max-width:56%;overflow:hidden;text-overflow:ellipsis;}
+.nw-status > .nw-status-mid{gap:var(--nw-sp-4);overflow:hidden;text-overflow:ellipsis;}
+.nw-status > .nw-status-sec{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;}
+/* Phone width: one number of the three, then drop the rest. 本章 is the one the
+   writer is looking at; 本书 / 全部 are a directory-level fact. */
+@container nw (max-width: 720px){
+  .nw-status{gap:var(--nw-sp-3);}
+  .nw-status > .nw-status-sec{display:none;}
+  .nw-status-mid{gap:var(--nw-sp-3);}
+  .nw-status-mid [data-w]{display:none;}
+}
 .nw-status .nw-dot{
   width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:2px;flex:0 0 auto;
   background:var(--nw-idle);
@@ -268,6 +299,19 @@ window.__ModuleLoader__.load({
   background:var(--nw-fg-soft);
 }
 
+/* ---------------------------------------------------------- shared empty -- */
+/* 空态只有一种排版：一句说明 + 一个主行动。大纲、人物、筛选结果共用。 */
+.nw-emptycard{
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;
+  max-width:520px;padding:26px 28px;
+  border:var(--nw-card-line);border-radius:var(--nw-card-r);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--nw-fg) 2.4%,transparent),transparent 62%),var(--nw-bg);
+  box-shadow:var(--nw-card-shadow);
+}
+.nw-emptycard strong{font-family:var(--nw-reading-font);font-size:20px;font-weight:600;line-height:1.45;}
+.nw-emptycard p{margin:0;color:var(--nw-fg-soft);font-size:var(--nw-fs-tiny);line-height:1.8;}
+.nw-emptycard-acts{display:flex;align-items:center;gap:8px;margin-top:4px;}
+
 @media (prefers-reduced-motion: reduce){
   /* 根节点自己的背景/墨色过渡不在这条 * 选择器的覆盖范围里，主题慢速过渡
      （data-theme-slow）因此会在减弱动效时仍然拖 1.2 秒。把根节点也列进来。 */
@@ -289,12 +333,16 @@ window.__ModuleLoader__.load({
     return h(
       'div',
       { className: 'nw-status', role: 'status', 'aria-live': 'polite' },
-      h('span', null, h('i', { className: 'nw-dot', 'data-state': s.saveState || 'idle' }), s.saveText || ''),
+      h('span', { className: 'nw-status-main' }, h('i', { className: 'nw-dot', 'data-state': s.saveState || 'idle' }), s.saveText || ''),
       h('span', { className: 'nw-spacer', style: { flex: 1 } }),
       s.middle || null,
-      h('span', null, s.syncText || ''),
-      h('span', null, s.wordText || ''),
-      h('span', null, s.counterText || ''),
+      // Priority order for the squeeze at the bottom of this comment: what the
+      // writer needs most is 保存状态, then 字数. Sync and the character counter
+      // are the first to go when the column is phone-wide — before R62 they all
+      // stayed and simply printed over each other at 540px.
+      h('span', { className: 'nw-status-sec', 'data-sec': 'sync' }, s.syncText || ''),
+      h('span', { className: 'nw-status-sec' }, s.wordText || ''),
+      h('span', { className: 'nw-status-sec', 'data-sec': 'chars' }, s.counterText || ''),
     );
   };
 
@@ -461,6 +509,39 @@ window.__ModuleLoader__.load({
     if (value < 10000) return (value / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
     return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
   };
+
+  /**
+   * 章节的统一叫法。很多章节标题本身已经写了「第一章 河灯」，再拼一次
+   * 「第1章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
+   */
+  NW.chapterLabel = function chapterLabel(row, index) {
+    const title = String((row && row.title != null ? row.title : row) || '').trim();
+    const no = Number(index) || 0;
+    if (!title) return no > 0 ? '第' + no + '章' : '未命名章节';
+    if (/^第[0-9０-９一二三四五六七八九十百千零〇两]+[章回节卷]/.test(title)) return title;
+    if (/^(序章|楔子|引子|序幕|尾声|终章|后记|番外)/.test(title)) return title;
+    return no > 0 ? '第' + no + '章 · ' + title : title;
+  };
+
+  /** 面向用户的错误文案：英文底层报错要翻成人话，不能直接糊到界面上。 */
+  NW.errText = function errText(err, fallback) {
+    const raw = err && err.message ? String(err.message) : String(err || '');
+    const msg = raw.trim();
+    const low = msg.toLowerCase();
+    if (!msg) return fallback || '操作失败，请再试一次';
+    if (/failed to fetch|networkerror|network error|load failed/.test(low)) {
+      return '连不上模型服务：检查接口地址是否可访问、本机网络是否正常';
+    }
+    if (/timed? ?out|etimedout/.test(low)) return '模型响应超时：稍后再试，或换一个更快的模型';
+    if (/401|unauthorized|invalid api key|incorrect api key/.test(low)) return 'API Key 无效或已过期，请到设置里重新填写';
+    if (/403|forbidden/.test(low)) return '这个 Key 没有调用权限，请检查账号或模型权限';
+    if (/404|not found/.test(low)) return '接口地址或模型名不对：检查 Base URL 与模型名是否匹配';
+    if (/429|rate limit|too many requests/.test(low)) return '请求太频繁或额度用完了，稍后再试';
+    if (/5\d\d|internal server error|bad gateway|service unavailable/.test(low)) {
+      return '模型服务暂时不可用，稍后再试';
+    }
+    return msg || fallback || '操作失败，请再试一次';
+  };
 })();
 
 /* ==== 10-db.js ==== */
@@ -487,8 +568,9 @@ window.__ModuleLoader__.load({
   // of `marks` (a record *about* a range of words, never an edit to the text),
   // so an old database upgrades in place without touching existing rows.
   // R77: 5 adds `lore` — 设定集（人物 / 地点 / 道具 / 随手设定），按书存。
-  const DB_VERSION = 5;
-  const STORES = ['novels', 'chapters', 'versions', 'trash', 'settings', 'notes', 'marks', 'revisions', 'lore'];
+  // R241: 6 adds `outlines` — 书籍大纲（思维导图），任意深度 n 叉树，按书存。
+  const DB_VERSION = 6;
+  const STORES = ['novels', 'chapters', 'versions', 'trash', 'settings', 'notes', 'marks', 'revisions', 'lore', 'outlines'];
   const VERSION_LIMIT = 50;
   const SETTINGS_KEY = 'app';
   const ENC_PREFIX = 'enc:v1:';
@@ -590,6 +672,34 @@ window.__ModuleLoader__.load({
   /** R105: the error behind the last failed batch, for a useful toast. */
   let lastWriteError = null;
   let subscribers = [];
+  /**
+   * R241: 大纲与人物日志也要「像小说一样」自动保存到小说文件目录。
+   *
+   * 它们已经在文件夹快照里（`lore` 随设定集一起走），但自动保存的签名只看
+   * `novels` / `chapters` / 投稿记录 —— 只改了一笔大纲或一条人物日志时，那口钟
+   * 根本不响，目录里就一直是旧的那份。这里只记一个单调递增的计数：任何一次
+   * `writeBatch` 碰了这两桶就 +1，调用方拿它和「上次成功写盘时的值」比对即可，
+   * 不必为了判断「变没变」再把整库读一遍。
+   *
+   * 故意只收 `lore` / `outlines` 两桶：标注、便签、已接收建议、设置虽然也在快照里，
+   * 但它们的触发时机不在本轮范围内，动了就等于改了别的功能的行为。
+   */
+  const FOLDER_META_STORES = ['lore', 'outlines'];
+  let folderMetaTick = 0;
+
+  function bumpFolderMetaTick(ops) {
+    for (let i = 0; i < ops.length; i += 1) {
+      if (FOLDER_META_STORES.indexOf(ops[i].store) >= 0) {
+        folderMetaTick += 1;
+        return;
+      }
+    }
+  }
+
+  /** R241: 见 `folderMetaTick` —— 读到的是「上次成功写盘之后又变过几次」。 */
+  function folderMetaRevision() {
+    return folderMetaTick;
+  }
   /** Keeps version timestamps strictly increasing even inside one millisecond. */
   let lastVersionStamp = 0;
   /**
@@ -716,6 +826,14 @@ window.__ModuleLoader__.load({
           // a character exists across the whole novel, not inside one scene.
           if (!db.objectStoreNames.contains('lore')) {
             const store = db.createObjectStore('lore', { keyPath: 'id' });
+            store.createIndex('byNovelId', 'novelId', { unique: false });
+          }
+          // R241: 书籍大纲（思维导图）。任意深度 n 叉树，按书存；与章节是
+          // 「一对多可选关联」，所以 chapterId 可空，且章节被删时保留为孤儿
+          // （不自动清空）。中心主题节点（书名）是虚拟的，不落盘——见契约 §3.3。
+          // 只用 contains / createObjectStore / createIndex 三个已在别处用过的 API。
+          if (!db.objectStoreNames.contains('outlines')) {
+            const store = db.createObjectStore('outlines', { keyPath: 'id' });
             store.createIndex('byNovelId', 'novelId', { unique: false });
           }
         } catch (err) {
@@ -852,6 +970,11 @@ window.__ModuleLoader__.load({
             }
           }),
       )
+      .then((ok) => {
+        // R241: 只有真正落盘成功的写才计一次数（失败会在下面重试一次）。
+        bumpFolderMetaTick(ops);
+        return ok;
+      })
       .catch((err) => {
         // R105: a closed or blocked connection (browser eviction, another
         // window upgrading the schema, an aborted transaction) makes every
@@ -1238,6 +1361,18 @@ window.__ModuleLoader__.load({
       trashItem.payload.lore = lore;
       for (let i = 0; i < lore.length; i += 1) {
         ops.push({ store: 'lore', type: 'delete', key: lore[i].id });
+      }
+    }
+    // R241: 书籍大纲随书进回收站（节点级删除不进回收站，但删书时整棵树必须
+    // 跟着走，否则撤销回来时大纲已经没了）。必须在 writeBatch 之前 push。
+    const allOutlines = await readAllStrict('outlines');
+    const outlines = allOutlines.filter(function (row) {
+      return row && row.novelId === id;
+    });
+    if (outlines.length) {
+      trashItem.payload.outlines = outlines;
+      for (let i = 0; i < outlines.length; i += 1) {
+        ops.push({ store: 'outlines', type: 'delete', key: outlines[i].id });
       }
     }
     const allRevisions = await readAllStrict('revisions');
@@ -1926,6 +2061,32 @@ window.__ModuleLoader__.load({
     return hydrateVersion(record);
   }
 
+  /**
+   * R241 · F2：把 AI 打分结果挂在版本行上（【裁定 Q-05】，明文元数据，与加密的
+   * `content` 并存）。
+   *
+   * 【硬约束 H-13】必须用 `readOne`（原始行）而不是 `getVersion`（已解密）——
+   * 否则会把明文写回 `content`，破坏 `enc:v1:` 密文形态（既有
+   * `saveChapterContentUnlocked` 的数据丢失守卫就是防这个）。
+   *
+   * `score === null` 清除分数；同 versionId 反复打分只保留最后一次（覆盖写）。
+   * 返回值**不解密**（`content: ''`），避免在锁屏态抛错。
+   */
+  async function setVersionScore(versionId, score) {
+    if (!versionId) return undefined;
+    return serialise('chapter', async function () {
+      const raw = await readOne('versions', String(versionId));
+      if (!raw) return undefined;
+      const next = Object.assign({}, raw);
+      if (score === null || score === undefined) delete next.score;
+      else next.score = score;
+      const ok = await writeBatch([{ store: 'versions', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存评分失败');
+      notify();
+      return Object.assign({}, next, { content: '' });
+    });
+  }
+
   // --------------------------------- trash -----------------------------------
 
   async function listTrash() {
@@ -1991,6 +2152,17 @@ window.__ModuleLoader__.load({
     // book and undoing it no longer leaves those rows orphaned (or loses them
     // when the trash is emptied).
     for (const key of ['lore', 'revisions']) {
+      const rows = Array.isArray(payload[key]) ? payload[key] : [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!row || !row.id) continue;
+        ops.push({ store: key, type: 'put', value: row });
+      }
+    }
+    // R241: 书籍大纲随书还原。这是**独立循环**——上面的 ['lore', 'revisions']
+    // 字面量被 scripts/verify-no-notes.mjs 当构建门禁断言（必须恰好出现一次），
+    // 改它会让 npm run build 必然 FAIL，所以绝对不能往那个数组里加键。
+    for (const key of ['outlines']) {
       const rows = Array.isArray(payload[key]) ? payload[key] : [];
       for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
@@ -2493,18 +2665,145 @@ window.__ModuleLoader__.load({
   // ---------------------------------------------------------------------------
   const LORE_KINDS = { character: 1, place: 1, item: 1, note: 1 };
 
+  /**
+   * R246 · C2：人物日志从 200 提到 1000。长篇主角写到后期，200 条一定不够；
+   * 旧上限会让「记一条」直接抛错。仍然有硬上限，仍然不静默丢最旧。
+   */
+  const JOURNAL_LIMIT = 1000;
+  const JOURNAL_TEXT_MAX = 1000;
+  /** 日志类型：事件 / 心理 / 关系 / 伏笔 / 道具 / 伤病 / 其它。 */
+  const JOURNAL_KINDS = {
+    event: 1, psych: 1, relation: 1, foreshadow: 1, item: 1, injury: 1, other: 1,
+  };
+
+  /**
+   * R241: 人物日志条目的归一。`cleanJournal` 是**读时防御**：
+   *   - 非数组 → []
+   *   - 非对象 / text 空 / 无 id → 丢弃（不代生成 id，避免掩盖上游 bug）
+   *   - id 重复 → 保留第一条
+   *   - 排序：at 降序 → createdAt 降序 → id 字典序（稳定）
+   *   - 超过 JOURNAL_LIMIT → 保留前 JOURNAL_LIMIT 条（只在读取 / 迁移路径出现；
+   *     addJournal 走抛错路径）
+   */
+  /** 字符串数组清洗：去空、去重、限长、限条数。 */
+  function cleanStrList(input, maxItems, maxLen) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length && out.length < maxItems; i += 1) {
+      const value = String(input[i] == null ? '' : input[i]).trim().slice(0, maxLen);
+      if (!value || seen[value]) continue;
+      seen[value] = true;
+      out.push(value);
+    }
+    return out;
+  }
+
+  function cleanJournal(input) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length; i += 1) {
+      const entry = input[i];
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.id == null || entry.id === '') continue;
+      const id = String(entry.id);
+      if (seen[id]) continue;
+      const text = String(entry.text == null ? '' : entry.text).trim().slice(0, JOURNAL_TEXT_MAX);
+      if (!text) continue;
+      seen[id] = true;
+      const createdAt = Number(entry.createdAt) || 0;
+      const rawAt = Number(entry.at);
+      const kind = JOURNAL_KINDS[String(entry.kind || '')] ? String(entry.kind) : 'event';
+      out.push({
+        id: id,
+        // 0 = 作者明确「不记故事内时间」，不能再回填成现实时间。
+        at: rawAt === 0 ? 0 : (Number.isFinite(rawAt) && rawAt > 0 ? rawAt : createdAt),
+        chapterId: typeof entry.chapterId === 'string' && entry.chapterId ? entry.chapterId : null,
+        // C2：日志不只发生在「某一章」，也可能是伏笔 / 关系变化 / 伤病；
+        // 这三项都可空，旧条目读出来是 event + 空数组，形态不变。
+        kind: kind,
+        people: cleanStrList(entry.people, 12, 40),
+        tags: cleanStrList(entry.tags, 8, 20),
+        outlineId: typeof entry.outlineId === 'string' && entry.outlineId ? entry.outlineId : null,
+        text: text,
+        createdAt: createdAt,
+        updatedAt: Number(entry.updatedAt) || createdAt,
+      });
+    }
+    out.sort(function (a, b) {
+      if (a.at !== b.at) return b.at - a.at;
+      if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return out.length > JOURNAL_LIMIT ? out.slice(0, JOURNAL_LIMIT) : out;
+  }
+
+  /** 人物档案的附加字段。只收已知键，未知键丢弃；全空返回 null（不落空壳）。 */
+  function cleanProfile(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const profile = {
+      role: String(data.role == null ? '' : data.role).trim().slice(0, 40),
+      faction: String(data.faction == null ? '' : data.faction).trim().slice(0, 40),
+      aliases: cleanStrList(data.aliases, 8, 20),
+      tags: cleanStrList(data.tags, 10, 16),
+      firstChapterId: typeof data.firstChapterId === 'string' && data.firstChapterId ? data.firstChapterId : null,
+    };
+    if (!profile.role && !profile.faction && !profile.aliases.length
+      && !profile.tags.length && !profile.firstChapterId) return null;
+    return profile;
+  }
+
+  /** 人物关系：目标人物 + 关系词 + 起始章节 + 备注。 */
+  function cleanRelations(input) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length && out.length < 60; i += 1) {
+      const row = input[i];
+      if (!row || typeof row !== 'object') continue;
+      if (row.id == null || row.id === '') continue;
+      const targetId = String(row.targetId == null ? '' : row.targetId);
+      if (!targetId) continue;
+      const id = String(row.id);
+      if (seen[id]) continue;
+      seen[id] = true;
+      out.push({
+        id: id,
+        targetId: targetId,
+        label: String(row.label == null ? '' : row.label).trim().slice(0, 24) || '关系',
+        note: String(row.note == null ? '' : row.note).trim().slice(0, 200),
+        sinceChapterId: typeof row.sinceChapterId === 'string' && row.sinceChapterId
+          ? row.sinceChapterId : null,
+      });
+    }
+    return out;
+  }
+
   function cleanLore(input) {
     const data = input || {};
     const novelId = String(data.novelId || '');
     const name = String(data.name == null ? '' : data.name).trim().slice(0, 80);
     if (!novelId || !name) return null;
     const kind = LORE_KINDS[String(data.kind || '')] ? String(data.kind) : 'character';
-    return {
+    const out = {
       novelId: novelId,
       kind: kind,
       name: name,
       body: String(data.body == null ? '' : data.body).slice(0, 4000),
     };
+    // R241: 人物日志。只在 kind === 'character' 且清洗后非空时才写这个键 ——
+    // 既有 place / item / note 三类卡的落盘形态逐字节不变。
+    if (kind === 'character') {
+      const journal = cleanJournal(data.journal);
+      if (journal.length) out.journal = journal;
+      // C2：人物档案与关系。仍然是可选键，旧行读出来没有它们。
+      const profile = cleanProfile(data.profile);
+      if (profile) out.profile = profile;
+      const relations = cleanRelations(data.relations);
+      if (relations.length) out.relations = relations;
+    }
+    return out;
   }
 
   async function listLore(novelId) {
@@ -2541,18 +2840,1004 @@ window.__ModuleLoader__.load({
     const merged = cleanLore(Object.assign({}, current, patch || {}));
     if (!merged) return undefined;
     const next = Object.assign({}, current, merged, { updatedAt: now() });
+    // R241: cleanLore 在 kind !== 'character' 时**不返回** journal 键，而 next 以
+    // current 为底 → Object.assign 不会删掉 current.journal。把人物改成「地点」
+    // 后日志会残留在盘上（改回人物时复活，与 UI 的确认语义矛盾）。必须显式删。
+    // 既有 lore 行根本没有 journal 键 → delete 对它们是 no-op，零回归。
+    if (!Object.prototype.hasOwnProperty.call(merged, 'journal')) delete next.journal;
+    if (!Object.prototype.hasOwnProperty.call(merged, 'profile')) delete next.profile;
+    if (!Object.prototype.hasOwnProperty.call(merged, 'relations')) delete next.relations;
     const ok = await writeBatch([{ store: 'lore', type: 'put', value: next }]);
     if (!ok) throw new Error('保存设定失败');
     notify();
     return next;
   }
 
-  async function deleteLore(id) {
-    if (!id) return false;
+  // ---------------------------------------------------------------------------
+  // 人物日志（R241 · F1-b）
+  //
+  // 挂在既有 lore 行上（kind === 'character'），全部经 updateLore 落盘，
+  // 不新写写入路径。按时间倒序；可关联章节（章节被删 → 保留 chapterId 原值）。
+  // ---------------------------------------------------------------------------
+
+  /** 读出某个人物的日志（时间倒序）。读失败 / 无 journal 键 → []。 */
+  async function listJournals(loreId) {
+    if (!loreId) return [];
+    const row = await readOne('lore', String(loreId));
+    if (!row || !Array.isArray(row.journal)) return [];
+    return cleanJournal(row.journal);
+  }
+
+  async function addJournal(loreId, input) {
+    if (!loreId) return undefined;
+    const data = input || {};
+    const text = String(data.text == null ? '' : data.text).trim();
+    if (!text) throw new Error('日志内容不能为空');
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      // 只有 character 有日志；其它 kind 的行没有日志区，落到这里一律 no-op。
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      // 【裁定 Q11】超限必须抛错，不得静默丢最旧 —— 静默丢数据用户无法察觉。
+      if (existing.length >= JOURNAL_LIMIT) throw new Error('日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些');
+      const stamp = now();
+      const rawAt = Number(data.at);
+      const entry = {
+        id: uid('jrn'),
+        at: rawAt === 0 ? 0 : (Number.isFinite(rawAt) && rawAt > 0 ? rawAt : stamp),
+        chapterId: typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
+        kind: JOURNAL_KINDS[String(data.kind || '')] ? String(data.kind) : 'event',
+        people: cleanStrList(data.people, 12, 40),
+        tags: cleanStrList(data.tags, 8, 20),
+        outlineId: typeof data.outlineId === 'string' && data.outlineId ? data.outlineId : null,
+        text: text.slice(0, JOURNAL_TEXT_MAX),
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      const nextList = cleanJournal(existing.concat([entry]));
+      // 全部经 updateLore 落盘（契约 §4.5），不新写写入路径。
+      const row = await updateLore(loreId, { journal: nextList });
+      if (!row) return undefined;
+      return entry;
+    });
+  }
+
+  async function updateJournal(loreId, entryId, patch) {
+    if (!loreId || !entryId) return undefined;
+    const data = patch || {};
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      let target = null;
+      for (let i = 0; i < existing.length; i += 1) {
+        if (existing[i].id === String(entryId)) target = existing[i];
+      }
+      if (!target) return undefined;
+      const next = Object.assign({}, target);
+      // patch 只接受 { at?, chapterId?, text? }；createdAt 不变。
+      if (Object.prototype.hasOwnProperty.call(data, 'at')) {
+        const rawAt = Number(data.at);
+        if (rawAt === 0) next.at = 0;
+        else if (Number.isFinite(rawAt) && rawAt > 0) next.at = rawAt;
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'chapterId')) {
+        next.chapterId = typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null;
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'text')) {
+        const text = String(data.text == null ? '' : data.text).trim();
+        if (!text) throw new Error('日志内容不能为空');
+        next.text = text.slice(0, JOURNAL_TEXT_MAX);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'kind')) {
+        next.kind = JOURNAL_KINDS[String(data.kind || '')] ? String(data.kind) : 'event';
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'people')) {
+        next.people = cleanStrList(data.people, 12, 40);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'tags')) {
+        next.tags = cleanStrList(data.tags, 8, 20);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'outlineId')) {
+        next.outlineId = typeof data.outlineId === 'string' && data.outlineId ? data.outlineId : null;
+      }
+      next.updatedAt = now();
+      const nextList = cleanJournal(
+        existing.map(function (row) {
+          return row.id === target.id ? next : row;
+        }),
+      );
+      const row = await updateLore(loreId, { journal: nextList });
+      if (!row) return undefined;
+      return next;
+    });
+  }
+
+  async function deleteJournal(loreId, entryId) {
+    if (!loreId || !entryId) return false;
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return false;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      let found = false;
+      const nextList = [];
+      for (let i = 0; i < existing.length; i += 1) {
+        if (existing[i].id === String(entryId)) {
+          found = true;
+          continue;
+        }
+        nextList.push(existing[i]);
+      }
+      if (!found) return false;
+      const row = await updateLore(loreId, { journal: nextList });
+      return !!row;
+    });
+  }
+
+  /** C2：新增一条人物关系。关系 id 由 DB 生成，UI 不负责造 id。 */
+  async function addCharacterRelation(loreId, input) {
+    if (!loreId) return undefined;
+    const data = input || {};
+    const targetId = String(data.targetId == null ? '' : data.targetId);
+    if (!targetId) throw new Error('先选一个人物');
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.relations) ? cleanRelations(current.relations) : [];
+      if (existing.length >= 60) throw new Error('关系最多 60 条');
+      const entry = {
+        id: uid('rel'),
+        targetId: targetId,
+        label: String(data.label == null ? '' : data.label).trim().slice(0, 24) || '关系',
+        note: String(data.note == null ? '' : data.note).trim().slice(0, 200),
+        sinceChapterId: typeof data.sinceChapterId === 'string' && data.sinceChapterId
+          ? data.sinceChapterId : null,
+      };
+      const row = await updateLore(loreId, { relations: existing.concat([entry]) });
+      return row ? entry : undefined;
+    });
+  }
+
+  async function deleteCharacterRelation(loreId, relationId) {
+    if (!loreId || !relationId) return false;
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return false;
+      const existing = Array.isArray(current.relations) ? cleanRelations(current.relations) : [];
+      const next = existing.filter(function (row) { return row.id !== String(relationId); });
+      if (next.length === existing.length) return false;
+      const row = await updateLore(loreId, { relations: next });
+      return !!row;
+    });
+  }
+
+  async function deleteLore(id) {    if (!id) return false;
     const ok = await writeBatch([{ store: 'lore', type: 'delete', key: String(id) }]);
     if (!ok) return false;
     notify();
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 书籍大纲 · 思维导图（R241 · F1-a）
+  //
+  // 任意深度 n 叉树，按书存；与章节是「一对多可选关联」（chapterId 可空，章节被
+  // 删时保留为孤儿，不自动清空）。中心主题节点（书名）是**虚拟的，不落盘** ——
+  // `parentId === null` 的行是一级分支，不是「根」。
+  //
+  // 落盘形状（契约 §3.2，完整）：id / novelId / parentId / chapterId / title /
+  // summary / order / collapsed / createdAt / updatedAt。**不得**写视口、坐标、
+  // 派生字段（cleanOutline 会丢弃）。
+  //
+  // 三条不变量（§3.4，违反即**显式拒绝**，禁止静默降级）：
+  //   O-1 无环  O-2 父存在且同书  O-3 非自父
+  // ---------------------------------------------------------------------------
+
+  /** 【裁定 Q9】复制既有 chapterSort，不重构 orderChapters（2000+ 章节热路径）。 */
+  function outlineSort(a, b) {
+    const oa = Number(a.order) || 0;
+    const ob = Number(b.order) || 0;
+    if (oa !== ob) return oa - ob;
+    return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+  }
+
+  /** 【裁定 Q9】复制既有 orderChapters（walk 本来就是递归的，天然支持任意深度）。 */
+  function orderOutlines(rows) {
+    const roots = [];
+    const children = {};
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const parent = row.parentId == null ? null : String(row.parentId);
+      if (parent == null) roots.push(row);
+      else {
+        if (!children[parent]) children[parent] = [];
+        children[parent].push(row);
+      }
+    }
+    roots.sort(outlineSort);
+    const keyList = Object.keys(children);
+    for (let i = 0; i < keyList.length; i += 1) children[keyList[i]].sort(outlineSort);
+
+    const out = [];
+    const seen = {};
+    const walk = (row) => {
+      if (!row || seen[row.id]) return; // seen 防环（O-1 的读时防御）
+      seen[row.id] = true;
+      out.push(row);
+      const kids = children[String(row.id)] || [];
+      for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
+    };
+    for (let i = 0; i < roots.length; i += 1) walk(roots[i]);
+    // 父不存在的行（O-2 读时防御）与环残留节点，按 outlineSort 追加在末尾。
+    const leftovers = [];
+    for (let i = 0; i < rows.length; i += 1) if (!seen[rows[i].id]) leftovers.push(rows[i]);
+    leftovers.sort(outlineSort);
+    for (let i = 0; i < leftovers.length; i += 1) walk(leftovers[i]);
+    return out;
+  }
+
+  /**
+   * 归一为 §3.2 的持久化形状。`novelId` 空 → null（调用方据此返回 undefined）。
+   * 不裁剪 id / createdAt / updatedAt —— 那三个由 createOutline / updateOutline 负责。
+   */
+  const OUTLINE_KINDS = { volume: 1, chapter: 1, scene: 1, note: 1 };
+  const OUTLINE_STATES = { todo: 1, writing: 1, done: 1 };
+
+  /**
+   * R246 · L2：旧大纲行没有 kind。按标题推断一次，只在读时用，不写盘；
+   * 用户一编辑就会被显式 kind 覆盖。这样旧数据不会突然全部变成「设定」。
+   */
+  function inferOutlineKind(title, chapterId) {
+    if (chapterId) return 'chapter';
+    const text = String(title == null ? '' : title).trim();
+    if (/^第[一二三四五六七八九十百千\d]+卷/.test(text) || /^卷[·\s]/.test(text)) return 'volume';
+    if (/^第[一二三四五六七八九十百千\d]+章/.test(text)) return 'chapter';
+    // 旧数据里绝大多数节点都是「还没写的章」。默认成章，至少还能绑定/生成；
+    // 想标成伏笔的用户可以显式改 kind。
+    return 'chapter';
+  }
+
+  /** 读时的口径：显式 kind 优先，旧行（没有 kind）按标题推断。 */
+  function outlineKindOf(row) {
+    const value = row || {};
+    const kind = String(value.kind || '');
+    return OUTLINE_KINDS[kind] ? kind : inferOutlineKind(value.title, value.chapterId);
+  }
+
+  function cleanOutline(input) {
+    const data = input || {};
+    const novelId = String(data.novelId || '');
+    if (!novelId) return null;
+    const title = String(data.title == null ? '' : data.title).trim().slice(0, 80) || '未命名大纲';
+    const kindRaw = String(data.kind || '');
+    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(title, data.chapterId);
+    // 只有「章 / 场景」能绑章节。卷节点、伏笔/设定节点即使旧数据里有 chapterId，
+    // 读出来也不再当成绑定 —— 这是 L2 修掉的逻辑漏洞。
+    const canBind = kind === 'chapter' || kind === 'scene';
+    const out = {
+      novelId: novelId,
+      parentId: data.parentId == null || data.parentId === '' ? null : String(data.parentId),
+      chapterId: canBind && typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
+      kind: kind,
+      title: title,
+      // 不 trim：保留用户换行。
+      summary: String(data.summary == null ? '' : data.summary).slice(0, 2000),
+      order: Number.isFinite(Number(data.order)) && Number(data.order) >= 0 ? Math.floor(Number(data.order)) : 0,
+      // 恒写键，严格布尔比较（不用 !! 兜底，避免字符串 'false' 被当真）。
+      collapsed: data.collapsed === true,
+    };
+    // 手动状态只对「章 / 场景」有意义；卷和伏笔的状态是派生值，不落盘。
+    if (canBind && OUTLINE_STATES[String(data.status || '')]) out.status = String(data.status);
+    return out;
+  }
+
+  /**
+   * O-2 / O-3 / O-1 的写前校验。违反 → false（调用方据此拒绝）。
+   *
+   * R261 · 大纲只分两级：只有「卷」能收子节点，并且卷下面只能挂「章」。
+   *   · 新建 / 换父 / 改类型：严格按两级大纲校验；
+   *   · 旧数据（没有 kind，或章下面曾经挂过场景）：父子关系没变、只是在同一个
+   *     父下面挪顺序时放行（oldParentId 传进来），不把用户的历史数据锁死。
+   */
+  function outlineParentOk(all, row, parentId, oldParentId) {
+    if (parentId === null) return true;
+    if (parentId === row.id) return false; // O-3 自父
+    let found = null;
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i] && all[i].id === parentId) {
+        found = all[i];
+        break;
+      }
+    }
+    if (!found) return false; // O-2 父不存在
+    if (String(found.novelId) !== String(row.novelId)) return false; // O-2 跨书
+    // O-1 成环：把节点拖进自己的子树。复用既有 collectDescendants（store 无关、
+    // 自带 seen 防环、返回所有后代 id 且不含 rootId）。
+    if (collectDescendants(all, row.id).indexOf(parentId) >= 0) return false;
+    if (outlineKindOf(found) !== 'volume') {
+      // 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
+      return oldParentId != null && String(oldParentId) === String(parentId);
+    }
+    // 卷下面只能放章（卷、设定都不能再往里塞）。
+    return outlineKindOf(row) === 'chapter';
+  }
+
+  /**
+   * 一次 O(n) 建树 + 派生字段（契约 §3.9）。全部不落盘、不进备份。
+   * `Map<id, node>` 索引父节点 —— 禁止 findIndex 找父（O(n²)）。
+   */
+  function enrichOutlines(rows) {
+    const ordered = orderOutlines(rows);
+    const byId = new Map();
+    for (let i = 0; i < ordered.length; i += 1) {
+      const row = ordered[i];
+      byId.set(String(row.id), Object.assign({}, row, {
+        children: [],
+        depth: 0,
+        hasChildren: false,
+        descendantCount: 0,
+        visible: true,
+        bindState: 'unbound',
+        chapter: null,
+        // L2：旧行没有 kind / status，读时补一次推断，不写盘。
+        kind: OUTLINE_KINDS[String(row.kind || '')]
+          ? String(row.kind)
+          : inferOutlineKind(row.title, row.chapterId),
+        state: 'todo',
+        stateAuto: true,
+        displaySummary: '',
+      }));
+    }
+    // 建 children / depth（一次遍历，父已在 Map 里）。
+    for (let i = 0; i < ordered.length; i += 1) {
+      const row = ordered[i];
+      const node = byId.get(String(row.id));
+      const parentId = row.parentId == null ? null : String(row.parentId);
+      if (parentId === null) continue;
+      const parent = byId.get(parentId);
+      if (!parent) continue; // 父不存在 → 读时归入 leftovers（顶层）
+      parent.children.push(node);
+      node.depth = parent.depth + 1;
+    }
+    // 一次遍历算 visible / hasChildren / descendantCount。
+    for (let i = 0; i < ordered.length; i += 1) {
+      const node = byId.get(String(ordered[i].id));
+      node.hasChildren = node.children.length > 0;
+      // 自身没有任何祖先 collapsed === true 时为 true；parentId === null 恒为 true。
+      let visible = true;
+      let cursor = node;
+      let guard = 0;
+      while (cursor && cursor.parentId != null && guard < ordered.length + 2) {
+        const parent = byId.get(String(cursor.parentId));
+        if (!parent) break;
+        if (parent.collapsed === true) {
+          visible = false;
+          break;
+        }
+        cursor = parent;
+        guard += 1;
+      }
+      node.visible = visible;
+    }
+    // descendantCount = 子树节点数（不含自身）。自底向上累计。
+    const out = [];
+    for (let i = 0; i < ordered.length; i += 1) out.push(byId.get(String(ordered[i].id)));
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const node = out[i];
+      let count = 0;
+      const stack = node.children.slice();
+      const seen = {};
+      while (stack.length) {
+        const kid = stack.pop();
+        if (!kid || seen[kid.id]) continue;
+        seen[kid.id] = true;
+        count += 1;
+        for (let k = 0; k < kid.children.length; k += 1) stack.push(kid.children[k]);
+      }
+      node.descendantCount = count;
+    }
+    // L2：写作状态。章/场景优先手动状态，否则从绑定章节派生；卷/伏笔从子树汇总。
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const node = out[i];
+      const manual = OUTLINE_STATES[String(node.status || '')] ? String(node.status) : '';
+      const canBind = node.kind === 'chapter' || node.kind === 'scene';
+      if (canBind) {
+        if (manual) {
+          node.state = manual;
+          node.stateAuto = false;
+        } else if (node.chapter) {
+          node.state = node.chapter.status === 'done'
+            ? 'done'
+            : (Number(node.chapter.wordCount) > 0 ? 'writing' : 'todo');
+          node.stateAuto = true;
+        } else {
+          node.state = 'todo';
+          node.stateAuto = true;
+        }
+        continue;
+      }
+      if (!node.children.length) {
+        node.state = 'todo';
+        node.stateAuto = true;
+        continue;
+      }
+      let allDone = true;
+      let anyProgress = false;
+      for (let k = 0; k < node.children.length; k += 1) {
+        const childState = node.children[k].state;
+        if (childState !== 'done') allDone = false;
+        if (childState === 'writing' || childState === 'done') anyProgress = true;
+      }
+      node.state = allDone ? 'done' : (anyProgress ? 'writing' : 'todo');
+      node.stateAuto = true;
+    }
+    return out;
+  }
+
+  /** 绑定的章节是否还在（chapters 主键点查）。 */
+  async function outlineChapterOf(chapterId) {
+    if (!chapterId) return null;
+    const chapter = await readOne('chapters', chapterId);
+    if (!chapter) return null;
+    const stored = Number(chapter.wordCount);
+    return {
+      id: chapter.id,
+      title: String(chapter.title == null ? '' : chapter.title) || '未命名章节',
+      wordCount: Number.isFinite(stored) && stored >= 0 ? stored : 0,
+      // L2：绑定节点默认复用章节自己的简介与状态，作者不用写两遍。
+      summary: String(chapter.summary == null ? '' : chapter.summary),
+      status: String(chapter.status || ''),
+      targetWords: Number(chapter.targetWords) || 0,
+    };
+  }
+
+  /** §3.10 的三种绑定状态（计算态，不落盘）。 */
+  async function applyBindState(nodes) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node.chapterId) {
+        node.bindState = 'unbound';
+        node.chapter = null;
+        continue;
+      }
+      const chapter = await outlineChapterOf(node.chapterId);
+      if (chapter) {
+        node.bindState = 'bound';
+        node.chapter = chapter;
+      } else {
+        // 孤儿：chapterId 保留原值（章节从回收站恢复后绑定自动复活）。
+        node.bindState = 'orphan';
+        node.chapter = null;
+      }
+    }
+    // L2：节点自己的摘要优先；没写就借章节的一句话简介，避免「大纲和正文脱节」。
+    for (let j = 0; j < nodes.length; j += 1) {
+      const node = nodes[j];
+      const own = String(node.summary == null ? '' : node.summary).trim();
+      const borrowed = node.chapter ? String(node.chapter.summary || '').trim() : '';
+      node.displaySummary = own || borrowed;
+      node.summarySource = own ? 'own' : (borrowed ? 'chapter' : '');
+    }
+    return nodes;
+  }
+
+  /**
+   * 读整本书的大纲。`options.enrich === true` → 追加 §3.9 的派生字段组。
+   * 返回顺序 = orderOutlines（深度优先），前端据此一次 O(n) 建树。
+   * 读失败 → []（用 readIndex，吞错），与 listLore 一致。
+   */
+  async function listOutlines(novelId, options) {
+    if (novelId == null || !String(novelId)) return [];
+    const rows = await readIndex('outlines', 'byNovelId', String(novelId));
+    const filtered = (rows || []).filter(function (row) {
+      return row && row.id && String(row.novelId) === String(novelId);
+    });
+    if (!(options && options.enrich)) return orderOutlines(filtered);
+    return applyBindState(enrichOutlines(filtered));
+  }
+
+  /** 单点读（供右侧详情面板刷新）。enrich → 追加 bindState / chapter（不建树）。 */
+  async function getOutline(id, options) {
+    if (!id) return undefined;
+    const row = await readOne('outlines', String(id));
+    if (!row) return undefined;
+    const out = Object.assign({}, row, {
+      collapsed: row.collapsed === true,
+      children: [],
+      depth: 0,
+      hasChildren: false,
+      descendantCount: 0,
+      visible: true,
+      bindState: 'unbound',
+      chapter: null,
+      kind: OUTLINE_KINDS[String(row.kind || '')]
+        ? String(row.kind)
+        : inferOutlineKind(row.title, row.chapterId),
+      state: 'todo',
+      stateAuto: true,
+      displaySummary: '',
+    });
+    if (options && options.enrich) await applyBindState([out]);
+    if (out.kind === 'chapter' || out.kind === 'scene') {
+      if (OUTLINE_STATES[String(out.status || '')]) {
+        out.state = String(out.status);
+        out.stateAuto = false;
+      } else if (out.chapter) {
+        out.state = out.chapter.status === 'done'
+          ? 'done'
+          : (Number(out.chapter.wordCount) > 0 ? 'writing' : 'todo');
+      }
+    }
+    return out;
+  }
+
+  async function createOutline(novelId, input) {
+    if (!novelId) return undefined;
+    const data = input || {};
+    return serialise('chapter', async function () {
+      const all = await readAll('outlines');
+      const siblings = all.filter(function (row) {
+        return (
+          row &&
+          row.novelId === String(novelId) &&
+          (row.parentId == null ? null : String(row.parentId)) ===
+            (data.parentId == null || data.parentId === '' ? null : String(data.parentId))
+        );
+      });
+      let maxOrder = -1;
+      for (let i = 0; i < siblings.length; i += 1) {
+        const value = Number(siblings[i].order);
+        if (Number.isFinite(value) && value > maxOrder) maxOrder = value;
+      }
+      const stamp = now();
+      const row = Object.assign(
+        { id: uid('outline'), createdAt: stamp, updatedAt: stamp },
+        cleanOutline({
+          novelId: novelId,
+          parentId: data.parentId,
+          chapterId: data.chapterId,
+          kind: data.kind,
+          status: data.status,
+          title: data.title,
+          summary: data.summary,
+          order: maxOrder + 1,
+          // collapsed 恒 false（不接受入参：新建节点一律展开）。
+          collapsed: false,
+        }),
+      );
+      if (!row.novelId) return undefined;
+      // O-1 / O-2 / O-3 违反 → undefined（不抛）。
+      if (!outlineParentOk(all, row, row.parentId)) return undefined;
+      // R261：afterId = 插到这位兄弟后面（章卡片上的「下一章」）。只在同一个
+      // 父子组里生效；找不到就照旧追加在末尾。
+      const afterId = data.afterId == null ? '' : String(data.afterId);
+      const ordered = siblings.slice().sort(function (a, b) {
+        return (Number(a.order) || 0) - (Number(b.order) || 0) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+      });
+      const at = afterId
+        ? ordered.findIndex(function (item) { return String(item.id) === afterId; })
+        : -1;
+      const ops = [];
+      if (at >= 0) {
+        ordered.splice(at + 1, 0, row);
+        row.order = at + 1;
+        for (let i = at + 1; i < ordered.length; i += 1) {
+          if (ordered[i] === row) continue;
+          ops.push({
+            store: 'outlines',
+            type: 'put',
+            value: Object.assign({}, ordered[i], { order: i, updatedAt: stamp }),
+          });
+        }
+      }
+      ops.push({ store: 'outlines', type: 'put', value: row });
+      const ok = await writeBatch(ops);
+      // 【硬约束 H-9 / D-14】写失败必须抛错，不能静默返回 undefined ——
+      // 那会让 UI 以为创建成功。
+      if (!ok) throw new Error('创建大纲失败');
+      notify();
+      return row;
+    });
+  }
+
+  /**
+   * patch 只接受 { title?, summary?, parentId?, chapterId? }。
+   * order 只能经 moveOutline 改；collapsed 只能经 setOutlineCollapsed 改
+   * （把这两个从通用 patch 里摘出来，防止「改标题顺手把 order 写坏」）。
+   * 收到 order / collapsed 键时静默忽略（不抛）。
+   */
+  async function updateOutline(id, patch) {
+    if (!id) return undefined;
+    const data = patch || {};
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const all = await readAll('outlines');
+      const merged = Object.assign({}, current);
+      if (Object.prototype.hasOwnProperty.call(data, 'title')) merged.title = data.title;
+      if (Object.prototype.hasOwnProperty.call(data, 'summary')) merged.summary = data.summary;
+      if (Object.prototype.hasOwnProperty.call(data, 'parentId')) merged.parentId = data.parentId;
+      if (Object.prototype.hasOwnProperty.call(data, 'chapterId')) merged.chapterId = data.chapterId;
+      if (Object.prototype.hasOwnProperty.call(data, 'kind')) merged.kind = data.kind;
+      if (Object.prototype.hasOwnProperty.call(data, 'status')) merged.status = data.status;
+      // R261：旧行没有 kind。没改 kind 时按当前读时口径把它钉住——否则改个标题
+      // 就会按新标题重新推断类型（比如把「卷二」改名后突然变成「章」）。
+      const currentKind = outlineKindOf(current);
+      if (!Object.prototype.hasOwnProperty.call(data, 'kind')) merged.kind = currentKind;
+      const clean = cleanOutline(merged);
+      if (!clean) return undefined;
+      // R261：只有结构真的变了（换父 / 改类型）才按两级大纲校验；
+      // 旧数据改名、改摘要不受影响。
+      const oldParentId = current.parentId == null ? null : String(current.parentId);
+      if (clean.parentId !== oldParentId || clean.kind !== currentKind) {
+        if (!outlineParentOk(all, Object.assign({}, clean, { id: current.id }), clean.parentId, current.parentId)) return undefined;
+        // 自己下面还挂着子节点时，不能把「卷」改成别的类型（章是叶子）。
+        if (clean.kind !== 'volume') {
+          for (let i = 0; i < all.length; i += 1) {
+            if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+          }
+        }
+      }
+      const next = Object.assign({}, current, clean, { updatedAt: now() });
+      // 手动状态被清掉 / 类型变成卷时，不能把旧 status 留在盘上。
+      if (!clean.status) delete next.status;
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存大纲失败');
+      notify();
+      return next;
+    });
+  }
+
+  /** 专用轻量写：只改 collapsed + updatedAt，单行 put。不批量、不 debounce。 */
+  async function setOutlineCollapsed(id, collapsed) {
+    if (!id) return undefined;
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const next = Object.assign({}, current, {
+        collapsed: collapsed === true,
+        updatedAt: now(),
+      });
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存折叠状态失败');
+      notify();
+      return next;
+    });
+  }
+
+  /** 只改 chapterId；不校验章节存在性（允许孤儿）。 */
+  async function bindOutlineChapter(id, chapterId) {
+    if (!id) return undefined;
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const nextChapterId = typeof chapterId === 'string' && chapterId ? chapterId : null;
+      const currentKind = outlineKindOf(current);
+      // 卷 / 伏笔本来不能绑章节；用户明确绑了，就把它当成一章（显式动作优先）。
+      const nextKind = nextChapterId && (currentKind === 'volume' || currentKind === 'note')
+        ? 'chapter'
+        : currentKind;
+      // R261：卷下面还挂着章时，不能把它直接变成章（那会凭空多出一层）。
+      if (currentKind === 'volume' && nextKind === 'chapter') {
+        const all = await readAll('outlines');
+        for (let i = 0; i < all.length; i += 1) {
+          if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+        }
+      }
+      const next = Object.assign({}, current, {
+        chapterId: nextChapterId,
+        kind: nextKind,
+        updatedAt: now(),
+      });
+      if (!nextChapterId) delete next.status;
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存大纲失败');
+      notify();
+      return next;
+    });
+  }
+
+  /**
+   * R246 · L2：把现有章节树一次性灌进大纲。
+   *
+   * 只补「还没被任何大纲节点绑定的章节」，已绑的保持原位置，不重复建。
+   * R261：大纲只分两级（卷 → 章）。导入一律平铺到根上，每一条都是 chapter；
+   * 正文里的子章关系留在正文里，不再搬进大纲。卷是作者手动建的结构容器。
+   * 卷/章节点的摘要先留空，读时自动借章节的「一句话简介」。
+   */
+  async function importChaptersToOutline(novelId) {
+    const id = String(novelId || '');
+    if (!id) return { created: 0 };
+    const chapters = await listChapters(id);
+    if (!chapters.length) return { created: 0 };
+    return serialise('chapter', async function () {
+      const all = await readAll('outlines');
+      const mine = all.filter(function (row) {
+        return row && String(row.novelId) === id;
+      });
+      const outlineByChapter = new Map();
+      for (let i = 0; i < mine.length; i += 1) {
+        if (mine[i].chapterId) outlineByChapter.set(String(mine[i].chapterId), mine[i]);
+      }
+      // 每个父节点下的下一个 order：在已有兄弟的最大值之后追加，不覆盖。
+      const nextOrder = {};
+      for (let i = 0; i < mine.length; i += 1) {
+        const key = mine[i].parentId == null ? '' : String(mine[i].parentId);
+        const value = Number(mine[i].order) || 0;
+        nextOrder[key] = Math.max(nextOrder[key] == null ? -1 : nextOrder[key], value);
+      }
+      const stamp = now();
+      const ops = [];
+      for (let i = 0; i < chapters.length; i += 1) {
+        const chapter = chapters[i];
+        if (!chapter || chapter.id == null) continue;
+        const cid = String(chapter.id);
+        if (outlineByChapter.has(cid)) continue;
+        const parentKey = '';
+        const order = (nextOrder[parentKey] == null ? -1 : nextOrder[parentKey]) + 1;
+        nextOrder[parentKey] = order;
+        const row = {
+          id: uid('outline'),
+          novelId: id,
+          parentId: null,
+          chapterId: cid,
+          kind: 'chapter',
+          title: String(chapter.title == null ? '' : chapter.title).trim() || '未命名章节',
+          summary: '',
+          order: order,
+          collapsed: false,
+          createdAt: stamp,
+          updatedAt: stamp,
+        };
+        ops.push({ store: 'outlines', type: 'put', value: row });
+        outlineByChapter.set(cid, row);
+      }
+      if (!ops.length) return { created: 0 };
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('导入章节大纲失败');
+      notify();
+      return { created: ops.length };
+    });
+  }
+
+  /**
+   * R246 · L2：从一个大纲节点生成章节并绑定。
+   * 父节点已经绑了章节 → 新章挂到那个父章下面，而不是又平铺到根上。
+   * 已有绑定 → 直接把现有章节返回，不重复建。
+   */
+  async function createChapterFromOutline(novelId, outlineId) {
+    const id = String(outlineId || '');
+    if (!id || !novelId) throw new Error('缺少大纲节点');
+    const node = await readOne('outlines', id);
+    if (!node) throw new Error('大纲节点不存在');
+    if (node.chapterId) {
+      const existing = await getChapter(node.chapterId);
+      if (existing) return { chapter: existing, created: false };
+    }
+    let parentChapterId = null;
+    if (node.parentId != null) {
+      const parent = await readOne('outlines', String(node.parentId));
+      if (parent && parent.chapterId) parentChapterId = parent.chapterId;
+    }
+    const chapter = await createChapter(novelId, {
+      title: String(node.title || ''),
+      parentId: parentChapterId,
+    });
+    if (!chapter || !chapter.id) throw new Error('生成章节失败');
+    if (String(node.summary || '').trim()) {
+      await updateChapter(chapter.id, { summary: node.summary });
+    }
+    await bindOutlineChapter(id, chapter.id);
+    return { chapter: chapter, created: true };
+  }
+
+  /**
+   * 连同全部子孙一起删（【裁定 Q19】本轮只有这一种语义）。不删章节。
+   * 【裁定 Q5】不进回收站。删后重排父兄弟组的 order 为 0..n-1（避免留下空洞）。
+   */
+  async function deleteOutline(id) {
+    if (!id) return false;
+    return serialise('chapter', async function () {
+      const all = await readAllStrict('outlines');
+      let current = null;
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && all[i].id === String(id)) current = all[i];
+      }
+      if (!current) return false;
+      const doomedIds = [String(id)].concat(collectDescendants(all, String(id)));
+      const doomed = {};
+      for (let i = 0; i < doomedIds.length; i += 1) doomed[doomedIds[i]] = true;
+      const ops = [];
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && doomed[all[i].id]) ops.push({ store: 'outlines', type: 'delete', key: all[i].id });
+      }
+      // 重排父兄弟组（parentId === null 的行自成一级分支组）。
+      const parentId = current.parentId == null ? null : String(current.parentId);
+      const siblings = all
+        .filter(function (row) {
+          return row && !doomed[row.id] && String(row.novelId) === String(current.novelId)
+            && (row.parentId == null ? null : String(row.parentId)) === parentId;
+        })
+        .sort(outlineSort);
+      for (let i = 0; i < siblings.length; i += 1) {
+        if (Number(siblings[i].order) !== i) {
+          ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, siblings[i], { order: i }) });
+        }
+      }
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('删除大纲失败');
+      notify();
+      return true;
+    });
+  }
+
+  /**
+   * 拖拽落定：改 parentId + 同级顺序。13 步算法照契约 §3.6。
+   * 被拒（不变量违反）→ false（前端回弹 + toast）；写失败 → throw。
+   * 两组都重排（与既有 moveChapterUnlocked 的有意差异：checkOutlines 的
+   * order-gap 能直接查出空洞）。
+   */
+  async function moveOutline(id, newParentId, orderIndex) {
+    if (!id) return false;
+    return serialise('chapter', async function () {
+      // 1. 严格读：拖拽落盘失败必须让 UI 回弹，不能静默。
+      const all = await readAllStrict('outlines');
+      // 2.
+      let current = null;
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && all[i].id === String(id)) current = all[i];
+      }
+      if (!current) return false;
+      // 3. newParentId 归一
+      const nextParent = newParentId == null || newParentId === '' ? null : String(newParentId);
+      // 4. 不变量检查（§3.4）→ 显式拒绝，禁止静默降级为 parentId = null
+      // R261：同一旧父下挪顺序放行（旧数据），换父 / 新挂入按两级大纲校验。
+      if (!outlineParentOk(all, current, nextParent, current.parentId)) return false;
+      // 5.
+      const oldParent = current.parentId == null ? null : String(current.parentId);
+      const norm = (row) => (row.parentId == null ? null : String(row.parentId));
+      // 6.
+      const newSiblings = all
+        .filter(function (row) {
+          return row && row.id !== current.id && String(row.novelId) === String(current.novelId)
+            && norm(row) === nextParent;
+        })
+        .sort(outlineSort);
+      // 7.
+      const requested = Number(orderIndex);
+      const insertAt = Number.isFinite(requested)
+        ? Math.max(0, Math.min(newSiblings.length, Math.floor(requested)))
+        : newSiblings.length;
+      // 8.
+      const ordered = newSiblings.slice();
+      ordered.splice(insertAt, 0, Object.assign({}, current, { parentId: nextParent, updatedAt: now() }));
+      // 9.
+      const ops = [];
+      for (let i = 0; i < ordered.length; i += 1) {
+        const row = ordered[i];
+        // 【硬约束 H-8】必须带 `|| row.id === id`。缺了它：被拖节点若旧 order 恰好
+        // 等于新下标，该行不进 ops → parentId 变更被静默丢弃（节点「跳回去」且
+        // 用户看不出来）。既有 moveChapterUnlocked 的判据也是这个。
+        if (Number(row.order) !== i || row.id === current.id) {
+          ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, row, { order: i }) });
+        }
+      }
+      // 10. 跨父：旧父组也重排（不留空洞）。
+      if (nextParent !== oldParent) {
+        const oldSiblings = all
+          .filter(function (row) {
+            return row && row.id !== current.id && String(row.novelId) === String(current.novelId)
+              && norm(row) === oldParent;
+          })
+          .sort(outlineSort);
+        for (let i = 0; i < oldSiblings.length; i += 1) {
+          if (Number(oldSiblings[i].order) !== i) {
+            ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, oldSiblings[i], { order: i }) });
+          }
+        }
+      }
+      // 11. 位置没变，不写盘。
+      if (!ops.length) return true;
+      // 12.
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('移动大纲失败：IndexedDB 写入未完成');
+      // 13.
+      notify();
+      return true;
+    });
+  }
+
+  /**
+   * 只读诊断（【裁定 Q21】只报告不修复 —— 自动修复是写操作，会掩盖 bug）。
+   * 纯读：不开 readwrite 事务、不调 put / delete。
+   */
+  async function checkOutlines(novelId) {
+    const problems = [];
+    if (novelId == null || !String(novelId)) {
+      return { ok: true, problems: problems };
+    }
+    let rows;
+    try {
+      rows = await readAllStrict('outlines');
+    } catch (err) {
+      return { ok: false, problems: [{ code: 'read-failed', id: '', detail: String((err && err.message) || err || '读取失败') }] };
+    }
+    const mine = (rows || []).filter(function (row) {
+      return row && String(row.novelId) === String(novelId);
+    });
+    const byId = {};
+    for (let i = 0; i < mine.length; i += 1) byId[String(mine[i].id)] = mine[i];
+
+    for (let i = 0; i < mine.length; i += 1) {
+      const row = mine[i];
+      const id = String(row.id);
+      if (row.collapsed !== true && row.collapsed !== false) {
+        problems.push({ code: 'bad-collapsed', id: id, detail: 'collapsed 必须是严格布尔' });
+      }
+      const parentId = row.parentId == null ? null : String(row.parentId);
+      if (parentId === null) continue;
+      if (parentId === id) {
+        problems.push({ code: 'self-parent', id: id, detail: 'parentId 指向自己（O-3）' });
+        continue;
+      }
+      const parent = byId[parentId];
+      if (!parent) {
+        // 父可能在别的书里（跨书）或根本不存在。
+        let crossBook = null;
+        for (let k = 0; k < (rows || []).length; k += 1) {
+          if (rows[k] && String(rows[k].id) === parentId) crossBook = rows[k];
+        }
+        problems.push({
+          code: crossBook ? 'cross-novel-parent' : 'missing-parent',
+          id: id,
+          detail: crossBook ? '父节点属于另一本书（O-2）' : '父节点不存在（O-2）',
+        });
+        continue;
+      }
+      // O-1：沿 parentId 向上走必须到达 null。
+      let cursor = parent;
+      const seen = {};
+      let guard = 0;
+      let cycle = false;
+      while (cursor && cursor.parentId != null && guard < mine.length + 2) {
+        const pid = String(cursor.parentId);
+        if (pid === id) {
+          cycle = true;
+          break;
+        }
+        if (seen[pid]) {
+          cycle = true;
+          break;
+        }
+        seen[pid] = true;
+        cursor = byId[pid];
+        guard += 1;
+      }
+      if (cycle) problems.push({ code: 'cycle', id: id, detail: '沿 parentId 向上走回到了自己（O-1）' });
+    }
+
+    // order-gap：同兄弟组内 order 必须连续 0..n-1。
+    const groups = {};
+    for (let i = 0; i < mine.length; i += 1) {
+      const row = mine[i];
+      const key = row.parentId == null ? '\u0000root' : String(row.parentId);
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(row);
+    }
+    const groupKeys = Object.keys(groups);
+    for (let g = 0; g < groupKeys.length; g += 1) {
+      const list = groups[groupKeys[g]].slice().sort(outlineSort);
+      for (let i = 0; i < list.length; i += 1) {
+        if (Number(list[i].order) !== i) {
+          problems.push({
+            code: 'order-gap',
+            id: String(list[i].id),
+            detail: '同兄弟组 order 不连续（期望 ' + i + '，实际 ' + String(list[i].order) + '）',
+          });
+        }
+      }
+    }
+    return { ok: problems.length === 0, problems: problems };
   }
 
   function subscribe(fn) {
@@ -2613,6 +3898,10 @@ window.__ModuleLoader__.load({
       // thinking about the book, not a transient UI state.
       const revisions = await readAllStrict('revisions');
       const lore = await readAllStrict('lore');
+      // R241: 书籍大纲进 JSON 全量备份。用 readAllStrict（不吞错），与既有 8 个桶
+      // 一致——B1 约定：读失败必须让整个导出失败。派生字段不在 dump() 里
+      // （readAllStrict 拿到的是纯持久化行）。
+      const outlines = await readAllStrict('outlines');
       return {
         novels: novels || [],
         chapters: chapters || [],
@@ -2622,6 +3911,7 @@ window.__ModuleLoader__.load({
         marks: marks || [],
         revisions: revisions || [],
         lore: lore || [],
+        outlines: outlines || [],
       };
     } catch (err) {
       const detail = err && err.message ? '：' + err.message : '';
@@ -2900,6 +4190,7 @@ window.__ModuleLoader__.load({
     init: init,
     close: close,
     subscribe: subscribe,
+    folderMetaRevision: folderMetaRevision,
     listNovels: listNovels,
     getNovel: getNovel,
     createNovel: createNovel,
@@ -2939,6 +4230,30 @@ window.__ModuleLoader__.load({
     createLore: createLore,
     updateLore: updateLore,
     deleteLore: deleteLore,
+    // R241 · F1-b 人物日志（挂在既有 lore 行上，全部经 updateLore 落盘）
+    listJournals: listJournals,
+    addJournal: addJournal,
+    updateJournal: updateJournal,
+    deleteJournal: deleteJournal,
+    addCharacterRelation: addCharacterRelation,
+    deleteCharacterRelation: deleteCharacterRelation,
+    JOURNAL_LIMIT: JOURNAL_LIMIT,
+    JOURNAL_TEXT_MAX: JOURNAL_TEXT_MAX,
+    JOURNAL_KINDS: JOURNAL_KINDS,
+    // R241 · F1-a 书籍大纲（思维导图）
+    listOutlines: listOutlines,
+    getOutline: getOutline,
+    createOutline: createOutline,
+    updateOutline: updateOutline,
+    setOutlineCollapsed: setOutlineCollapsed,
+    bindOutlineChapter: bindOutlineChapter,
+    importChaptersToOutline: importChaptersToOutline,
+    createChapterFromOutline: createChapterFromOutline,
+    deleteOutline: deleteOutline,
+    moveOutline: moveOutline,
+    checkOutlines: checkOutlines,
+    // R241 · F2 版本打分落盘
+    setVersionScore: setVersionScore,
     dump: dump,
     replaceAll: replaceAll,
     /** Exposed for `scripts/verify-restore.mjs`: pure, no IndexedDB involved. */
@@ -4919,6 +6234,179 @@ window.__ModuleLoader__.load({
     return api('selftest', {});
   }
 
+  // -------------------------------- AI 打分 ---------------------------------
+  //
+  // R241 · F2：给**选定版本**的章节稿打分。宿主 `score` 路由是一元的（不做流式、
+  // 不做故障转移、不落盘），所以这里与既有 `revise` / `reviseSafe` 的分工完全
+  // 一致：裸调用留给自己管模型的界面，Safe 变体承担模型故障转移。
+
+  /**
+   * 契约 §7 的 `score` 错误码 → 可读中文。UI 用它渲染错误态，不自己拼文案。
+   * 未列出的 code 走宿主给的 `message` 原文（框架级既有错误码也在那条路上）。
+   */
+  const SCORE_ERROR_TEXT = {
+    'score-empty-text': '这一稿没有正文可以打分',
+    'score-text-too-long': '正文太长（超过 12 万字），请选定单个章节的版本再打分',
+    'model-unavailable': '模型服务不可用，请先在 Harness 里登录一个模型提供方',
+    'empty-model': '模型这次没有返回内容（可能是推理占满了输出预算），请重试或换一个模型',
+    'score-parse-failed': '模型返回的评分格式不对，请重试或换一个模型',
+    aborted: '已取消打分',
+  };
+
+  /** 把一个 score 失败渲染成用户能读的一句话。 */
+  function scoreErrorText(err) {
+    const code = err && err.code ? String(err.code) : '';
+    if (Object.prototype.hasOwnProperty.call(SCORE_ERROR_TEXT, code)) return NW.t(SCORE_ERROR_TEXT[code]);
+    // 上游原文（多为英文）不再占标题行，交给 humanError 分档，原文进「技术详情」。
+    return humanError(err, '打分失败');
+  }
+
+  /** 标题行下面那行小字：只有真的有上游原文时才给，读不出东西就返回空。 */
+  function scoreErrorDetail(err) {
+    const code = err && err.code ? String(err.code) : '';
+    if (code === 'score-upstream-failed') return humanErrorDetail(err);
+    return humanErrorDetail(err);
+  }
+
+  // ------------------------------ 错误说人话 --------------------------------
+  //
+  // R243：宿主自己的错误码本来就是中文，真正会漏到界面上的是**上游 SDK** 的
+  // 原文（`401 Unauthorized`、`fetch failed`、`ETIMEDOUT`……）。用户看到一行
+  // 英文只知道「坏了」，不知道下一步该干什么，也不知道是不是自己写错了。
+  // 这里按「能不能读出动作」分档给中文；原文不丢，挪到 `humanErrorDetail()`
+  // 渲染在标题下面，需要排查的人还看得到。
+  const AI_ERROR_TEXT = {
+    'model-unavailable': '模型服务不可用，请先在 Harness 里登录一个模型提供方',
+    'empty-model': '模型这次没有返回内容（可能是推理占满了输出预算），请重试或换一个模型',
+    'score-parse-failed': '模型返回的评分格式不对，请重试或换一个模型',
+    // R247: 模型输出撞到长度上限 / 非空但解析不出建议，都是模型失败而非「没问题」。
+    'model-truncated': '模型输出达到长度上限，被截断了，请重试，或换一个输出更长的模型',
+    'bad-model-reply': '模型返回的内容无法解析成修改建议，请重试或换一个模型',
+    aborted: '已取消',
+    timeout: '模型响应超时了，请重试或换一个模型',
+  };
+
+  /** 只有拉丁字母、没有任何汉字 —— 这种话不该直接给用户看。 */
+  function looksEnglish(text) {
+    const value = String(text == null ? '' : text);
+    if (!value) return false;
+    return /[A-Za-z]/.test(value) && !/[\u4e00-\u9fa5]/.test(value);
+  }
+
+  /**
+   * 任何一条 AI 失败 → 一句中文。
+   *
+   * `fallback` 是这条链路的动作名（「获取AI建议失败」「打分失败」），英文原文
+   * 认不出来时用它兜底，绝不把 `Error: xxx` 直接甩给作者。
+   */
+  function humanError(err, fallback) {
+    const code = err && err.code ? String(err.code) : '';
+    if (Object.prototype.hasOwnProperty.call(AI_ERROR_TEXT, code)) return NW.t(AI_ERROR_TEXT[code]);
+    const raw = err && err.message ? String(err.message).trim() : '';
+    const text = fallback || '操作没有成功';
+    if (!raw) return text;
+    // 先认英文特征，再看「有没有汉字」：`api()` 的拒绝是
+    // 「网络请求失败：fetch failed」这种中西混排，先按汉字放过就会把
+    // 后半句英文原样甩给作者——这正是用户看到「一款英文错误」的那条路。
+    if (/timeout|timed out|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i.test(raw)) {
+      return NW.t('模型响应超时了，请重试或换一个模型');
+    }
+    if (/fetch failed|network|ECONN|ENOTFOUND|EAI_AGAIN|socket hang up|connection reset/i.test(raw)) {
+      return NW.t('连不上模型服务，请检查网络或稍后再试');
+    }
+    if (/\b(401|403)\b|unauthor|forbidden|api[ _-]?key|invalid token|permission/i.test(raw)) {
+      return NW.t('模型服务拒绝了这个请求（密钥或登录状态有问题），请到 Harness 里检查模型设置');
+    }
+    if (/\b429\b|rate limit|too many requests|quota|insufficient/i.test(raw)) {
+      return NW.t('模型服务限流或额度用完了，过一会儿再试');
+    }
+    if (/\b5\d\d\b|bad gateway|service unavailable|overload|internal error/i.test(raw)) {
+      return NW.t('模型服务暂时不可用，请稍后再试');
+    }
+    if (!looksEnglish(raw)) return raw;
+    return NW.t(text + '：模型那边出了点问题，请稍后重试');
+  }
+
+  /** 给人看的标题行之外，还要不要附一行原始错误。 */
+  function humanErrorDetail(err) {
+    const raw = err && err.message ? String(err.message).trim() : '';
+    if (!raw || !looksEnglish(raw)) return '';
+    return raw.length > 240 ? raw.slice(0, 240) + '…' : raw;
+  }
+
+  /**
+   * 裸调用，不重试。
+   *
+   * 【硬约束 H-18】必须用 `AI_TIMEOUT_MS`（10 分钟），**禁止**用默认的
+   * `API_TIMEOUT_MS`（60 秒）—— 长章节 + 推理模型必然超时，会被误判为「已取消」。
+   *
+   * `focus` 是**逗号分隔的字符串**（不是数组）：既有 `handleRevise` 用
+   * `str(payload.focus)`，传数组会被压成 ''。
+   */
+  function score(input) {
+    const body = input && typeof input === 'object' ? input : {};
+    const payload = { text: String(body.text == null ? '' : body.text) };
+    if (body.provider) payload.provider = String(body.provider);
+    if (body.model) payload.model = String(body.model);
+    if (body.chapterTitle) payload.chapterTitle = String(body.chapterTitle);
+    if (body.novelTitle) payload.novelTitle = String(body.novelTitle);
+    if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
+    else if (body.focus) payload.focus = String(body.focus);
+    // B21：可选取消 —— `input.signal`。abort 一律以 `code:'aborted'` 拒绝，
+    // 所以 `scoreSafe` 不会为一次用户取消弹模型选择框。
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('score', payload, requestOptions);
+  }
+
+  /**
+   * `score` with automatic model failover —— 与 `reviseSafe` 同构。
+   *
+   * 成功时返回 `Object.assign({}, data, { usedModel, failovers })`；
+   * `input.onRetry(candidate, error, index)` 在第二次及以后的尝试前被调用。
+   *
+   * **为什么需要 `scoreSafe`（判断说明，不照抄）**：`score` 是宿主侧唯一真新增的
+   * AI 路由，且契约 §2.5 明确把 `empty-model` / `score-parse-failed` /
+   * `score-upstream-failed` 三个错误码都标成「✅ 可重试」。推理模型返回空串是
+   * 本项目**已实测**的既有故障（`ai.js:743-749` 的注释记录了
+   * `deepseek-v4.1-flash` 把预算全用于思考）。打分是一条用户主动发起、成本
+   * 可感知（一次调用）的动作，让它「换一个模型再试一次」比直接弹「模型调用失败」
+   * 更符合既有 `revise` / `reviseSelection` 的行为。`aborted` 立即停止不重试
+   * （`withModelFallback` 既有约定），且失败后弹 `NW.askModel` 与 `reviseSafe` 一致。
+   */
+  async function scoreSafe(input) {
+    const body = input || {};
+    let list = null;
+    try {
+      list = await models();
+    } catch (err) {
+      list = null;
+    }
+    const preferred = { provider: body.provider, model: body.model };
+    const call = (candidate) => score(Object.assign({}, body, { provider: candidate.provider, model: candidate.model }));
+    const result = await withModelFallback(list, preferred, call, {
+      emptyMessage: NW.t('还没有配置可用的模型，请先在 Harness 里登录一个模型提供方。'),
+      onRetry: body.onRetry,
+    });
+    if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // 取消是用户自己的动作 —— 绝不为此弹模型选择框。
+    if (result.error && result.error.code === 'aborted') throw result.error;
+    const picked = await askModelForRetry({
+      kind: 'score',
+      label: 'AI打分',
+      tried: result.tried,
+      models: list,
+      preferred: preferred,
+    });
+    if (picked) {
+      const second = await call(picked);
+      return Object.assign({}, second, { usedModel: picked, failovers: result.tried });
+    }
+    const err = result.error || new Error(NW.t('模型调用失败'));
+    err.tried = result.tried;
+    throw err;
+  }
+
   // ------------------------------ model fallback -----------------------------
   //
   // R34: "if the AI model cannot be reached, does it offer to pick another one?"
@@ -5039,6 +6527,9 @@ window.__ModuleLoader__.load({
     if (Array.isArray(input.submissions)) body.submissions = input.submissions;
     if (Array.isArray(input.marks)) body.marks = input.marks;
     if (Array.isArray(input.lore)) body.lore = input.lore;
+    // R241: 书籍大纲与设定集 / 人物日志（`lore.journal`）一样随快照走。漏在包装层
+    // 就是「备份看着成功、恢复全没有」。
+    if (Array.isArray(input.outlines)) body.outlines = input.outlines;
     if (Array.isArray(input.revisions)) body.revisions = input.revisions;
     if (Array.isArray(input.changed)) body.changed = input.changed.map((id) => String(id));
     return api('library.mirror', body);
@@ -5595,6 +7086,9 @@ window.__ModuleLoader__.load({
       }
       if (event.type === 'error') {
         failure = new Error(String(event.message || '模型调用失败'));
+        // R247: keep the host's error code so the UI can render it and the
+        // caller can tell "truncated / unparseable reply" from a transport drop.
+        if (event.code) failure.code = String(event.code);
         return;
       }
       try {
@@ -5610,7 +7104,9 @@ window.__ModuleLoader__.load({
     await consumeStream(response, handleLine, signal);
     if (signal && signal.aborted) throw abortedError();
 
-    if (failure && suggestions.length === 0) throw failure;
+    // R247: an error after some cards arrived (e.g. model-truncated) is still a
+    // failure. The caller keeps the partial cards and shows the error banner.
+    if (failure) throw failure;
     // R99: same two fallbacks as reviseStream. Without them an empty answer or
     // a cut-off connection read as "no suggestions" and the panel said the
     // selection was fine, when in fact the request had failed.
@@ -5730,6 +7226,9 @@ window.__ModuleLoader__.load({
       }
       if (event.type === 'error') {
         failure = new Error(String(event.message || '模型调用失败'));
+        // R247: keep the host's error code so the UI can render it and the
+        // caller can tell "truncated / unparseable reply" from a transport drop.
+        if (event.code) failure.code = String(event.code);
         return;
       }
       try {
@@ -5743,9 +7242,9 @@ window.__ModuleLoader__.load({
     await consumeStream(response, handleLine, signal);
     if (signal && signal.aborted) throw abortedError();
 
-    // Partial suggestions are still useful; only a stream that produced nothing
-    // counts as a failure, which is what lets the panel fall back cleanly.
-    if (failure && suggestions.length === 0) throw failure;
+    // R247: any stream-level error is a failure, even after some cards arrived:
+    // the caller keeps the partial cards and shows the error banner.
+    if (failure) throw failure;
     // R93: `done` with zero cards can mean the model replied with nothing
     // (a reasoning model that spent its whole budget thinking, for example).
     // That is not "this chapter is clean" — throw so the caller can retry on
@@ -5817,6 +7316,26 @@ window.__ModuleLoader__.load({
 
   function moyuClose() {
     return api('moyu.close', {}, { timeoutMs: 15000 });
+  }
+
+  // R246：局域网同步与配对。宿主侧的路由（pair.info / sync.push / sync.pull）
+  // 一直在，但客户端封装在重构里丢了——90-app 每 6 秒的 pushSync / pullSync 与
+  // 挂载时的 pair.info 每次都抛 TypeError 被 catch 吞掉，配对页永远显示「未启动」。
+  // 这里只是把三个真正被调用的入口接回宿主，不改变任何同步协议。
+  function syncPush(books) {
+    // 90-app 的 syncLibrary() 传的是「书数组」，而宿主 normalizeLibrary()
+    // 只认 `{ books: [...] }`（数组会被当成空库，推上去等于什么都没同步）。
+    // 这里统一成宿主契约；传对象时原样透传。
+    const payload = Array.isArray(books) ? { books } : books;
+    return api('sync.push', payload, { timeoutMs: 60000 });
+  }
+
+  function syncPull() {
+    return api('sync.pull', {}, { timeoutMs: 60000 });
+  }
+
+  function pairInfo() {
+    return api('pair.info', {}, { timeoutMs: 30000 });
   }
 
   NW.apiUrl = apiUrl;
@@ -5898,6 +7417,13 @@ window.__ModuleLoader__.load({
       read: inboxRead,
       remove: inboxDelete,
     },
+    sync: {
+      push: syncPush,
+      pull: syncPull,
+    },
+    pair: {
+      info: pairInfo,
+    },
   };
 
   /**
@@ -5936,6 +7462,14 @@ window.__ModuleLoader__.load({
     // manage their own picker keep exact control.
     reviseSafe: reviseSafe,
     reviseSelectionSafe: reviseSelectionSafe,
+    // R241 · F2：AI 给选定版本的章节稿打分（裸调用 + 故障转移变体）。
+    score: score,
+    scoreSafe: scoreSafe,
+    scoreErrorText: scoreErrorText,
+    scoreErrorDetail: scoreErrorDetail,
+    // R243：AI 侧失败的统一口径。英文原文只进「技术详情」，标题行给中文。
+    humanError: humanError,
+    humanErrorDetail: humanErrorDetail,
     candidates: modelCandidates,
   };
 })();
@@ -6681,6 +8215,11 @@ window.__ModuleLoader__.load({
     send: ['M17 3.2L3.4 8.8l5.4 2.4 2.4 5.4z', 'M8.8 11.2l8.2-8'],
     mail: ['M3.2 5.4h13.6v9.2H3.2z', 'M3.2 6l6.8 4.8L16.8 6'],
     journal: ['M4 3.4h12v13.2H4z', 'M6.6 6.6h6.8', 'M6.6 9.8h6.8', 'M6.6 13h4.2'],
+    // 人物：头 + 肩。肩线收在 3.2…16.8，和 20 格里的其它字形同宽。
+    person: [
+      'M10 3.6a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2z',
+      'M3.6 17.2c0-3.4 2.9-5.6 6.4-5.6s6.4 2.2 6.4 5.6',
+    ],
     eye: [
       'M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z',
       'M10 7.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z',
@@ -6719,6 +8258,18 @@ window.__ModuleLoader__.load({
       'M3.8 10h.01',
       'M3.8 14.6h.01',
     ],
+
+    // ---- 朗读播放控制（R241 · 【裁定 Q7】）-----------------------------------
+    // 追加在既有 50 项之后，既有项逐字不动。
+    // 几何规格与既有集一致：20×20 viewBox、所有坐标落在 2…18 之间。
+    // round caps / joins 由 NW.icon() 在 SVG 根上统一设置（strokeLinecap /
+    // strokeLinejoin），线宽由 strokeFor(size) 给出 —— 这里只提供 `d` 字符串
+    // 数组，**不得**自带 stroke-linecap 或写死线宽。
+    // 两根竖条：7.2 / 12.8 关于 x=10 对称，4.4…15.6 关于 y=10 对称。
+    pause: ['M7.2 4.4v11.2', 'M12.8 4.4v11.2'],
+    // 三角形：顶点 (6.8,4.2) (16.2,10) (6.8,15.8)，重心 x≈9.93 —— 三角形按重心
+    // 而不是按包围盒居中，否则看起来偏左。
+    play: ['M6.8 4.2l9.4 5.8-9.4 5.8z'],
   };
 
   const EMPTY = [];
@@ -7957,7 +9508,1545 @@ window.__ModuleLoader__.load({
 .nw-picker-tried > li{display:flex;gap:var(--nw-sp-2);align-items:baseline;font-size:var(--nw-fs-micro);line-height:1.6;}
 .nw-picker-triedname{flex:0 0 auto;color:var(--nw-fg);font-weight:600;}
 .nw-picker-triedmsg{flex:1 1 auto;min-width:0;color:var(--nw-fg-soft);overflow-wrap:anywhere;}
+
+/* ------------------------------------------------------ R241 人物日志 --- */
+/* 设定集右栏里新增的一段，只有 kind === 'character' 才渲染。刻意不做成卡片墙：
+   日志是「按时间倒着读」的一列流水，卡片墙会把先后顺序读没了。 */
+.nw-journal{
+  display:flex;flex-direction:column;gap:var(--nw-sp-2);
+  margin:var(--nw-sp-3) 0 var(--nw-sp-2);padding-top:var(--nw-sp-3);
+  border-top:1px solid var(--nw-line-soft);
+}
+.nw-journal-head{display:flex;align-items:center;gap:var(--nw-sp-2);}
+.nw-journal-title{font-size:var(--nw-fs-second);font-weight:600;color:var(--nw-fg);}
+.nw-journal-count{font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-journal-count[data-full="1"]{color:var(--nw-danger);font-weight:600;}
+.nw-journal-head > .nw-btn{margin-left:auto;}
+/* 满了不许静默 disabled：按钮仍然可点，只是把「为什么不行」写在脸上。 */
+.nw-btn[data-blocked="1"]{opacity:.6;}
+.nw-journal-hint{font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);padding:6px 2px;line-height:1.6;}
+.nw-journal-items{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,320px);overflow-y:auto;}
+.nw-journal-item{
+  display:flex;flex-direction:column;gap:4px;padding:8px 10px;
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-control);background:var(--nw-sunken);
+}
+.nw-journal-item[data-editing="1"]{border-color:var(--nw-brand);}
+.nw-journal-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--nw-fs-micro);}
+.nw-journal-at{color:var(--nw-fg);font-weight:600;font-variant-numeric:tabular-nums;}
+.nw-journal-chapter{color:var(--nw-fg-soft);overflow-wrap:anywhere;}
+.nw-journal-chapter[data-state="gone"]{color:var(--nw-danger);}
+.nw-journal-text{font-size:var(--nw-fs-base);line-height:1.7;color:var(--nw-fg);white-space:pre-wrap;overflow-wrap:anywhere;}
+.nw-journal-acts{display:flex;gap:4px;justify-content:flex-end;}
+.nw-journal-form{
+  display:flex;flex-direction:column;gap:var(--nw-sp-1);padding:10px;
+  border:1px dashed var(--nw-line);border-radius:var(--nw-r-control);
+}
+.nw-journal-formacts{display:flex;gap:6px;justify-content:flex-end;}
 `);
+})();
+
+/* ==== 46-characters-css.js ==== */
+;(() => {
+  'use strict';
+
+  // C2 · 人物档案整屏页。所有颜色走主题变量，浅色/深色都跟着宿主走。
+  NW.CSS_PARTS = NW.CSS_PARTS || [];
+  NW.CSS_PARTS.push(`
+.nw-chr{
+  --nw-chr-rail:248px;--nw-chr-logs:388px;
+  /* R249：整屏层必须自己铺满 root，不能靠 height:100% 排在流里。
+     root 是 flex 列，.nw-body 已经把整列吃满；.nw-chr 作为它后面的下一个 flex 项
+     会被压成内容高度——真机实测整页只剩 88px、落在编辑页底部，其余全在屏幕外
+     （顶栏 y=779，窗口高 900）。大纲页没有这个问题，是因为它的外壳
+     .nw-omp 本来就是 position:absolute;inset:0。这里照抄那一套：root 已经被
+     .nw-root.nw-charactering 提到视口上，这一层绝对定位铺满它即可。 */
+  position:absolute;inset:0;z-index:30;
+  display:flex;flex-direction:column;min-height:0;
+  background:
+    radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--nw-brand) 5%, transparent), transparent 58%),
+    var(--nw-bg);
+  color:var(--nw-fg);font-family:var(--nw-ui-font);overflow:hidden;
+}
+.nw-chr *{box-sizing:border-box;}
+.nw-chr button{font-family:inherit;}
+
+/* ---------------------------------------------------------------- top bar */
+.nw-chr-top{
+  flex:0 0 auto;display:flex;align-items:center;gap:var(--nw-sp-2);
+  height:56px;padding:0 var(--nw-sp-3);border-bottom:1px solid var(--nw-line);
+  background:color-mix(in srgb, var(--nw-bg) 88%, transparent);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+}
+.nw-chr-back{
+  display:inline-flex;align-items:center;gap:4px;padding:5px 9px 5px 6px;
+  border:1px solid transparent;border-radius:var(--nw-r-control);background:transparent;
+  color:var(--nw-fg-soft);font-size:12px;cursor:pointer;
+}
+.nw-chr-back:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-chr-back:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
+.nw-chr-brand{display:flex;align-items:baseline;gap:8px;min-width:0;white-space:nowrap;overflow:hidden;}
+.nw-chr-book{
+  font-family:var(--nw-serif-font,var(--nw-ui-font));font-size:15px;font-weight:600;
+  color:var(--nw-fg);max-width:26vw;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-chr-slash{color:var(--nw-line-strong);font-size:12px;}
+.nw-chr-brand strong{font-size:13px;font-weight:600;letter-spacing:.02em;}
+.nw-chr-brand em{
+  font-style:normal;font-size:11.5px;color:var(--nw-fg-soft);padding-left:10px;
+  border-left:1px solid var(--nw-line);max-width:22vw;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-chr-topacts{margin-left:auto;display:flex;align-items:center;gap:8px;}
+.nw-chr-topcount{font-size:11px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.nw-chr-close{
+  width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--nw-line);border-radius:8px;background:transparent;color:var(--nw-fg-soft);cursor:pointer;
+}
+.nw-chr-close:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-chr-close:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+
+/* ------------------------------------------------------------ notice/error */
+.nw-chr-notice,.nw-chr-error{
+  flex:0 0 auto;display:flex;align-items:center;gap:8px;margin:8px var(--nw-sp-3) 0;
+  padding:7px 10px;border-radius:9px;font-size:12px;line-height:1.5;animation:nw-chr-in 160ms ease both;
+}
+.nw-chr-notice{background:color-mix(in srgb, var(--nw-ok) 9%, transparent);border:1px solid color-mix(in srgb, var(--nw-ok) 26%, transparent);color:var(--nw-fg);}
+.nw-chr-notice .nw-chr-iconbtn{margin-left:auto;}
+.nw-chr-error{background:color-mix(in srgb, var(--nw-danger) 8%, transparent);border:1px solid color-mix(in srgb, var(--nw-danger) 26%, transparent);color:var(--nw-fg);}
+.nw-chr-error .nw-chr-iconbtn{margin-left:auto;}
+
+/* ------------------------------------------------------------------ columns */
+.nw-chr-cols{
+  flex:1 1 auto;min-height:0;display:grid;
+  grid-template-columns:var(--nw-chr-rail) minmax(0,1fr) var(--nw-chr-logs);
+}
+.nw-chr-rail,.nw-chr-logs,.nw-chr-main{min-height:0;min-width:0;}
+
+/* --------------------------------------------------------------------- rail */
+.nw-chr-rail{
+  display:flex;flex-direction:column;gap:10px;padding:14px 10px 10px;
+  border-right:1px solid var(--nw-line);
+  background:color-mix(in srgb, var(--nw-fg) 2.4%, var(--nw-bg));
+}
+.nw-chr-railhead{display:flex;align-items:center;gap:8px;padding:0 6px;}
+.nw-chr-eyebrow{
+  font-size:11px;font-weight:600;letter-spacing:.16em;color:var(--nw-fg-soft);
+}
+.nw-chr-count{
+  margin-left:auto;font-size:10.5px;line-height:18px;padding:0 7px;border-radius:999px;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;
+}
+.nw-chr-search{
+  display:flex;align-items:center;gap:6px;padding:0 9px;height:32px;margin:0 2px;
+  border:1px solid var(--nw-line);border-radius:9px;background:var(--nw-bg);color:var(--nw-fg-soft);
+}
+/* R250：搜索框聚焦时不再画任何外框（用户点名：一点进去就多出一个外边框）。
+   原来这里会把边线换成品牌色、再往框外长一圈 3px 光环——两样都撤掉：
+   聚焦后框子外观与平时完全一样，只剩输入光标。输入框本身一直是 outline:none，
+   不会再叠一圈。 */
+.nw-chr-search:focus-within{border-color:var(--nw-line);box-shadow:none;}
+.nw-chr-input{
+  width:100%;height:30px;padding:0 9px;border:1px solid var(--nw-line);border-radius:8px;
+  background:var(--nw-bg);color:var(--nw-fg);font:inherit;font-size:12px;outline:none;
+}
+.nw-chr-searchinput{border:0;background:transparent;height:30px;padding:0;box-shadow:none;}
+.nw-chr-searchinput:focus{border:0;box-shadow:none;}
+.nw-chr-filters{display:flex;gap:2px;padding:0 2px;}
+.nw-chr-filter{
+  flex:1 1 0;height:26px;display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  border:0;border-radius:7px;background:transparent;cursor:pointer;
+  font-size:11px;color:var(--nw-fg-soft);white-space:nowrap;
+}
+.nw-chr-filternum{font-size:9px;line-height:1;color:var(--nw-fg-soft);opacity:.65;font-variant-numeric:tabular-nums;}
+.nw-chr-filter[data-on="1"] .nw-chr-filternum{opacity:.9;}
+.nw-chr-filter:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-chr-filter[data-on="1"]{background:var(--nw-bg);color:var(--nw-fg);font-weight:600;box-shadow:var(--nw-shadow-1);}
+.nw-chr-filter:focus-visible{outline:2px solid var(--nw-brand);outline-offset:0;}
+.nw-chr-list{
+  flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;
+  padding:2px 0 8px;scrollbar-width:thin;
+}
+.nw-chr-item{
+  display:flex;align-items:center;gap:9px;width:100%;padding:8px 8px;
+  border:1px solid transparent;border-radius:9px;background:transparent;text-align:left;cursor:pointer;
+  color:var(--nw-fg);
+}
+.nw-chr-item:hover{background:var(--nw-surface-2);}
+.nw-chr-item[data-on="1"]{
+  background:var(--nw-bg);border-color:var(--nw-line);
+  box-shadow:var(--nw-shadow-1), inset 3px 0 0 var(--nw-brand);
+}
+.nw-chr-item:focus-visible{outline:2px solid var(--nw-brand);outline-offset:-1px;}
+.nw-chr-avatar{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;border-radius:50%;
+  background:color-mix(in srgb, var(--nw-brand) 13%, var(--nw-bg));
+  color:color-mix(in srgb, var(--nw-brand) 82%, var(--nw-fg));
+  font-family:var(--nw-serif-font,var(--nw-ui-font));font-size:15px;font-weight:600;
+  border:1px solid color-mix(in srgb, var(--nw-brand) 22%, transparent);
+}
+.nw-chr-avatar[data-size="sm"]{width:32px;height:32px;font-size:14px;}
+.nw-chr-avatar[data-size="lg"]{width:58px;height:58px;font-size:24px;border-radius:15px;}
+.nw-chr-avatar[data-tone="0"]{background:color-mix(in srgb, var(--nw-brand) 13%, var(--nw-bg));color:color-mix(in srgb, var(--nw-brand) 82%, var(--nw-fg));border-color:color-mix(in srgb, var(--nw-brand) 22%, transparent);}
+.nw-chr-avatar[data-tone="1"]{background:color-mix(in srgb, #3aa69a 14%, var(--nw-bg));color:color-mix(in srgb, #2c8379 84%, var(--nw-fg));border-color:color-mix(in srgb, #3aa69a 24%, transparent);}
+.nw-chr-avatar[data-tone="2"]{background:color-mix(in srgb, #c79a3a 15%, var(--nw-bg));color:color-mix(in srgb, #9a7423 84%, var(--nw-fg));border-color:color-mix(in srgb, #c79a3a 26%, transparent);}
+.nw-chr-avatar[data-tone="3"]{background:color-mix(in srgb, #8b7bd8 14%, var(--nw-bg));color:color-mix(in srgb, #6d5dbb 84%, var(--nw-fg));border-color:color-mix(in srgb, #8b7bd8 24%, transparent);}
+.nw-chr-avatar[data-tone="4"]{background:color-mix(in srgb, #5b8fc7 14%, var(--nw-bg));color:color-mix(in srgb, #44719f 84%, var(--nw-fg));border-color:color-mix(in srgb, #5b8fc7 24%, transparent);}
+.nw-chr-avatar[data-tone="5"]{background:color-mix(in srgb, #b47a5a 14%, var(--nw-bg));color:color-mix(in srgb, #8e5c40 84%, var(--nw-fg));border-color:color-mix(in srgb, #b47a5a 24%, transparent);}
+.nw-chr-itemmain{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto;}
+.nw-chr-itemname{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nw-chr-itemmeta{font-size:10.5px;color:var(--nw-fg-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nw-chr-itembadges{display:flex;flex-direction:column;align-items:flex-end;gap:3px;}
+.nw-chr-pill{
+  display:inline-flex;align-items:center;height:17px;
+  font-size:9.5px;line-height:1;padding:0 6px;border-radius:999px;white-space:nowrap;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;
+}
+.nw-chr-pill[data-tone="scene"]{background:color-mix(in srgb, var(--nw-brand) 12%, transparent);color:color-mix(in srgb, var(--nw-brand) 86%, var(--nw-fg));}
+.nw-chr-dim{font-size:11.5px;color:var(--nw-fg-soft);padding:8px 6px;}
+
+/* --------------------------------------------------------------------- main */
+.nw-chr-main{
+  overflow:auto;padding:22px 28px 40px;scrollbar-width:thin;
+  container-type:inline-size;
+}
+.nw-chr-blank{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--nw-fg-soft);
+}
+.nw-chr-blank h2{margin:6px 0 0;font-size:17px;color:var(--nw-fg);font-weight:600;}
+.nw-chr-blank p{margin:0;font-size:12px;max-width:320px;text-align:center;line-height:1.7;}
+.nw-chr-blankicon{
+  width:64px;height:64px;border-radius:18px;display:flex;align-items:center;justify-content:center;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);
+}
+.nw-chr-profile{display:flex;align-items:flex-start;gap:14px;padding-bottom:16px;}
+.nw-chr-profilemain{min-width:0;flex:1 1 auto;padding-top:2px;}
+.nw-chr-nameline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.nw-chr-nameline h1{
+  margin:0;font-family:var(--nw-serif-font,var(--nw-ui-font));font-size:27px;line-height:1.25;
+  font-weight:600;letter-spacing:.01em;
+}
+.nw-chr-subline{margin-top:3px;font-size:12px;color:var(--nw-fg-soft);}
+.nw-chr-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;}
+.nw-chr-chip{
+  font-size:10.5px;line-height:19px;padding:0 7px;border-radius:6px;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);
+}
+.nw-chr-profileacts{display:flex;gap:6px;flex:0 0 auto;padding-top:4px;}
+.nw-chr-facts{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  border-top:1px solid var(--nw-line);border-bottom:1px solid var(--nw-line);
+  margin:0 0 18px;
+}
+.nw-chr-fact{padding:11px 12px 11px 0;}
+.nw-chr-fact + .nw-chr-fact{border-left:1px solid var(--nw-line);padding-left:14px;}
+.nw-chr-fact span{display:block;font-size:10px;letter-spacing:.1em;color:var(--nw-fg-soft);margin-bottom:3px;}
+.nw-chr-fact strong{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nw-chr-tags{display:flex;flex-wrap:wrap;gap:5px;margin:-6px 0 16px;}
+.nw-chr-tag{font-size:10.5px;color:color-mix(in srgb, var(--nw-brand) 78%, var(--nw-fg));}
+.nw-chr-appears{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:-4px 0 16px;}
+.nw-chr-appearslabel{font-size:10px;letter-spacing:.1em;color:var(--nw-fg-soft);margin-right:2px;}
+.nw-chr-appear{
+  display:inline-flex;align-items:baseline;gap:4px;border:1px solid var(--nw-line);border-radius:999px;
+  background:var(--nw-bg);color:var(--nw-fg-soft);font-size:10.5px;line-height:19px;padding:0 8px;cursor:pointer;
+}
+.nw-chr-appear:hover{border-color:color-mix(in srgb, var(--nw-brand) 45%, var(--nw-line));color:var(--nw-fg);}
+.nw-chr-appear:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-chr-appear em{font-style:normal;font-size:9px;opacity:.7;}
+.nw-chr-incoming{display:flex;flex-direction:column;gap:3px;}
+.nw-chr-incomingrow{
+  display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;padding:6px 9px;border:1px solid var(--nw-line-soft);
+  border-radius:8px;background:transparent;color:var(--nw-fg-soft);font-size:11.5px;text-align:left;cursor:pointer;
+}
+.nw-chr-incomingrow .nw-chr-rello{margin-left:-5px;color:var(--nw-fg);}
+.nw-chr-incomingrow:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-chr-incomingrow strong{font-size:12px;font-weight:600;color:var(--nw-fg);}
+.nw-chr-incomingrow em{margin-left:auto;font-style:normal;font-size:9.5px;opacity:.65;}
+.nw-chr-incomingrow:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-chr-section{margin-top:20px;}
+.nw-chr-sectionhead{display:flex;align-items:baseline;gap:8px;margin-bottom:9px;}
+.nw-chr-sectionhead h3{margin:0;font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--nw-fg);}
+.nw-chr-secnum{font-size:10.5px;color:var(--nw-fg-soft);}
+.nw-chr-body{font-family:var(--nw-serif-font,var(--nw-ui-font));font-size:14.5px;line-height:1.95;color:var(--nw-fg);}
+.nw-chr-body p{margin:0 0 10px;}
+.nw-chr-body p:last-child{margin-bottom:0;}
+.nw-chr-emptyline{
+  font-size:12px;line-height:1.75;color:var(--nw-fg-soft);
+  padding:12px 14px;border:1px dashed var(--nw-line);border-radius:10px;
+  background:color-mix(in srgb, var(--nw-fg) 1.4%, transparent);
+}
+.nw-chr-textbtn{
+  margin-left:auto;border:0;background:transparent;color:var(--nw-fg-soft);
+  font-size:11px;cursor:pointer;padding:2px 4px;border-radius:5px;
+}
+.nw-chr-textbtn:hover{color:var(--nw-fg);background:var(--nw-surface-2);}
+.nw-chr-textbtn[data-tone="danger"]:hover{color:var(--nw-danger);}
+.nw-chr-textbtn:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-chr-relations{display:flex;flex-direction:column;gap:6px;}
+.nw-chr-rel{
+  display:flex;align-items:flex-start;gap:10px;padding:10px 11px;
+  border:1px solid var(--nw-line);border-radius:10px;background:var(--nw-bg);
+}
+.nw-chr-relavatar{
+  flex:0 0 auto;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);
+  font-family:var(--nw-serif-font,var(--nw-ui-font));font-size:12px;
+}
+.nw-chr-relmain{flex:1 1 auto;min-width:0;}
+.nw-chr-relline{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:12.5px;}
+.nw-chr-relline strong{font-weight:600;}
+.nw-chr-relfrom{color:var(--nw-fg-soft);}
+.nw-chr-relarrow{color:var(--nw-line-strong);font-size:11px;}
+.nw-chr-rello{margin-left:-5px;color:var(--nw-fg);}
+.nw-chr-since{margin-top:2px;font-size:9.5px;color:var(--nw-fg-soft);}
+.nw-chr-linkbtn{
+  border:0;background:transparent;padding:0;color:color-mix(in srgb, var(--nw-brand) 82%, var(--nw-fg));
+  font-size:12.5px;cursor:pointer;text-decoration:underline;text-underline-offset:2px;
+}
+.nw-chr-linkbtn:disabled{color:var(--nw-fg-soft);text-decoration:none;cursor:default;}
+.nw-chr-since{font-size:10px;color:var(--nw-fg-soft);}
+.nw-chr-relmain p{margin:4px 0 0;font-size:11.5px;line-height:1.6;color:var(--nw-fg-soft);}
+.nw-chr-iconbtn{
+  flex:0 0 auto;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;
+  border:0;border-radius:6px;background:transparent;color:var(--nw-fg-soft);cursor:pointer;
+}
+.nw-chr-iconbtn:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-chr-iconbtn:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-chr-relform{
+  display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px;
+  border:1px solid var(--nw-line);border-radius:10px;background:var(--nw-panel);
+}
+.nw-chr-relformgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;}
+.nw-chr-relformgrid > *{min-width:0;}
+.nw-chr-relpresets{display:flex;flex-wrap:wrap;gap:5px;}
+.nw-chr-chipbtn{
+  height:22px;padding:0 8px;border:1px solid var(--nw-line);border-radius:999px;
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:10.5px;cursor:pointer;
+}
+.nw-chr-chipbtn:hover{border-color:color-mix(in srgb, var(--nw-brand) 45%, var(--nw-line));color:var(--nw-fg);}
+.nw-chr-chipbtn[data-on="1"]{
+  border-color:color-mix(in srgb, var(--nw-brand) 55%, var(--nw-line));
+  background:color-mix(in srgb, var(--nw-brand) 9%, transparent);
+  color:color-mix(in srgb, var(--nw-brand) 88%, var(--nw-fg));
+}
+.nw-chr-relform .nw-chr-formacts{grid-column:auto;display:flex;gap:6px;justify-content:flex-end;}
+.nw-chr-edithead{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
+.nw-chr-editkicker{font-size:13px;font-weight:600;letter-spacing:.04em;}
+.nw-chr-dirty{
+  padding:1px 6px;border-radius:999px;font-size:9.5px;line-height:15px;
+  color:color-mix(in srgb, var(--nw-warn) 86%, var(--nw-fg));
+  background:color-mix(in srgb, var(--nw-warn) 12%, transparent);
+}
+.nw-chr-formgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-bottom:12px;}
+.nw-chr-formgroup{
+  grid-column:1/-1;margin:2px 0 -2px;padding-bottom:5px;
+  border-bottom:1px solid var(--nw-line-soft);
+  font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--nw-fg-soft);
+}
+.nw-chr-formgroup[data-outside="1"]{margin:2px 0 8px;}
+.nw-chr-textarea{
+  width:100%;padding:9px 11px;border:1px solid var(--nw-line);border-radius:9px;
+  background:var(--nw-bg);color:var(--nw-fg);font:inherit;font-size:13px;line-height:1.75;
+  resize:vertical;outline:none;
+}
+.nw-chr-textarea:focus{border-color:var(--nw-brand);box-shadow:0 0 0 3px color-mix(in srgb, var(--nw-brand) 12%, transparent);}
+.nw-chr-formacts{display:flex;gap:8px;margin-top:12px;}
+.nw-chr-main[data-editing="1"]{padding-bottom:0;}
+.nw-chr-main[data-editing="1"] > .nw-chr-formacts{
+  position:sticky;bottom:0;z-index:2;justify-content:flex-end;margin:18px -28px 0;padding:12px 28px;
+  border-top:1px solid var(--nw-line);
+  background:color-mix(in srgb, var(--nw-bg) 94%, transparent);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+}
+
+/* --------------------------------------------------------------------- logs */
+.nw-chr-logs{
+  display:flex;flex-direction:column;min-height:0;padding:14px 14px 0;
+  border-left:1px solid var(--nw-line);
+  background:color-mix(in srgb, var(--nw-fg) 2%, var(--nw-bg));
+}
+.nw-chr-logshead{display:flex;align-items:flex-start;gap:8px;padding:0 2px;}
+.nw-chr-logstitle{flex:1 1 auto;min-width:0;}
+.nw-chr-logstitle h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.1em;}
+.nw-chr-logstitle .nw-chr-count{margin:5px 0 0;display:inline-block;background:transparent;padding:0;font-size:10px;}
+.nw-chr-addlog{
+  flex:0 0 auto;height:27px;padding:0 9px;border-radius:8px;border:1px solid var(--nw-line);
+  background:var(--nw-bg);color:var(--nw-fg);font-size:11px;cursor:pointer;white-space:nowrap;
+}
+.nw-chr-addlog:hover{border-color:color-mix(in srgb, var(--nw-brand) 45%, var(--nw-line));color:color-mix(in srgb, var(--nw-brand) 82%, var(--nw-fg));}
+.nw-chr-addlog:disabled{opacity:.45;cursor:default;}
+.nw-chr-addlog:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-chr-logfilters{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 2px 0;}
+.nw-chr-logcurrent{
+  margin:8px 2px 0;padding:5px 8px;border-radius:7px;font-size:10.5px;line-height:1.5;
+  color:var(--nw-fg-soft);background:color-mix(in srgb, var(--nw-brand) 6%, transparent);
+  border:1px solid color-mix(in srgb, var(--nw-brand) 14%, transparent);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-chr-timeline{
+  flex:1 1 auto;min-height:0;overflow:auto;position:relative;margin:12px 0 0;padding:0 2px 18px 18px;
+  scrollbar-width:thin;
+}
+.nw-chr-timeline::before{
+  content:"";position:absolute;left:5px;top:6px;bottom:8px;width:1px;
+  background:linear-gradient(var(--nw-line), color-mix(in srgb, var(--nw-line) 25%, transparent));
+}
+.nw-chr-log{position:relative;padding:0 0 14px;}
+.nw-chr-log + .nw-chr-log{padding-top:12px;border-top:1px solid var(--nw-line-soft);}
+.nw-chr-logdot{
+  position:absolute;left:-17px;top:5px;width:7px;height:7px;border-radius:50%;
+  background:var(--nw-fg-soft);box-shadow:0 0 0 3px var(--nw-bg);
+}
+.nw-chr-log[data-kind="event"] .nw-chr-logdot{background:var(--nw-brand);}
+.nw-chr-log[data-kind="psych"] .nw-chr-logdot{background:#8b7bd8;}
+.nw-chr-log[data-kind="relation"] .nw-chr-logdot{background:#3aa69a;}
+.nw-chr-log[data-kind="foreshadow"] .nw-chr-logdot{background:#c79a3a;}
+.nw-chr-log[data-kind="item"] .nw-chr-logdot{background:#5b8fc7;}
+.nw-chr-log[data-kind="injury"] .nw-chr-logdot{background:var(--nw-danger);}
+.nw-chr-loghead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.nw-chr-logkind{
+  font-size:9.5px;line-height:16px;padding:0 5px;border-radius:4px;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);
+}
+.nw-chr-log[data-kind="event"] .nw-chr-logkind{color:color-mix(in srgb, var(--nw-brand) 88%, var(--nw-fg));background:color-mix(in srgb, var(--nw-brand) 9%, transparent);}
+.nw-chr-log[data-kind="injury"] .nw-chr-logkind{color:var(--nw-danger);background:color-mix(in srgb, var(--nw-danger) 8%, transparent);}
+.nw-chr-logdate{font-size:10px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-chr-logchap{
+  margin-left:auto;max-width:52%;border:0;background:transparent;padding:0;font-size:10px;
+  color:var(--nw-fg-soft);cursor:pointer;text-decoration:underline;text-underline-offset:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-chr-logchap[data-state="none"]{text-decoration:none;opacity:.7;cursor:default;margin-left:auto;}
+.nw-chr-logoutline{
+  display:inline-flex;align-items:center;gap:3px;max-width:60%;height:17px;padding:0 5px;
+  border:1px solid color-mix(in srgb, var(--nw-brand) 18%, var(--nw-line));border-radius:4px;
+  background:color-mix(in srgb, var(--nw-brand) 5%, transparent);color:color-mix(in srgb, var(--nw-brand) 74%, var(--nw-fg));
+  font-size:9.5px;line-height:1;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.nw-chr-logoutline:hover{background:color-mix(in srgb, var(--nw-brand) 10%, transparent);}
+.nw-chr-logtext{margin:5px 0 0;font-size:12.5px;line-height:1.78;color:var(--nw-fg);white-space:pre-wrap;}
+.nw-chr-logtags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;}
+.nw-chr-logperson,.nw-chr-logtag{
+  font-size:9.5px;line-height:17px;padding:0 6px;border-radius:999px;
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);
+}
+.nw-chr-logperson::before{content:"@";opacity:.6;}
+.nw-chr-logtag{color:color-mix(in srgb, var(--nw-brand) 74%, var(--nw-fg));background:transparent;}
+.nw-chr-logacts{display:flex;gap:8px;margin-top:3px;opacity:.32;transition:opacity 120ms ease;}
+.nw-chr-log:hover .nw-chr-logacts,.nw-chr-log:focus-within .nw-chr-logacts{opacity:1;}
+.nw-chr-logacts .nw-chr-textbtn{margin-left:0;font-size:10px;}
+.nw-chr-logform{
+  flex:0 0 auto;display:flex;flex-direction:column;gap:7px;margin:8px -14px 0;padding:12px 14px 14px;
+  border-top:1px solid var(--nw-line);background:var(--nw-bg);box-shadow:0 -10px 24px color-mix(in srgb, var(--nw-fg) 5%, transparent);
+  animation:nw-chr-up 180ms cubic-bezier(.2,.7,.2,1) both;
+}
+.nw-chr-logformhead{display:flex;align-items:center;gap:8px;font-size:12px;}
+.nw-chr-logformhead .nw-chr-iconbtn{margin-left:auto;}
+.nw-chr-logformrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;}
+.nw-chr-logformrow[data-single="1"]{grid-template-columns:minmax(0,1fr);}
+.nw-chr-minifield{min-width:0;display:flex;align-items:center;gap:7px;font-size:10px;color:var(--nw-fg-soft);}
+.nw-chr-minifield > span{flex:0 0 auto;white-space:nowrap;letter-spacing:.04em;}
+.nw-chr-minifield > .nw-input{flex:1 1 auto;min-width:0;height:28px;}
+.nw-chr-logform .nw-chr-formacts{justify-content:flex-end;margin-top:2px;}
+/* C7：打开表单时，右栏只留表单，时间轴让出整块高度，不再被压成一条缝。 */
+.nw-chr-logs[data-form="1"]{padding-bottom:0;}
+.nw-chr-logs[data-form="1"] .nw-chr-logshead,
+.nw-chr-logs[data-form="1"] .nw-chr-logfilters,
+.nw-chr-logs[data-form="1"] .nw-chr-logcurrent,
+.nw-chr-logs[data-form="1"] .nw-chr-timeline{display:none;}
+.nw-chr-logs[data-form="1"] .nw-chr-logform{flex:1 1 auto;margin:0;border-top:0;box-shadow:none;overflow:auto;}
+.nw-chr-logformrow .nw-chr-minifield{flex-direction:column;align-items:stretch;gap:4px;}
+.nw-chr-logformrow .nw-chr-minifield > .nw-input,
+.nw-chr-logformrow .nw-chr-minifield > .nw-select{width:100%;min-width:0;}
+
+@keyframes nw-chr-in{from{opacity:0;transform:translateY(-3px);}to{opacity:1;transform:none;}}
+@keyframes nw-chr-up{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}
+
+/* ------------------------------------------------------------------ narrow */
+@media (max-width:1180px){
+  .nw-chr{--nw-chr-rail:220px;--nw-chr-logs:340px;}
+  .nw-chr-main{padding:20px 20px 34px;}
+  .nw-chr-facts{grid-template-columns:1fr 1fr;}
+  .nw-chr-fact:nth-child(3){border-left:0;padding-left:0;}
+  .nw-chr-fact:nth-child(n+3){border-top:1px solid var(--nw-line);}
+}
+@media (max-width:960px){
+  .nw-chr{overflow:auto;}
+  .nw-chr-cols{
+    flex:0 0 auto;height:auto;min-height:0;
+    grid-template-columns:220px minmax(0,1fr);grid-template-rows:auto auto auto;
+  }
+  .nw-chr-main{grid-column:2;grid-row:1;overflow:visible;}
+  .nw-chr-logs{
+    grid-column:1/-1;grid-row:2;border-left:0;border-top:1px solid var(--nw-line);
+    height:auto;min-height:360px;max-height:560px;
+  }
+  .nw-chr-timeline{max-height:none;}
+}
+@media (max-width:720px){
+  .nw-chr{--nw-chr-rail:100%;}
+  .nw-chr-cols{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;}
+  .nw-chr-rail{grid-column:1;grid-row:1;max-height:260px;border-right:0;border-bottom:1px solid var(--nw-line);}
+  .nw-chr-main{grid-column:1;grid-row:2;padding:18px 16px 30px;}
+  .nw-chr-logs{grid-column:1;grid-row:3;}
+  .nw-chr-book,.nw-chr-brand em{display:none;}
+  .nw-chr-topcount{display:none;}
+  .nw-chr-formgrid{grid-template-columns:1fr;}
+  .nw-chr-profile{flex-wrap:wrap;}
+  .nw-chr-profileacts{width:auto;margin-left:auto;justify-content:flex-end;flex-wrap:wrap;}
+  .nw-chr-main[data-editing="1"] > .nw-chr-formacts{margin-left:-16px;margin-right:-16px;padding-left:16px;padding-right:16px;}
+}
+`);
+})();
+
+/* ==== 46-outline-css.js ==== */
+;(() => {
+  'use strict';
+
+  // ============================================================ 大纲画布 CSS ====
+  //
+  // R241 · F1-a（契约 §3.10 / §8.2）。
+  //
+  // 与 45-dialogs-css.js 同构：只往 `NW.CSS_PARTS` 里追加一段字符串，样式在启动时
+  // 统一注入。放在 45 之后、47（布局算法）之前，文件名顺序即拼装顺序。
+  //
+  // 画布的三条硬规矩（都写在下面各条注释里）：
+  //   · 节点坐标全部由 `47-outline-layout.js` 给出，这里只负责 `left/top/width/height`，
+  //     **不得**出现任何会改变节点几何的 `transform` / `margin`（否则拖拽命中的坐标
+  //     和画出来的位置会错开）。
+  //   · 视口缩放平移只作用在 `.nw-outline-plane` 上（一个 `transform`），节点自身不带变换。
+  //   · `touch-action:none` —— 不加的话触屏上拖节点会先被浏览器当成滚动。
+  // ===========================================================================
+
+  NW.CSS_PARTS = NW.CSS_PARTS || [];
+  NW.CSS_PARTS.push(`
+/* ------------------------------------------------------ R241 书籍大纲 --- */
+/* 右栏「节点详情」与既有 .nw-lore 同骨架（§3.10 U-10）：定宽 280px + 弹性主栏。 */
+.nw-outline{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:14px;min-height:420px;height:min(64vh,640px);}
+.nw-outline-stage{
+  position:relative;overflow:hidden;min-width:0;min-height:0;
+  border:1px solid var(--nw-line);border-radius:var(--nw-r-card);
+  background:var(--nw-sunken);
+  /* 触屏拖节点 / 拖空白平移都不能被浏览器当成滚动，否则 pointercancel 会立刻打断拖拽。 */
+  touch-action:none;user-select:none;-webkit-user-select:none;
+  cursor:grab;
+}
+.nw-outline-stage:active{cursor:grabbing;}
+.nw-outline-plane{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;}
+.nw-outline-plane.is-animating{transition:transform .2s cubic-bezier(.2,.7,.3,1);}
+.nw-outline-links{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;}
+.nw-outline-link{fill:none;stroke:var(--nw-line-strong);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.7;}
+
+/* 中心主题节点：书名，虚拟的，不落盘（§3.3）。
+   R247：做成一张真正的「全书卡」——书名 + 全书/章数小字，而不是一枚书签。 */
+.nw-outline-root{
+  position:absolute;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;
+  padding:0 12px 0 14px;border-radius:12px;
+  border:1px solid var(--nw-line-strong);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--nw-brand) 4%,var(--nw-surface-1)),var(--nw-surface-1));
+  color:var(--nw-fg);
+  font-family:var(--nw-reading-font);
+  white-space:nowrap;overflow:visible;
+  box-shadow:var(--nw-shadow-1);
+  border-left:3px solid color-mix(in srgb,var(--nw-brand) 62%,var(--nw-line-strong));
+}
+.nw-outline-root::before{
+  content:'全书';font-family:var(--nw-ui-font);font-size:9.5px;line-height:1;
+  letter-spacing:.14em;color:var(--nw-brand);opacity:.85;
+}
+.nw-outline-root::after{
+  content:attr(data-meta);font-family:var(--nw-ui-font);font-size:10px;line-height:13px;
+  color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-outline-roottitle{
+  width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:14px;font-weight:600;line-height:18px;
+}
+
+/* 节点卡片（R246）：固定两行。
+   第一行 = 状态点 + 标题 + 章节/字数徽标；第二行 = 摘要（没有摘要时给一句弱提示）。
+   高度恒定 48px，悬停/选中不改变几何，所以鼠标移过不会让整棵树跳。 */
+.nw-outline-node{
+  position:absolute;display:flex;flex-direction:column;justify-content:center;gap:3px;
+  padding:0 10px;box-sizing:border-box;
+  border:1px solid var(--nw-line);border-radius:10px;
+  background:var(--nw-surface-1);color:var(--nw-fg);
+  box-shadow:0 1px 1px color-mix(in srgb,var(--nw-fg) 4%,transparent);
+  cursor:pointer;overflow:visible;
+}
+.nw-outline-node:hover{border-color:var(--nw-fg-soft);z-index:4;}
+.nw-outline-node[data-selected="1"]{
+  z-index:4;border-color:color-mix(in srgb,var(--nw-brand) 55%,var(--nw-line));
+  background:color-mix(in srgb,var(--nw-brand) 3%,var(--nw-surface-1));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--nw-brand) 30%,transparent),
+    0 8px 20px color-mix(in srgb,var(--nw-fg) 9%,transparent);
+}
+.nw-outline-node[data-selected="1"]::after{
+  content:'';position:absolute;left:-1px;top:8px;bottom:8px;width:3px;
+  border-radius:0 3px 3px 0;background:var(--nw-brand);
+}
+.nw-outline-node[data-current="1"]{
+  border-color:color-mix(in srgb,var(--nw-brand) 42%,var(--nw-line));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--nw-brand) 18%,transparent),var(--nw-shadow-1);
+}
+.nw-outline-node[data-dragging="1"]{opacity:.35;}
+.nw-outline-node[data-drop="child"]{border-color:var(--nw-brand);background:color-mix(in srgb, var(--nw-brand) 12%, var(--nw-surface-1));}
+.nw-outline-node[data-drop="before"]{box-shadow:-3px 0 0 0 var(--nw-brand);}
+.nw-outline-node[data-drop="after"]{box-shadow:3px 0 0 0 var(--nw-brand);}
+/* R266：竖排树里「前 / 后」是上下关系，落点指示线跟着改成横线。 */
+.nw-outline-stage[data-vertical="1"] .nw-outline-node[data-drop="before"]{box-shadow:0 -3px 0 0 var(--nw-brand);}
+.nw-outline-stage[data-vertical="1"] .nw-outline-node[data-drop="after"]{box-shadow:0 3px 0 0 var(--nw-brand);}
+/* R266：竖排树里操作条挂在卡片下沿，得给卡右下角的折叠钮让位（触屏下它 26px 宽，
+   比桌面的 18px 更靠左；操作条 right:12 会压到它 5px）。全书卡没有折叠钮，照旧 12。 */
+.nw-outline-stage[data-vertical="1"] .nw-outline-node .nw-outline-actions{right:24px;}
+.nw-outline-stage[data-vertical="1"] .nw-outline-root .nw-outline-actions{right:12px;}
+/* 卷：更像一枚分组条，底色更沉；设定/伏笔用虚线边，不抢正文节点的视觉。 */
+.nw-outline-node[data-kind="volume"]{
+  background:color-mix(in srgb,var(--nw-fg) 4%,var(--nw-surface-1));
+  border-color:var(--nw-line-strong);
+}
+.nw-outline-node[data-kind="volume"] .nw-outline-title{font-weight:600;}
+.nw-outline-node[data-kind="note"]{border-style:dashed;}
+.nw-outline-node[data-kind="scene"] .nw-outline-title{font-style:italic;}
+
+.nw-outline-row{display:flex;align-items:center;gap:6px;min-width:0;width:100%;}
+.nw-outline-dot{
+  flex:0 0 auto;width:8px;height:8px;border-radius:50%;
+  background:var(--nw-line-strong);
+}
+.nw-outline-dot[data-state="done"]{background:var(--nw-ok);}
+.nw-outline-dot[data-state="writing"]{
+  background:var(--nw-warn);
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--nw-warn) 22%,transparent);
+}
+.nw-outline-dot[data-state="todo"]{background:transparent;box-shadow:inset 0 0 0 1.5px var(--nw-fg-soft);}
+.nw-outline-current{
+  flex:0 0 auto;height:15px;padding:0 4px;border-radius:3px;
+  display:inline-flex;align-items:center;
+  font-family:var(--nw-ui-font);font-size:9px;line-height:1;letter-spacing:.04em;
+  color:var(--nw-brand);background:color-mix(in srgb,var(--nw-brand) 10%,transparent);
+}
+.nw-outline-title{
+  flex:1 1 auto;min-width:0;max-width:100%;
+  font-size:13px;line-height:17px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-outline-edit{flex:1 1 auto;height:20px;padding:0 3px;font-size:13px;min-width:0;}
+.nw-outline-meta{
+  flex:0 0 auto;max-width:150px;
+  font-size:var(--nw-meta-size);line-height:var(--nw-meta-lh);
+  letter-spacing:.01em;color:var(--nw-fg-soft);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-variant-numeric:tabular-nums;
+}
+.nw-outline-meta[data-kind="volume"]{color:var(--nw-fg-soft);}
+.nw-outline-node[data-bind="bound"][data-written="1"] .nw-outline-meta{color:color-mix(in srgb,var(--nw-ok) 78%,var(--nw-fg-soft));}
+.nw-outline-node[data-bind="bound"]:not([data-written="1"]) .nw-outline-meta{color:var(--nw-fg-soft);}
+.nw-outline-node[data-bind="orphan"] .nw-outline-meta{color:var(--nw-danger);}
+.nw-outline-sub{display:flex;align-items:center;gap:5px;min-width:0;width:100%;padding-left:14px;}
+.nw-outline-state{
+  flex:0 0 auto;font-family:var(--nw-ui-font);font-size:9.5px;line-height:1;letter-spacing:.02em;
+  color:var(--nw-fg-soft);
+}
+.nw-outline-state[data-state="done"]{color:color-mix(in srgb,var(--nw-ok) 82%,var(--nw-fg-soft));}
+.nw-outline-state[data-state="writing"]{color:color-mix(in srgb,var(--nw-warn) 82%,var(--nw-fg-soft));}
+.nw-outline-summary{
+  display:block;flex:1 1 auto;min-width:0;max-width:100%;
+  font-size:11px;line-height:15px;color:var(--nw-fg-soft);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.nw-outline-summary[data-empty="1"]{opacity:.55;font-style:italic;}
+.nw-outline-node[data-kind="volume"] .nw-outline-summary{padding-left:0;}
+.nw-outline-node[data-match="0"]{opacity:.22;}
+.nw-outline-node[data-emph="0"]{opacity:.2;filter:saturate(.4);}
+
+/* 折叠 / 展开：按 hasChildren 渲染（U-7）。
+   R247：从右缘正中挪到右下角，避开从右缘中点出去的连线。 */
+.nw-outline-fold{
+  position:absolute;right:-9px;bottom:-9px;transform:none;
+  min-width:18px;height:18px;padding:0 3px;box-sizing:border-box;
+  display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--nw-line);border-radius:999px;
+  background:var(--nw-surface-1);color:var(--nw-fg-soft);
+  font-size:9px;line-height:1;cursor:pointer;
+  box-shadow:0 1px 2px color-mix(in srgb,var(--nw-fg) 8%,transparent);
+}
+.nw-outline-fold:hover{color:var(--nw-brand);border-color:var(--nw-brand);}
+.nw-outline-fold[data-collapsed="1"]{color:var(--nw-brand);border-color:var(--nw-brand);}
+
+/* 节点操作条：贴在卡片上沿、靠右对齐，并且压进卡片 4px。
+   R251: 原来是 bottom:calc(100% + 5px) 留了 5px 的缝，指针一跨缝就离开了
+   .nw-outline-node，:hover 断掉，条子在还没点到按钮时就收回去。压进 4px
+   之后条子本身就是卡片的一部分，条与卡片之间不存在空隙，从卡片移进条里
+   hover 不会断。 */
+.nw-outline-actions{
+  position:absolute;right:-1px;bottom:calc(100% - 4px);z-index:6;
+  display:flex;align-items:center;gap:1px;padding:2px;
+  border:1px solid var(--nw-line);border-radius:8px;
+  background:var(--nw-surface-1);box-shadow:var(--nw-shadow-2);
+  opacity:0;pointer-events:none;transform:translateY(3px);
+  transition:opacity .12s ease,transform .12s ease;
+}
+/* R254：贴着顶边的那一排（data-acts=below）条子挂在卡片下方，而折叠按钮
+   正是右下角那颗 —— 条子如果照旧贴右缘，就直接压在折叠按钮上，鼠标点下去
+   落在条子的空白里，按钮看着「按不动」。所以下面这一排的右端往里让 12px，
+   正好把 18px 的折叠圆整个露出来（圆从右缘 -9px 一直到 +9px）。 */
+.nw-outline-node[data-acts="below"] .nw-outline-actions{
+  bottom:auto;top:calc(100% - 4px);right:12px;transform:translateY(-3px);
+}
+/* R266：竖排树（窄舞台）里全书卡占最上面一行，它的操作条也得挂到下方——
+   上方是浮动工具条，挂上去会整个压在工具条底下，看不见也点不到。 */
+.nw-outline-root[data-acts="below"] .nw-outline-actions{
+  bottom:auto;top:calc(100% - 4px);right:12px;transform:translateY(-3px);
+}
+/* R255：只有「鼠标停在这张卡上」（或键盘 Tab 进到条子里）才展开。
+   选中节点不再把条子钉住——点完一颗按钮，条子就收起，不再一直挂在那里。
+   点完后的抑制由 data-acts-hidden 负责（卡片上挂标记，指针离开即复位）。 */
+.nw-outline-node:hover .nw-outline-actions,
+.nw-outline-root:hover .nw-outline-actions,
+.nw-outline-actions:focus-within{
+  opacity:1;pointer-events:auto;transform:translateY(0);
+}
+.nw-outline-node[data-acts-hidden="1"] .nw-outline-actions{
+  opacity:0;pointer-events:none;transform:translateY(3px);
+}
+/* R264 · 全书卡的加号（卷不是必须的）：同样悬停 / 键盘聚焦才出来，点完即收。 */
+.nw-outline-root:hover,
+.nw-outline-root:focus-within{z-index:6;}
+.nw-outline-root[data-acts-hidden="1"] .nw-outline-actions{
+  opacity:0;pointer-events:none;transform:translateY(3px);
+}
+/* R256：只要符号。三颗都是 23×23 的方钮，汉字说明收进 title/aria-label，
+   悬停时由浏览器给气泡。文字仍留在 DOM 里（隐藏），读屏和测试照旧读得到。 */
+.nw-outline-act{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:23px;height:23px;padding:0;gap:0;border:0;border-radius:5px;
+  background:transparent;color:var(--nw-fg-soft);cursor:pointer;font:inherit;
+}
+.nw-outline-act:hover{background:var(--nw-surface-2);color:var(--nw-brand);}
+.nw-outline-act[data-act="delete"]:hover{color:var(--nw-danger);}
+.nw-outline-act span{display:none;}
+.nw-outline-act-bind{cursor:pointer;}
+.nw-outline-bindselect{
+  position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit;
+}
+
+/* 拖动把手：左侧细长一条，只有按住它才会改结构。常驻一点点微光。 */
+.nw-outline-grip{
+  position:absolute;left:-7px;top:50%;transform:translateY(-50%);
+  width:12px;height:26px;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:5px;color:var(--nw-fg-soft);font-size:10px;line-height:1;
+  cursor:grab;opacity:.18;transition:opacity .12s ease;user-select:none;
+}
+.nw-outline-node:hover .nw-outline-grip,
+.nw-outline-node[data-selected="1"] .nw-outline-grip{opacity:.55;}
+.nw-outline-grip:hover{opacity:1;background:var(--nw-surface-2);color:var(--nw-brand);}
+.nw-outline-grip:active{cursor:grabbing;}
+
+/* 拖动时指针旁边的落点说明；data-keep=1 表示松手会取消。 */
+.nw-outline-drop{
+  position:absolute;z-index:7;pointer-events:none;
+  padding:4px 8px;border-radius:7px;
+  background:var(--nw-fg);color:var(--nw-bg);
+  font-size:11px;line-height:1.4;white-space:nowrap;
+  box-shadow:var(--nw-shadow-2);
+}
+.nw-outline-drop[data-keep="1"]{
+  background:var(--nw-surface-1);color:var(--nw-fg-soft);
+  border:1px solid var(--nw-line);box-shadow:var(--nw-shadow-1);
+}
+
+/* 拖拽时跟着指针的那张「影子卡」——只是视觉反馈，拖拽期间不写盘（U-4）。 */
+.nw-outline-ghost{
+  position:absolute;pointer-events:none;z-index:3;
+  padding:6px 10px;border-radius:var(--nw-r-control);
+  border:1px solid var(--nw-brand);background:var(--nw-surface-1);color:var(--nw-fg);
+  font-size:13px;line-height:16px;white-space:nowrap;max-width:260px;
+  overflow:hidden;text-overflow:ellipsis;
+  box-shadow:0 6px 18px rgba(0,0,0,.18);opacity:.92;
+}
+
+.nw-outline-empty{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  padding:24px;color:var(--nw-fg-soft);font-size:13px;line-height:1.7;
+  pointer-events:none;
+}
+/* 工具条：顶部居中一条，底部不再压东西。 */
+.nw-outline-tools{
+  position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:3;
+  display:flex;align-items:center;gap:5px;
+  padding:5px 7px;border-radius:10px;
+  border:1px solid var(--nw-line);background:color-mix(in srgb,var(--nw-surface-1) 94%,transparent);
+  backdrop-filter:blur(8px);
+  box-shadow:0 4px 16px color-mix(in srgb,var(--nw-fg) 7%,transparent);
+  white-space:nowrap;
+}
+.nw-outline-toolsep{width:1px;height:18px;background:var(--nw-line);margin:0 2px;}
+.nw-outline-zoom{min-width:42px;text-align:center;font-size:11px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-outline-help{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:20px;height:20px;margin-left:1px;border-radius:50%;
+  border:1px solid var(--nw-line);color:var(--nw-fg-soft);
+  font-size:11px;line-height:1;cursor:help;
+}
+.nw-outline-help:hover{color:var(--nw-brand);border-color:var(--nw-brand);}
+.nw-outline-search{
+  width:148px;height:26px;padding:0 8px;font-size:11.5px;
+  border-radius:7px;
+}
+.nw-outline-searchhit{font-size:10px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-outline-searchhit[data-empty="1"]{color:var(--nw-danger);}
+.nw-outline-legend{display:flex;align-items:center;gap:1px;padding:1px;border-radius:7px;background:var(--nw-surface-2);}
+.nw-outline-legenditem{
+  display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;
+  border:0;border-radius:6px;background:transparent;color:var(--nw-fg-soft);
+  font:inherit;font-size:10px;line-height:1;cursor:pointer;
+}
+.nw-outline-legenditem:hover{color:var(--nw-fg);background:var(--nw-surface-1);}
+.nw-outline-legenditem[data-on="1"]{background:var(--nw-surface-1);color:var(--nw-fg);box-shadow:var(--nw-shadow-1);}
+.nw-outline-legenditem .nw-outline-dot{width:7px;height:7px;}
+
+/* 左上角「N 章未进大纲」：把章节树里漏掉的章摆到明面上。 */
+.nw-outline-unbound{position:absolute;left:10px;top:10px;z-index:3;}
+.nw-outline-unboundbtn{
+  display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;
+  border:1px solid var(--nw-line);border-radius:8px;
+  background:color-mix(in srgb,var(--nw-surface-1) 94%,transparent);
+  color:var(--nw-fg-soft);font:inherit;font-size:11px;cursor:pointer;
+  backdrop-filter:blur(8px);box-shadow:var(--nw-shadow-1);
+}
+.nw-outline-unboundbtn:hover,.nw-outline-unboundbtn[data-open="1"]{color:var(--nw-fg);border-color:var(--nw-line-strong);}
+.nw-outline-unboundpop{
+  position:absolute;left:0;top:34px;width:262px;max-height:340px;
+  display:flex;flex-direction:column;
+  padding:8px;border:1px solid var(--nw-line);border-radius:10px;
+  background:var(--nw-surface-1);box-shadow:var(--nw-shadow-3);
+}
+.nw-outline-unboundhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 7px;}
+.nw-outline-unboundhead strong{font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--nw-fg-soft);}
+.nw-outline-unboundall{
+  border:0;background:transparent;color:var(--nw-brand);font:inherit;font-size:11px;cursor:pointer;padding:2px 4px;
+}
+.nw-outline-unboundlist{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:1px;}
+.nw-outline-unboundrow{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 6px;border:0;border-radius:6px;background:transparent;
+  color:var(--nw-fg);font:inherit;font-size:12px;text-align:left;cursor:pointer;
+}
+.nw-outline-unboundrow:hover{background:var(--nw-surface-2);}
+.nw-outline-unboundrow span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nw-outline-unboundrow em{flex:0 0 auto;font-style:normal;font-size:10px;color:var(--nw-brand);opacity:0;}
+.nw-outline-unboundrow:hover em{opacity:1;}
+.nw-outline-unboundmore{padding:6px 6px 2px;font-size:10px;color:var(--nw-fg-soft);}
+.nw-outline-loading{
+  position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);
+  display:flex;justify-content:center;
+}
+
+/* 右栏详情。 */
+.nw-outline-detail{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto;padding-left:12px;border-left:1px solid var(--nw-line);}
+.nw-outline-detail-empty{justify-content:center;align-items:center;color:var(--nw-fg-soft);font-size:13px;text-align:center;}
+.nw-outline-bind{display:flex;flex-direction:column;gap:6px;}
+.nw-outline-bindstate{font-size:12px;color:var(--nw-fg-soft);}
+.nw-outline-bindstate[data-state="bound"]{color:var(--nw-ok);}
+.nw-outline-bindstate[data-state="orphan"]{color:var(--nw-danger);font-weight:600;}
+.nw-outline-bindstate[data-state="note"]{color:var(--nw-fg-soft);line-height:1.7;}
+.nw-outline-bindacts{display:flex;flex-wrap:wrap;gap:6px;}
+.nw-outline-pick{display:flex;gap:6px;align-items:center;}
+.nw-outline-pick .nw-select{flex:1 1 auto;min-width:0;}
+.nw-outline-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;}
+/* 结构动作已经在卡片上；详情里的这一份只作为无障碍兜底，不重复占版面。 */
+.nw-outline-acts-dup{display:none;}
+.nw-outline-count{font-size:11px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-outline-footnote{font-size:11px;color:var(--nw-fg-soft);line-height:1.6;}
+
+/* --------------------------------------------------- R244 整屏大纲页 ---- */
+/* 不是对话框：一张铺满面板的思维导图，编辑器留在下面。 */
+.nw-omp{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;
+  min-height:0;background:var(--nw-bg);color:var(--nw-fg);
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-second);}
+.nw-omp-bar{flex:0 0 auto;display:flex;align-items:center;gap:var(--nw-sp-3);
+  min-height:54px;padding:8px clamp(14px,3vw,26px);
+  border-bottom:1px solid var(--nw-line-soft);background:var(--nw-surface-1);}
+.nw-omp-back{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 8px;
+  border:1px solid transparent;border-radius:var(--nw-r-control);
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-tiny);cursor:pointer;}
+.nw-omp-back:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-omp-heading{display:flex;align-items:baseline;gap:8px;min-width:0;}
+.nw-omp-heading span{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--nw-fg-soft);}
+.nw-omp-heading strong{font-family:var(--nw-reading-font);font-size:17px;font-weight:600;
+  letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30vw;}
+.nw-omp-heading em{font-style:normal;font-size:var(--nw-fs-tiny);color:var(--nw-fg-soft);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22vw;}
+.nw-omp-stats{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:var(--nw-fs-tiny);
+  color:var(--nw-fg-soft);white-space:nowrap;font-variant-numeric:tabular-nums;}
+.nw-omp-stats b{font-weight:600;color:var(--nw-fg);}
+.nw-omp-target{color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-omp-scope{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--nw-r-pill);
+  background:var(--nw-surface-2);border:1px solid var(--nw-line-soft);}
+.nw-omp-scopebtn{height:24px;padding:0 11px;border:0;border-radius:var(--nw-r-pill);
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-tiny);cursor:pointer;}
+.nw-omp-scopebtn[data-on="1"]{background:var(--nw-bg);color:var(--nw-fg);font-weight:600;
+  box-shadow:var(--nw-shadow-1);}
+/* R248：大纲页顶上的「人物」。和「回到写作」同一套体重：30px 高、hairline、
+   图标 13px。它挪到这里是因为人物不是正文的旁枝——它和大纲一样，是写这一章
+   之前先摊在桌上的那张纸。 */
+.nw-omp-chars{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px;
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-control);
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-tiny);
+  cursor:pointer;white-space:nowrap;
+  transition:color var(--nw-t-fast) var(--nw-e-out),background var(--nw-t-fast) var(--nw-e-out),
+    border-color var(--nw-t-fast) var(--nw-e-out);}
+.nw-omp-chars:hover{background:var(--nw-surface-2);color:var(--nw-fg);
+  border-color:var(--nw-hair-strong);}
+.nw-omp-chars:focus-visible{outline:var(--nw-focus);outline-offset:1px;}
+.nw-omp-chars > svg{display:block;flex:0 0 auto;}
+.nw-omp-close{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
+  border:1px solid transparent;border-radius:var(--nw-r-control);background:transparent;
+  color:var(--nw-fg-soft);cursor:pointer;}
+.nw-omp-close:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-omp-error{flex:0 0 auto;padding:8px 22px;color:var(--nw-danger);font-size:var(--nw-fs-tiny);
+  border-bottom:1px solid var(--nw-line-soft);background:color-mix(in srgb, var(--nw-danger) 6%, transparent);}
+.nw-omp-body{flex:1 1 auto;min-height:0;display:flex;padding:14px clamp(12px,2vw,22px) 16px;}
+/* R245：大纲页的画布吃满整个宽度；详情不再常驻一列，只有选中节点时
+   才以浮层出现。这样「打开大纲」看到的是一张完整导图，而不是半张纸
+   加一块空白面板。 */
+.nw-outline.nw-outline-page{
+  position:relative;display:flex;flex-direction:column;flex:1 1 auto;height:100%;min-height:0;
+}
+.nw-omp-work{
+  flex:1 1 auto;min-height:0;display:flex;gap:12px;
+}
+.nw-omp-stagewrap{
+  position:relative;flex:1 1 auto;min-width:0;min-height:0;
+}
+.nw-outline-page .nw-outline-stage{
+  position:absolute;inset:0;min-height:0;border-radius:var(--nw-r-card);
+  background-color:var(--nw-bg);
+  /* 一层几乎看不见的点阵：空白画布不再像「没加载出来」，也给了拖拽一个参照。 */
+  background-image:radial-gradient(circle,
+    color-mix(in srgb, var(--nw-fg) 9%, transparent) 0 0.7px, transparent 0.8px);
+  background-size:18px 18px;background-position:-1px -1px;
+}
+/* 页里的「新建分支」不再用整块品牌色：画布上最响的应该是内容，而不是按钮。 */
+.nw-outline-page .nw-outline-tools .nw-btn[data-kind="primary"]{
+  background:var(--nw-surface-1);color:var(--nw-brand);border-color:var(--nw-line);
+}
+.nw-outline-page .nw-outline-tools .nw-btn[data-kind="primary"]:hover:not(:disabled){
+  background:var(--nw-surface-2);border-color:var(--nw-brand);filter:none;
+}
+.nw-omp-inspector{
+  position:relative;flex:0 0 340px;width:340px;height:100%;max-height:100%;
+  display:flex;flex-direction:column;min-height:0;overflow:auto;
+  padding:12px 14px 12px;
+  border:1px solid var(--nw-line);border-radius:14px;
+  background:var(--nw-surface-1);
+  box-shadow:var(--nw-shadow-1);
+  animation:nw-omp-in .18s ease-out;
+}
+@keyframes nw-omp-in{from{opacity:0;transform:translateX(8px);}to{opacity:1;transform:none;}}
+.nw-omp-inspector-head{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:8px;margin:0 0 8px;padding-bottom:8px;
+  border-bottom:1px solid var(--nw-line-soft);
+}
+.nw-omp-inspector-head strong{font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--nw-fg-soft);}
+.nw-omp-inspector-close{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:6px;
+  background:transparent;color:var(--nw-fg-soft);cursor:pointer;
+}
+.nw-omp-inspector-close:hover{background:var(--nw-surface-2);color:var(--nw-fg);}
+.nw-omp-inspector .nw-outline-detail{
+  padding:0;border-left:0;overflow:visible;flex:1 1 auto;
+}
+.nw-omp-stage-empty{display:flex;align-items:center;justify-content:center;}
+.nw-omp-empty{max-width:420px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;}
+.nw-omp-empty strong{font-family:var(--nw-reading-font);font-size:20px;font-weight:600;}
+.nw-omp-empty p{margin:0;color:var(--nw-fg-soft);font-size:var(--nw-fs-tiny);line-height:1.8;}
+.nw-omp-empty .nw-omp-empty-quote{
+  max-width:340px;margin:2px 0 4px;padding:7px 12px;text-align:left;
+  border-left:2px solid var(--nw-line-strong);border-radius:0 6px 6px 0;
+  background:color-mix(in srgb,var(--nw-fg) 3%,transparent);
+  font-family:var(--nw-reading-font);font-size:13px;line-height:1.9;color:var(--nw-fg);
+}
+/* 只看本章、且这一章还没拆小节：不是「空页面」，而是一张放到左上的本章骨架卡。 */
+.nw-omp-stage-empty[data-leaf="1"]{display:block;padding:56px 48px;overflow:auto;}
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty{
+  max-width:560px;align-items:flex-start;text-align:left;gap:12px;
+  padding:26px 28px 24px;border:1px solid var(--nw-line);border-radius:14px;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--nw-fg) 2.4%,transparent),transparent 60%),var(--nw-bg);
+  box-shadow:var(--nw-shadow-2);
+}
+.nw-omp-empty-kicker{
+  font-size:10.5px;font-weight:600;letter-spacing:.16em;color:var(--nw-brand);
+}
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty strong{font-size:23px;line-height:1.45;}
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty p{font-size:12.5px;}
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty{max-width:720px;}
+.nw-omp-leafgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(180px,.65fr);gap:26px;width:100%;align-items:start;}
+.nw-omp-leafmain{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0;}
+.nw-omp-leafhint{color:var(--nw-fg-soft);font-style:italic;}
+.nw-omp-leafstats{
+  display:flex;flex-direction:column;gap:7px;min-width:0;
+  padding:10px 12px;border:1px solid var(--nw-line);border-radius:10px;
+  background:color-mix(in srgb,var(--nw-fg) 2%,transparent);
+}
+.nw-omp-leafstat{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:11px;color:var(--nw-fg-soft);}
+.nw-omp-leafstat strong{font-family:var(--nw-ui-font);font-size:12.5px;font-weight:600;color:var(--nw-fg);font-variant-numeric:tabular-nums;}
+.nw-omp-leafstat strong[data-state="done"]{color:var(--nw-ok);}
+.nw-omp-leafstat strong[data-state="writing"]{color:var(--nw-warn);}
+.nw-omp-leafbar{height:4px;border-radius:2px;background:var(--nw-surface-2);overflow:hidden;}
+.nw-omp-leafbar i{display:block;height:100%;background:color-mix(in srgb,var(--nw-brand) 72%,transparent);border-radius:2px;}
+.nw-omp-empty-acts{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;}
+@container nw (max-width: 700px){
+  .nw-omp-leafgrid{grid-template-columns:minmax(0,1fr);gap:14px;}
+}
+
+@container nw (max-width: 820px){
+  .nw-omp-work{flex-direction:column;gap:10px;}
+  .nw-omp-stagewrap{min-height:260px;}
+  .nw-omp-inspector{
+    flex:0 0 auto;width:auto;height:auto;max-height:44%;
+  }
+  .nw-outline-unbound{top:48px;}
+  .nw-outline-tools{max-width:calc(100% - 20px);overflow:auto;}
+  .nw-outline-search,.nw-outline-searchhit,.nw-outline-legend,.nw-outline-legenditem{display:none;}
+  .nw-omp-stats{display:none;}
+  .nw-omp-scope{margin-left:auto;}
+  .nw-omp-heading em{display:none;}
+}
+
+@container nw (max-width: 720px){
+  .nw-outline{grid-template-columns:1fr;height:auto;}
+  .nw-outline-stage{min-height:320px;}
+  .nw-outline-detail{border-left:0;border-top:1px solid var(--nw-line);padding-left:0;padding-top:10px;max-height:40vh;}
+}
+`);
+})();
+
+/* ==== 47-outline-layout.js ==== */
+;(() => {
+  'use strict';
+
+  // ====================================================== 大纲思维导图布局 ====
+  //
+  // R241 · F1-a（【裁定 Q-09 / Q-10】）。
+  //
+  // 布局算法、贝塞尔连线、缩放平移、命中测试**全部自研，零第三方库**
+  // （Q-10 明确禁止 d3 / cytoscape / js-mind / antv-xmind）。
+  //
+  // 坐标**不落盘**（契约 §3.11）：每次由本文件从树结构重算。
+  //
+  // 布局模型（经典 tidy tree 的一个自研变体）：
+  //   · 中心主题节点（书名）固定在原点，是**虚拟的**，不落盘（契约 §3.3）
+  //   · 一级分支（parentId === null）从中心向**右**展开
+  //   · 每一层的 x = 父层 x + 该层最大节点宽 + 水平间距 → 同层按 depth 对齐
+  //   · 子树高度自底向上累加（叶子的高度 = 节点高 + 垂直间距），父节点在
+  //     自己子树的包围盒里垂直居中 → 兄弟之间不重叠
+  //   · 节点宽度按**文本自适应**（用 canvas measureText 量真实字宽），
+  //     并夹在 [MIN_W, MAX_W] 之间；超长标题省略号截断（完整标题在 title 里）
+  //
+  // 性能（契约 §3.9）：整棵树的布局是一次 O(n)。只对 `visible === true` 的
+  // 节点布局 —— 折叠掉的子树根本不参与计算，这是 200+ 节点不卡的关键。
+  // ===========================================================================
+
+  const NODE_H = 48;
+  // R246：行距放宽到 44px。卡片上的操作条（子节点/关联/删除）浮在卡片上沿，
+  // 要落在两张卡之间，不能压住上一张。
+  const V_GAP = 44;
+  const H_GAP = 54;
+  // R247：meta/摘要字号上调后，卡片要给文字留出真实空间；下限 190 保证
+  // 「第12章 · 3204字」和四字标题能同排住下。
+  const MIN_W = 190;
+  const MAX_W = 340;
+  const ROOT_W = 172;
+  const PADDING_X = 14;
+  const TITLE_FONT = '13px "Noto Serif SC","Source Han Serif SC","Songti SC",serif';
+
+  // R266 · 竖排树（窄舞台 / 手机）的几何常量。
+  // 横向导图三级并排：书名 172 + 卷 190 + 章 190 + 两道 54 间距 ≈ 660px，窄屏舞台
+  // 只有 370px，缩到 0.8 也只能看到左边一截、必须左右拖。竖排树把「卷 → 章」从上
+  // 往下排：每行占满舞台宽、按深度缩进，用一根竖轨把父子串起来，一屏从上往下读。
+  const TREE_PAD = 10;     // 舞台左右内边距
+  const TREE_INDENT = 20;  // 每深一级往右缩进
+  // 行距：操作条挂在卡片下沿（top: 100% - 4px），触屏下按钮 36px → 整条 44px 高，
+  // 探针实测条底在卡底下方 39px；44 的行距刚好让条完整落进两张卡之间（余 ~5px），
+  // 不压住下一张卡、也不挡卡右下角的折叠钮。桌面按钮 23px 时余得更多。
+  const TREE_GAP = 44;
+  const TREE_RAIL = 10;    // 竖轨距父卡左缘的距离（从父卡底缘往下引）
+
+  function nodeHeight() {
+    // 固定两行（标题 + 摘要/章节），高度恒定：悬停、选中都不改变几何，
+    // 否则鼠标一移整棵树就会跳。
+    return NODE_H;
+  }
+
+  /** 复用同一个 2D context 量字宽：每次新建 canvas 会拖慢 200+ 节点的布局。 */
+  let measureCtx = null;
+  function measureTextWidth(text) {
+    const value = String(text == null ? '' : text);
+    if (!value) return 0;
+    try {
+      if (!measureCtx && typeof document !== 'undefined' && document && typeof document.createElement === 'function') {
+        const canvas = document.createElement('canvas');
+        measureCtx = canvas.getContext ? canvas.getContext('2d') : null;
+        if (measureCtx) measureCtx.font = TITLE_FONT;
+      }
+      if (measureCtx && typeof measureCtx.measureText === 'function') {
+        const width = measureCtx.measureText(value).width;
+        if (Number.isFinite(width) && width > 0) return width;
+      }
+    } catch (err) {
+      /* 量不到就退到估算 */
+    }
+    // 估算：CJK 约 1em，ASCII 约 0.55em。13px 字号下够用（只在量不到时走这里）。
+    let units = 0;
+    for (let i = 0; i < value.length; i += 1) {
+      units += value.charCodeAt(i) > 0x2e80 ? 1 : 0.55;
+    }
+    return units * 13;
+  }
+
+  /**
+   * 节点卡片宽度：标题和摘要各量一次，取更宽的那个，夹在 [MIN_W, MAX_W]。
+   *
+   * 标题行右侧还要放「第 3 章 · 3204 字」这枚小徽标（约 92px）和拖动把手，
+   * 所以标题的可用宽要额外留出这部分；否则一个正常的四字标题就会提前省略。
+   */
+  function nodeWidth(title, summary) {
+    const titleRaw = measureTextWidth(title) + PADDING_X * 2 + 106;
+    const summaryRaw = measureTextWidth(summary) + PADDING_X * 2 + 8;
+    const raw = Math.max(titleRaw, summaryRaw);
+    return Math.max(MIN_W, Math.min(MAX_W, Math.ceil(raw)));
+  }
+
+  /**
+   * 一次 O(n) 布局。
+   *
+   * `nodes` 是 `NW.db.listOutlines(novelId, {enrich:true})` 的结果（已按
+   * orderOutlines 深度优先排好序，带 children / depth / hasChildren / visible）。
+   * `rootTitle` 是中心主题节点的文字（书名）。
+   *
+   * 返回 `{ boxes: Map<id, {x,y,w,h,depth}>, links: [{from,to}], root: {...},
+   *          width, height, bounds }`。坐标原点在中心主题节点左上角。
+   */
+  function layoutTree(nodes, rootTitle, options) {
+    const opts = options || {};
+    const rootless = opts.rootless === true;
+    const list = Array.isArray(nodes) ? nodes : [];
+    // 只对可见节点布局（U-8）。折叠掉的子树不参与计算。
+    const visible = [];
+    const byId = new Map();
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (!node || !node.id) continue;
+      if (node.visible !== true) continue;
+      const copy = Object.assign({}, node, { _kids: [] });
+      byId.set(String(node.id), copy);
+      visible.push(copy);
+    }
+    // 重建可见范围内的父子关系（父被折叠 → 子本来就不在 visible 里）。
+    const roots = [];
+    for (let i = 0; i < visible.length; i += 1) {
+      const node = visible[i];
+      const parentId = node.parentId == null ? null : String(node.parentId);
+      const parent = parentId === null ? null : byId.get(parentId);
+      if (parent) parent._kids.push(node);
+      else roots.push(node);
+    }
+
+    const boxes = new Map();
+    const links = [];
+
+    // R266：窄舞台走竖排树。几何仍然出自这里，画布 / 连线 / 命中测试 / 拖拽落点
+    // 读的都是同一份 boxes，所以竖排下拖拽语义照旧成立（右半 → 收为子节点、
+    // 上下边缘 8px → 前后兄弟）。
+    if (opts.vertical === true) {
+      return layoutVertical(visible, roots, rootTitle, opts.width, rootless);
+    }
+
+    // 每层的最大宽度 → 同层按 depth 对齐（Q-09）。
+    const depthWidth = new Map();
+    const rootBox = { x: 0, y: 0, w: ROOT_W, h: NODE_H + 6, depth: -1, id: '__root__' };
+    depthWidth.set(-1, ROOT_W);
+    // 先量每个节点的宽度（一次遍历），并按 depth 累计该层最大宽度。
+    for (let i = 0; i < visible.length; i += 1) {
+      const node = visible[i];
+      const summary = String(
+        node.displaySummary != null ? node.displaySummary : node.summary,
+      );
+      const w = nodeWidth(node.title, summary);
+      node._w = w;
+      node._h = NODE_H;
+      const depth = Number(node.depth) || 0;
+      const prev = depthWidth.get(depth);
+      if (prev == null || w > prev) depthWidth.set(depth, w);
+    }
+
+    // 每层的 x 起点：父层 x + 父层宽 + H_GAP。
+    // rootless（只看本章）：本章节点就是最左那棵树，不再额外画一个「书名」。
+    const depthX = new Map();
+    depthX.set(-1, 0);
+    const maxDepth = (() => {
+      let max = -1;
+      for (let i = 0; i < visible.length; i += 1) {
+        const depth = Number(visible[i].depth) || 0;
+        if (depth > max) max = depth;
+      }
+      return max;
+    })();
+    if (rootless) depthX.set(0, 0);
+    for (let d = 0; d <= maxDepth; d += 1) {
+      if (rootless && d === 0) continue;
+      const prevX = depthX.get(d - 1) || 0;
+      const prevW = depthWidth.get(d - 1) || MIN_W;
+      depthX.set(d, prevX + prevW + H_GAP);
+    }
+
+    // 子树高度自底向上（一次后序遍历，深度优先序已保证子节点在父节点之后，
+    // 所以倒序遍历就是「先子后父」）。
+    for (let i = visible.length - 1; i >= 0; i -= 1) {
+      const node = visible[i];
+      if (!node._kids.length) {
+        node._subH = node._h;
+        continue;
+      }
+      let sum = 0;
+      for (let k = 0; k < node._kids.length; k += 1) {
+        sum += node._kids[k]._subH;
+        if (k > 0) sum += V_GAP;
+      }
+      // 子树至少要有自己那么高（父节点不能被子树压扁）。
+      node._subH = Math.max(node._h, sum);
+    }
+
+    // 自顶向下摆位置：父节点在子树包围盒里垂直居中。
+    const place = (node, top, parentBox) => {
+      const depth = Number(node.depth) || 0;
+      const x = depthX.get(depth) || 0;
+      const h = node._h || NODE_H;
+      const box = { x: x, y: top + (node._subH - h) / 2, w: node._w, h: h, depth: depth, id: String(node.id) };
+      boxes.set(String(node.id), box);
+      if (parentBox) {
+        links.push({ from: parentBox, to: box, id: String(node.id) });
+      }
+      let cursor = top;
+      for (let k = 0; k < node._kids.length; k += 1) {
+        const kid = node._kids[k];
+        place(kid, cursor, box);
+        cursor += kid._subH + V_GAP;
+      }
+    };
+
+    // 一级分支（parentId === null）挂在中心主题右侧。
+    let totalH = 0;
+    for (let i = 0; i < roots.length; i += 1) {
+      totalH += roots[i]._subH;
+      if (i > 0) totalH += V_GAP;
+    }
+    rootBox.h = NODE_H + 6;
+    rootBox.y = rootless ? 0 : Math.max(0, (totalH - rootBox.h) / 2);
+    rootBox.x = 0;
+
+    let cursor = 0;
+    for (let i = 0; i < roots.length; i += 1) {
+      // rootless：一级分支从 x=0 开始，自己就是最左的卡，不连虚拟书名。
+      place(roots[i], cursor, rootless ? null : rootBox);
+      cursor += roots[i]._subH + V_GAP;
+    }
+
+    // 包围盒：给「初始自适应居中」用。
+    let minX = rootless ? Infinity : rootBox.x;
+    let minY = rootless ? Infinity : rootBox.y;
+    let maxX = rootless ? -Infinity : rootBox.x + rootBox.w;
+    let maxY = rootless ? -Infinity : rootBox.y + rootBox.h;
+    boxes.forEach((box) => {
+      if (box.x < minX) minX = box.x;
+      if (box.y < minY) minY = box.y;
+      if (box.x + box.w > maxX) maxX = box.x + box.w;
+      if (box.y + box.h > maxY) maxY = box.y + box.h;
+    });
+    if (!Number.isFinite(minX)) {
+      minX = 0; minY = 0; maxX = 1; maxY = 1;
+    }
+
+    return {
+      boxes: boxes,
+      links: links,
+      root: rootless ? null : Object.assign({}, rootBox, { title: String(rootTitle == null ? '' : rootTitle) }),
+      bounds: { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) },
+      width: Math.max(1, maxX - minX),
+      height: Math.max(1, maxY - minY),
+      vertical: false,
+    };
+  }
+
+  /**
+   * R266 · 竖排树：书架式缩进列表。
+   *
+   * 输入与横向导图完全一样（visible 已经只含可见节点，roots 是一级分支），输出
+   * 同一套 `{boxes, links, root, bounds, width, height, vertical:true}`：
+   *   · 全书卡（虚拟根）占最上面一整行；rootless（只看本章）没有它
+   *   · 节点按「深度优先先序」一行一张往下排，父在子前、兄弟按 order
+   *   · 每行 x = TREE_PAD + 层级 × TREE_INDENT，宽 = 舞台宽 − x − TREE_PAD（占满剩下的宽度）
+   *   · 父子连线不是「右出左进」的折线，而是一根竖轨：从父卡底缘下来，到子卡
+   *     左边中点拐进卡里。同一父节点的兄弟共用一根轨，但分段绘制（下一段从上一
+   *     颗兄弟的中点起），半透明描边不会在同一段上叠两次而变深。
+   *
+   * 行距 TREE_GAP=44 就是给操作条留的落位：竖排树里操作条一律挂在卡片下沿（挂上沿
+   * 会撞上「全书卡」那条常显的「加章」条），触屏下整条 44px 高、探针实测条底在卡底
+   * 下方 39px，44 的行距刚好容下它（余 ~5px），不压住下一张卡。
+   */
+  function layoutVertical(visible, roots, rootTitle, width, rootless) {
+    const boxes = new Map();
+    const links = [];
+    const stageW = Math.max(220, Math.round(Number(width) || 360));
+    const rootBox = rootless
+      ? null
+      : { x: TREE_PAD, y: 0, w: stageW - TREE_PAD * 2, h: NODE_H + 6, depth: -1, id: '__root__' };
+    let cursorY = rootBox ? rootBox.h + TREE_GAP : 0;
+
+    const railPath = (parentBox, box, segStart) => {
+      const railX = parentBox.x + TREE_RAIL;
+      const y2 = box.y + box.h / 2;
+      const r = Math.min(5, Math.max(2, box.x - railX - 1));
+      const y1 = Math.min(segStart, y2 - r);
+      return (
+        'M' + railX + ' ' + y1
+        + 'V' + (y2 - r)
+        + 'Q' + railX + ' ' + y2 + ' ' + (railX + r) + ' ' + y2
+        + 'H' + box.x
+      );
+    };
+
+    // 返回这张卡的中点 y，给下一颗兄弟当竖轨的起点。
+    const placeRow = (node, level, parentBox, segStart) => {
+      const x = TREE_PAD + (rootless ? level : level + 1) * TREE_INDENT;
+      const box = {
+        x: x,
+        y: cursorY,
+        w: Math.max(160, stageW - x - TREE_PAD),
+        h: NODE_H,
+        depth: Number(node.depth) || 0,
+        id: String(node.id),
+      };
+      boxes.set(box.id, box);
+      if (parentBox) {
+        links.push({ id: box.id, d: railPath(parentBox, box, segStart), vertical: true });
+      }
+      cursorY += box.h + TREE_GAP;
+      const midY = box.y + box.h / 2;
+      let start = box.y + box.h; // 子节点共用的竖轨从这张卡的底缘起
+      for (let k = 0; k < node._kids.length; k += 1) {
+        start = placeRow(node._kids[k], level + 1, box, start);
+      }
+      return midY;
+    };
+
+    let start = rootBox ? rootBox.y + rootBox.h : 0;
+    for (let i = 0; i < roots.length; i += 1) {
+      start = placeRow(roots[i], 0, rootBox, start);
+    }
+
+    // 底部多留 16px：最后一行的操作条挂在卡片下沿时也不被舞台裁掉。
+    const totalH = Math.max(1, cursorY - TREE_GAP + 16);
+    return {
+      boxes: boxes,
+      links: links,
+      root: rootBox ? Object.assign({}, rootBox, { title: String(rootTitle == null ? '' : rootTitle) }) : null,
+      bounds: { x: 0, y: 0, w: stageW, h: totalH },
+      width: stageW,
+      height: totalH,
+      vertical: true,
+    };
+  }
+
+  /**
+   * 父子之间的连线：圆角折线（直角 + 小圆角），不是软塌塌的贝塞尔。
+   * 右侧出、左侧入，先水平走，再垂直拐，最后水平接入子卡 —— 层级一眼能读。
+   */
+  function elbowPath(from, to) {
+    const x1 = from.x + from.w;
+    const y1 = from.y + from.h / 2;
+    const x2 = to.x;
+    const y2 = to.y + to.h / 2;
+    if (Math.abs(y2 - y1) < 0.5) return 'M' + x1 + ' ' + y1 + 'H' + x2;
+    const mid = x1 + Math.max(16, (x2 - x1) * 0.45);
+    const dir = y2 > y1 ? 1 : -1;
+    const r = Math.min(10, Math.abs(y2 - y1) / 2, Math.max(4, (x2 - x1) / 2));
+    return (
+      'M' + x1 + ' ' + y1
+      + 'H' + (mid - r)
+      + 'Q' + mid + ' ' + y1 + ' ' + mid + ' ' + (y1 + dir * r)
+      + 'V' + (y2 - dir * r)
+      + 'Q' + mid + ' ' + y2 + ' ' + (mid + r) + ' ' + y2
+      + 'H' + x2
+    );
+  }
+
+  /** 兼容旧调用名：仍然导出 bezierPath，但画的是折线。 */
+  function bezierPath(from, to) {
+    return elbowPath(from, to);
+  }
+
+  /**
+   * 拖拽落点判定（命中测试，全部自研）。
+   *
+   * `point` 是画布坐标（已把缩放平移反算掉）；`draggingId` 是被拖的节点。
+   *
+   * R245 起改成「只认明确的落点」：
+   *   · 落在别的节点右侧 38% → 成为它的子节点
+   *   · 落在别的节点上/下边缘 6px → 成为它的兄弟（前/后）
+   *   · 落在节点中间、自己身上、空白处 → `__keep__`（松手 = 取消，不改结构）
+   *
+   * 旧的实现在空白处返回「一级分支」，而拖起节点后指针本来就压在自己身上——
+   * 于是任何一次没瞄准的拖动都会把节点甩到根上，整棵树瞬间重排。这是用户报的
+   * 「一拖动就乱了」的根因。现在「没瞄准」和「空白」都不写盘。
+   */
+  function hitTest(layout, point, draggingId, descendantIds, childHostIds) {
+    const boxes = layout.boxes;
+    const selfBox = boxes.get(String(draggingId));
+    // 指针还在被拖的卡片上：这是拖动过程中的常态，不是落点。
+    if (selfBox
+      && point.x >= selfBox.x && point.x <= selfBox.x + selfBox.w
+      && point.y >= selfBox.y && point.y <= selfBox.y + selfBox.h) {
+      return { parentId: '__keep__', orderIndex: 0, expandId: '' };
+    }
+
+    let best = null;
+    let bestDist = Infinity;
+    boxes.forEach((box, id) => {
+      if (id === draggingId) return;
+      const pad = 4;
+      if (point.x < box.x - pad || point.x > box.x + box.w + pad) return;
+      if (point.y < box.y - pad || point.y > box.y + box.h + pad) return;
+      const cx = box.x + box.w / 2;
+      const cy = box.y + box.h / 2;
+      const dist = Math.abs(point.x - cx) + Math.abs(point.y - cy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { box: box, id: id };
+      }
+    });
+
+    // 没有对准任何卡片：取消，不把节点变成一级分支。
+    if (!best) return { parentId: '__keep__', orderIndex: 0, expandId: '' };
+
+    // 拖进自己的子树 → 会被 moveOutline 拒绝（O-1）；这里先标出来让 UI 直接回弹。
+    if (descendantIds && descendantIds.indexOf(best.id) >= 0) {
+      return { parentId: '__self__', orderIndex: 0, expandId: '' };
+    }
+
+    const box = best.box;
+    const relX = (point.x - box.x) / Math.max(1, box.w);
+    const nearTop = point.y - box.y <= 8;
+    const nearBottom = box.y + box.h - point.y <= 8;
+    if (nearTop || nearBottom) {
+      return {
+        parentId: '__sibling__',
+        siblingId: best.id,
+        after: nearBottom && !nearTop,
+        orderIndex: 0,
+        expandId: '',
+      };
+    }
+    if (relX >= 0.6) {
+      // 右侧 → 成为子节点。折叠的父必须先展开（U-6）。
+      // R261：只有「卷」能收子节点（章是叶子）。childHostIds 是当前可收子节点的
+      // id 集合；没传（旧调用）时保持旧行为。落到不能收子节点的卡片右半边 → 取消。
+      if (childHostIds && typeof childHostIds.has === 'function' && !childHostIds.has(String(best.id))) {
+        return { parentId: '__keep__', orderIndex: 0, expandId: '' };
+      }
+      return { parentId: best.id, orderIndex: Infinity, expandId: best.id };
+    }
+    // 卡片中/左部没有明确语义：取消，避免「往上一放就插到前面」。
+    return { parentId: '__keep__', orderIndex: 0, expandId: '' };
+  }
+
+  /** 把「插到某兄弟前/后」翻译成 `moveOutline` 的 (parentId, orderIndex)。 */
+  function siblingInsert(nodes, siblingId, after) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    let target = null;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i] && String(list[i].id) === String(siblingId)) {
+        target = list[i];
+        break;
+      }
+    }
+    if (!target) return { parentId: null, orderIndex: Infinity };
+    const parentId = target.parentId == null ? null : String(target.parentId);
+    // 兄弟组 = 同 novelId + 同 parentId，按 order 排（与 DB 层的 outlineSort 一致）。
+    const siblings = list
+      .filter((row) => row && String(row.novelId) === String(target.novelId)
+        && (row.parentId == null ? null : String(row.parentId)) === parentId)
+      .slice()
+      .sort((a, b) => {
+        const oa = Number(a.order) || 0;
+        const ob = Number(b.order) || 0;
+        if (oa !== ob) return oa - ob;
+        return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+      });
+    let index = 0;
+    for (let i = 0; i < siblings.length; i += 1) {
+      if (String(siblings[i].id) === String(siblingId)) {
+        index = i;
+        break;
+      }
+    }
+    return { parentId: parentId, orderIndex: after ? index + 1 : index };
+  }
+
+  /**
+   * 一棵子树（含根节点自己）。「只看本章」用它把整本书裁成这一章那一支：
+   * 传入的 rows 是 enrich 过的全量，按 parentId 建索引后 BFS，不依赖 order。
+   */
+  function subtree(nodes, rootId) {
+    const list = Array.isArray(nodes) ? nodes : [];
+    if (rootId == null || rootId === '') return [];
+    const byId = new Map();
+    const kids = new Map();
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (!node || node.id == null) continue;
+      const id = String(node.id);
+      byId.set(id, node);
+      const pid = node.parentId == null ? '' : String(node.parentId);
+      if (!kids.has(pid)) kids.set(pid, []);
+      kids.get(pid).push(node);
+    }
+    const out = [];
+    const seen = new Set();
+    const queue = [String(rootId)];
+    while (queue.length) {
+      const id = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = byId.get(id);
+      if (!node) continue;
+      out.push(node);
+      const children = kids.get(id) || [];
+      for (let i = 0; i < children.length; i += 1) queue.push(String(children[i].id));
+    }
+    return out;
+  }
+
+  NW.outlineLayout = {
+    NODE_H: NODE_H,
+    V_GAP: V_GAP,
+    H_GAP: H_GAP,
+    MIN_W: MIN_W,
+    MAX_W: MAX_W,
+    ROOT_W: ROOT_W,
+    nodeWidth: nodeWidth,
+    layoutTree: layoutTree,
+    subtree: subtree,
+    bezierPath: bezierPath,
+    elbowPath: elbowPath,
+    hitTest: hitTest,
+    siblingInsert: siblingInsert,
+  };
 })();
 
 /* ==== 50-shelf.js ==== */
@@ -9135,7 +12224,11 @@ window.__ModuleLoader__.load({
       }
       const value = {
         wide: detailWide,
-        first: first,
+        // R62: when both moments resolve to the same string (a chapter started
+        // and saved in the same minute, or an old chapter whose 首次 falls back
+        // to Jan 1 while 最后 is Jan 1 too) the row printed 「首次 12-10 22:40 ·
+        // 最后 12-10 22:40」 — the same fact twice. Keep one.
+        first: first && last && first === last ? '' : first,
         last: last,
         firstLabel: tr(detailWide ? '首次编辑' : '首次'),
         lastLabel: tr(detailWide ? '最后编辑' : '最后'),
@@ -9791,6 +12884,30 @@ window.__ModuleLoader__.load({
               false,
             )
           : null,
+        // R246 · C2：人物档案整屏页（列表 / 档案与关系 / 日志）。
+        menu.kind === 'novel'
+          ? menuItem(
+              'person',
+              tr('人物档案'),
+              () => {
+                if (typeof P.onCharacters === 'function') P.onCharacters(menu.id, title);
+                else toast(tr('人物档案入口尚未接入'));
+              },
+              false,
+            )
+          : null,
+        // R241 · F1-a: 书籍大纲（思维导图画布），与「设定集」同级、同样按书打开。
+        menu.kind === 'novel'
+          ? menuItem(
+              'child',
+              tr('书籍大纲'),
+              () => {
+                if (typeof P.onOutline === 'function') P.onOutline(menu.id, title);
+                else toast(tr('大纲入口尚未接入'));
+              },
+              false,
+            )
+          : null,
         // R77: 状态 / 简介 / 目标字数——「这一章写到哪了」是长篇每天都要看一眼的东西。
         menu.kind === 'chapter'
           ? menuItem(
@@ -10367,14 +13484,16 @@ window.__ModuleLoader__.load({
   /* caret 20px + 行内 gap 8px：与标题文字左对齐。 */
   padding:0 0 5px 28px;
   min-width:0;
-  font-size:11px;line-height:1.45;color:var(--nw-fg-soft);
+  font-size:var(--nw-fs-2xs);line-height:1.45;color:var(--nw-fg-soft);
   cursor:default;
 }
 .nw-shelf-detail-times{
   display:flex;flex-wrap:wrap;align-items:baseline;
   gap:0 var(--nw-sp-2);min-width:0;
-  /* R112: 时间行是元信息，比正文摘要再小一档、更淡，两行一眼分得开。 */
-  font-size:10.5px;color:var(--nw-fg-soft);opacity:.76;
+  /* R112: 时间行是元信息，比正文摘要再小一档、更淡，两行一眼分得开。
+     R62: 10.5px 是字号地板以下的一档（浏览器已经不再可靠渲染），回到 11px，
+     淡靠颜色和 letter-spacing 做，不靠缩字号。 */
+  font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);opacity:.8;
 }
 .nw-shelf-detail-time{white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:.02em;}
 .nw-shelf-detail-label{margin-right:4px;opacity:.78;}
@@ -11071,9 +14190,13 @@ window.__ModuleLoader__.load({
     // ring, drop only the three number cells (and the numbers in today's text).
     const statCells = showWords
       ? [
-          { k: '全书', v: fmtWords(stats.total) + ' 字' },
-          { k: '本书', v: fmtWords(stats.novel) + ' 字' },
-          { k: '近 7 天', v: fmtWords(stats.weekWords) + ' 字' },
+          // stats.total 是「所有书」的章节字数之和，stats.novel 只是当前这本书。
+          // 原来这里写「全书」，可「全书」在插件里一直指的是「这一本书」（全书搜索、
+          // 全书字数），摆在这里会被读成「这本书的合计」，数字却比「本书」还大。
+          // 改成「全部作品」，并用 title 把口径写明。
+          { k: '全部作品', t: '所有书加起来的总字数', v: fmtWords(stats.total) + ' 字' },
+          { k: '本书', t: '当前这本书的总字数', v: fmtWords(stats.novel) + ' 字' },
+          { k: '近 7 天', t: '最近 7 天写的字数', v: fmtWords(stats.weekWords) + ' 字' },
         ]
       : [];
     // R100: 今天 shows progress toward the daily goal instead of a bare number.
@@ -11135,7 +14258,7 @@ window.__ModuleLoader__.load({
         statCells.map((cell) =>
           NW.h(
             'div',
-            { key: cell.k, className: 'nw-welcome-stat' },
+            { key: cell.k, className: 'nw-welcome-stat', title: cell.t || undefined },
             NW.h('dt', null, cell.k),
             NW.h('dd', null, cell.v),
           ),
@@ -11239,7 +14362,17 @@ window.__ModuleLoader__.load({
       inboxBody = NW.h(
         'div',
         null,
-        NW.h('p', { className: 'nw-welcome-empty nw-welcome-inboxerr' }, '读取收件箱失败：' + inboxProp.error),
+        // R62: the prefix 「读取收件箱失败：」 was glued onto whatever the host
+        // threw, producing 「读取收件箱失败：Failed to fetch」. The error arriving
+        // here is already a full Chinese sentence (see inboxErrorText), so this
+        // only adds one when a raw host string slipped past it.
+        NW.h(
+          'p',
+          { className: 'nw-welcome-empty nw-welcome-inboxerr' },
+          /[\u4e00-\u9fa5]/.test(String(inboxProp.error))
+            ? String(inboxProp.error)
+            : '读取收件箱失败：' + String(inboxProp.error),
+        ),
         inboxProp.hint ? NW.h('p', { className: 'nw-welcome-empty' }, inboxProp.hint) : null,
         NW.h(
           'div',
@@ -11992,7 +15125,9 @@ const SEL_EMIT_MS = 120;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.text !== 'string') return null;
       const at = Number(parsed.at) || 0;
-      if (!at || nowMs() - at > DRAFT_MAX_AGE_MS) {
+      // G2: 草稿时间与 chapter.updatedAt 一样都是 Date.now() 的墙钟，
+      // 这里不能再拿 performance.now()（页面刚开时只有几十毫秒）来比。
+      if (!at || Date.now() - at > DRAFT_MAX_AGE_MS) {
         window.localStorage.removeItem(key);
         return null;
       }
@@ -12096,7 +15231,10 @@ const SEL_EMIT_MS = 120;
   function mkBtn(opts) {
     const o = opts || {};
     const ui = NW.ui;
-    if (ui && typeof ui.btn === 'function') {
+    // Ghost buttons are a look the host wrapper cannot produce, so they always
+    // take the local path — otherwise 替换/全部替换 would come back with a
+    // border while 上一个/下一个 stayed flat.
+    if (!o.ghost && ui && typeof ui.btn === 'function') {
       try {
         return ui.btn({
           children: o.children,
@@ -12114,7 +15252,9 @@ const SEL_EMIT_MS = 120;
       'button',
       {
         type: 'button',
-        className: 'nw-ebtn' + (o.kind === 'primary' ? ' is-primary' : ''),
+        className: 'nw-ebtn'
+          + (o.kind === 'primary' ? ' is-primary' : '')
+          + (o.ghost ? ' is-ghost' : ''),
         title: o.title,
         'aria-label': o.ariaLabel || o.title,
         disabled: !!o.disabled,
@@ -12129,6 +15269,13 @@ const SEL_EMIT_MS = 120;
 .nw-surface{
   position:relative;display:flex;flex-direction:column;flex:1 1 auto;
   height:100%;min-height:0;min-width:0;overflow:hidden;
+  /* The writing column is squeezed by two different things — the shelf
+     splitter and the notes lane / folio drawer — so "how wide is the paper"
+     cannot be asked of the window (container "nw" on .nw-root). This local
+     container answers it, which is what the findbar docking and the corner
+     labels below key off. */
+  container-type:inline-size;
+  container-name:nws;
   background:var(--nw-bg);color:var(--nw-fg);
   /* R6: paper grain. A palette may set --nw-texture; every shipped palette
      leaves it unset (backgrounds are plain colour since R10 ⑧), so this
@@ -12156,8 +15303,12 @@ const SEL_EMIT_MS = 120;
      paper colour keeps every theme consistent — moon/night themes fade towards
      a dark ink instead of washing the text to white. R54: unchanged on purpose.
      The writer asked for "that kind of effect" in normal mode too, so the wash
-     strength has to be the one they already liked in immersive mode. */
-  --nw-veil-ink:color-mix(in srgb, var(--nw-bg) 72%, transparent);
+     strength has to be the one they already liked in immersive mode.
+     R62: 72% turned the rest of the sheet into a grey slab the moment a
+     selection existed — it read as "the page is disabled", not "the eye is
+     here". 58% still lifts the current paragraph by ~1.4:1 yet leaves the other
+     paragraphs legible enough to re-read one while writing. */
+  --nw-veil-ink:color-mix(in srgb, var(--nw-bg) 58%, transparent);
   /* R46: the feather softens the band edge so it does not read as a cut-out.
      R71d: it used to be a FULL line (size * line-height), which meant the fade
      bled one whole line above and one below — a one-line paragraph then looked
@@ -12165,7 +15316,6 @@ const SEL_EMIT_MS = 120;
      几行」. A small feather keeps the edge at the line box and the paragraph is
      the only thing that stays at full strength. */
   --nw-focus-feather:calc(var(--nw-size) * 0.4);
-}
 }
 /* Small panes: the gutter shrinks, the 88px rule does not (22 + 66 = 88).
    R13: keyed off the plugin's column (container "nw" in 05-css), not the
@@ -12280,7 +15430,33 @@ const SEL_EMIT_MS = 120;
      frame a line wraps changes the textarea width, re-wraps the text and makes
      the viewport bounce during typing. */
   scrollbar-gutter:stable;overflow-anchor:none;
+  /* R250: 原来这里留 24px「桌面」，纸于是从面板顶上 24px 处开始，纸顶边以上
+     一条暖灰色带 + 纸的圆角描边，看上去就像纸背后还压着一张往上错开的稿纸。
+     纸现在贴着面板顶（左右留白与浮影照旧），一张纸只有一条上边缘，不再有
+     「第二张纸」的错觉。 */
+  padding-top:0px;
 }
+/* R62: below ~1100px the paper grows to the full width of the column and the
+   desk disappears on both sides — the sheet then reads as a full-bleed document
+   rather than paper lying on something. 12px of side air keeps the edge visible
+   at 900 and on a phone, and costs nothing on the wide layout where the paper is
+   narrower than its column anyway.
+   The right side also has to reserve the floating dock's lane: between 720 and
+   1100px the dock is still a FAB in the corner, and with a full-width sheet it
+   landed on the last two characters of every line. 68px puts the paper's text
+   edge clear of it without turning the manuscript into a phone column. */
+@container nws (max-width: 1100px){
+  .nw-scroll{padding-left:12px;padding-right:12px;}
+}
+/* The dock is still a FAB in the corner between 720 and 1100px of *window*
+   width — but this container measures the column, which with the shelf open is
+   already ~620px there. So ask the DOM instead of a breakpoint: wherever the FAB
+   is actually mounted, its lane is reserved. The bottom-bar layout has no
+   .nw-dock-fab and therefore keeps its symmetric air. */
+@container nws (max-width: 1100px){
+  .nw-main:has(.nw-dock-fab) .nw-scroll{padding-right:68px;}
+}
+@container nws (max-width: 720px){.nw-scroll{padding-top:0px;}}
 .nw-scroll::-webkit-scrollbar{width:8px;height:8px;}
 .nw-scroll::-webkit-scrollbar-track{background:transparent;}
 .nw-scroll::-webkit-scrollbar-thumb{
@@ -12296,7 +15472,10 @@ const SEL_EMIT_MS = 120;
    be clipped by .nw-scroll and leave a smudge on one edge only. */
 .nw-page{
   width:min(var(--nw-width,760px),100%);margin:0 auto;padding:var(--nw-pad-y) 0;
-  border-radius:var(--nw-r-card);
+  /* A sheet of paper has a hard corner. 12px made it read as a card floating on
+     the pane; 6px keeps the edge crisp while still softening the two pixels of
+     antialiasing at 1x. */
+  border-radius:6px;
   transition:box-shadow var(--nw-dur) var(--nw-ease,ease);
 }
 @container nw (min-width: 780px){
@@ -12308,6 +15487,11 @@ const SEL_EMIT_MS = 120;
        is exactly the difference a sheet of paper has against a desk. */
     background:var(--nw-panel);
     border:1px solid var(--nw-line-soft);
+    /* R250: 纸贴着面板顶，上边缘落在视口外沿——所以上边不给描边、不留圆角，
+       否则那 6px 的弧线会被切出一个豁口，看着又像「一张纸的角」。纸从上面
+       延续下来，只有左右两条边是能看见的。 */
+    border-top:0;
+    border-radius:0 0 6px 6px;
     box-shadow:var(--nw-shadow-paper);
   }
 }
@@ -12346,8 +15530,11 @@ const SEL_EMIT_MS = 120;
   /* R176：标题的上下留白必须对称。旧版把分隔线做成 ::after 的普通块，线占了
      下半截高度，字就贴在这一行的上沿；现在线绝对定位，不参与行盒，标题在
      自己的那条横带里真正上下居中。 */
-  padding:calc(var(--nw-line) * 0.18em) calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
-  margin:0 0 calc(var(--nw-line) * 0.9em);
+  padding:calc(var(--nw-lh) * 0.18em) calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
+  /* Two body lines of air under the heading (0.9em ≈ 1.1 line read as "the
+     title is part of the first paragraph"). --nw-lh is the unitless leading,
+     so 1.6 ✕ leading ≈ 2.0 body lines at every size. */
+  margin:0 0 calc(var(--nw-lh) * 1.6em);
   font-family:var(--nw-font);
   font-size:calc(var(--nw-size) * 1.22);
   font-weight:600;
@@ -12357,13 +15544,20 @@ const SEL_EMIT_MS = 120;
   color:var(--nw-fg);
   overflow-wrap:break-word;word-break:break-word;
   cursor:text;
-  transition:box-shadow .12s ease;
+  transition:box-shadow var(--nw-dur) ease, background-color var(--nw-dur) ease;
 }
-.nw-chaptertitle:hover{box-shadow:inset 0 0 0 1px var(--nw-rule);}
+/* Editable, but nothing said so: the heading looked exactly like a line of
+   prose. A 4% wash on hover (no layout cost — it is a background, not a
+   padding change, so chapterTitleH stays identical) is the whole affordance. */
+.nw-chaptertitle:hover{
+  box-shadow:inset 0 0 0 1px var(--nw-rule);
+  background-color:color-mix(in srgb, var(--nw-fg) 4%, transparent);
+  border-radius:var(--nw-r-chip);
+}
 .nw-chaptertitle:focus{outline:none;box-shadow:inset 0 0 0 1px var(--nw-rule);}
 /* Keyboard users still get a visible ring; the mouse-only cue above is the
    hairline. */
-.nw-chaptertitle:focus-visible{outline:2px solid var(--nw-fg);outline-offset:4px;}
+.nw-chaptertitle:focus-visible{outline:var(--nw-focus);outline-offset:4px;}
 .nw-chaptertitle[data-empty="1"]{color:var(--nw-soft);}
 .nw-chaptertitle[data-empty="1"]:empty::before{
   content:attr(data-placeholder);
@@ -12373,7 +15567,7 @@ const SEL_EMIT_MS = 120;
 .nw-chaptertitle::after{
   content:'';
   position:absolute;left:50%;
-  bottom:calc(var(--nw-line) * 0.05em);
+  bottom:calc(var(--nw-lh) * 0.05em);
   width:36px;height:1px;
   margin:0;transform:translateX(-50%);
   background:var(--nw-rule);
@@ -12400,7 +15594,7 @@ const SEL_EMIT_MS = 120;
   box-sizing:border-box;display:block;width:100%;margin:0;border:0;
   padding:0 calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
   font-family:var(--nw-font);font-size:var(--nw-size);font-weight:400;font-style:normal;
-  line-height:var(--nw-line);letter-spacing:0;word-spacing:0;
+  line-height:var(--nw-lh);letter-spacing:0;word-spacing:0;
   text-align:justify;text-align-last:left;text-indent:0;
   text-transform:none;font-variant-ligatures:none;
   white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;
@@ -12417,6 +15611,12 @@ const SEL_EMIT_MS = 120;
   border-radius:0;
 }
 .nw-ta:focus{outline:none;}
+/* The empty-chapter line. Sits one step under the body ink and never fights the
+   title — this is the only non-authorial text allowed on the paper. */
+.nw-ta::placeholder{
+  color:color-mix(in srgb, var(--nw-fg) 34%, var(--nw-bg));
+  opacity:1;
+}
 .nw-ta::selection{background:var(--nw-sel);color:var(--nw-fg);}
 .nw-ta::-moz-selection{background:var(--nw-sel);color:var(--nw-fg);}
 .nw-surface ::selection{background:var(--nw-sel);color:inherit;}
@@ -12526,20 +15726,22 @@ const SEL_EMIT_MS = 120;
    它指的那句，序号和句子就配上了。 */
 .nw-mark-side{
   position:absolute;
-  box-sizing:border-box;width:16px;height:16px;padding:0;
+  box-sizing:border-box;width:18px;height:18px;padding:0;
   display:flex;align-items:center;justify-content:center;
-  border:0;border-radius:4px;cursor:pointer;pointer-events:auto;
-  font-family:var(--nw-ui-font);font-size:9px;line-height:1;
+  border:0;border-radius:var(--nw-r-chip);cursor:pointer;pointer-events:auto;
+  /* 9px 是为了塞进 16px 的方块，代价是数字糊成一片；18px + 11px（字号地板）
+     才能一眼前分清第 1 条和第 7 条。 */
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-2xs);font-weight:600;line-height:1;
   font-variant-numeric:tabular-nums;
   color:var(--nw-panel);
   background:var(--nw-mark-comment, var(--nw-brand));
   box-shadow:0 0 0 1px color-mix(in srgb, var(--nw-mark-comment, var(--nw-brand)) 28%, transparent);
-  transition:transform .12s, opacity .12s;
+  transition:transform var(--nw-dur), opacity var(--nw-dur);
   opacity:.9;
 }
-.nw-mark-side:hover{transform:scale(1.14);opacity:1;}
+.nw-mark-side:hover{transform:scale(1.12);opacity:1;}
 .nw-mark-side[data-active="1"]{opacity:1;box-shadow:0 0 0 2px color-mix(in srgb, var(--nw-brand) 40%, transparent);}
-.nw-mark-side:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;opacity:1;}
+.nw-mark-side:focus-visible{outline:var(--nw-focus);outline-offset:1px;opacity:1;}
 /* R191：删除线的签换成正文里那条删除线的颜色，批注仍用批注色——同一列签
    一眼能分出哪种要逐字判断、哪种只是读一句意见。 */
 .nw-mark-side[data-kind="strike"]{
@@ -12580,10 +15782,23 @@ const SEL_EMIT_MS = 120;
   position:absolute;z-index:var(--nw-z-panel);
   width:min(240px,calc(100% - 24px));
   display:flex;flex-direction:row;align-items:flex-start;gap:8px;
-  padding:6px;border-radius:var(--nw-r-control);
+  padding:7px 8px 7px 9px;border-radius:var(--nw-r-control);
   border:1px solid var(--nw-line);background:var(--nw-panel);box-shadow:var(--nw-shadow-2);
-  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);line-height:1.45;
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);line-height:1.5;
 }
+/* 卡片是谁开的，边就说是谁：左边 3px 取批注 / 下划线 / 删除线各自的颜色。
+   以前三种线弹出的是同一张灰卡片，读的人得先读字才知道点在哪种线上。 */
+/* 卡片浮在字上，没有来处就只是一块贴着字的板子。签永远在纸的右缘、卡永远在
+   签的左边，所以右上角挑一支 8px 的小尖指向签——被它压住的那半行字，一看就
+   知道是「这张卡在说它」。 */
+.nw-mark-view::after{
+  content:"";position:absolute;top:11px;right:-5px;width:8px;height:8px;
+  background:var(--nw-panel);border-top:1px solid var(--nw-line);
+  border-right:1px solid var(--nw-line);transform:rotate(45deg);
+}
+.nw-mark-view[data-kind="comment"]{border-left:3px solid var(--nw-mark-comment,var(--nw-brand));}
+.nw-mark-view[data-kind="underline"]{border-left:3px solid var(--nw-mark-underline,var(--nw-brand));}
+.nw-mark-view[data-kind="strike"]{border-left:3px solid var(--nw-mark-strike,var(--nw-danger));}
 /* R53g：R53g 当时把引文从卡片上撤掉，理由是「那句字就在正文里亮着」；R205 起
    这个理由对删除线/下划线不再成立——被划掉的字在正文里只是一条横线，卡里得
    有那几个字，才知道按「接受」会删掉什么。所以这一段现在同时装着两种字：
@@ -12707,13 +15922,15 @@ const SEL_EMIT_MS = 120;
 .nw-selbtn{
   position:absolute;z-index:var(--nw-z-float);
   display:inline-flex;align-items:center;gap:5px;
-  height:28px;padding:0 10px;
-  border-radius:8px;
+  /* R62: 28px/8px 圆角是上一套皮肤的残留；这颗钮浮在正文上，形状越硬越像
+     贴纸。收回 26px 高的胶囊，字号降到 11px，仍保留 12px 的点击热区靠 padding。 */
+  height:26px;padding:0 11px;
+  border-radius:var(--nw-r-pill);
   border:1px solid var(--nw-line-strong);
   background:var(--nw-panel);
   color:var(--nw-fg);
   box-shadow:var(--nw-shadow-2);
-  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);font-weight:600;
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-2xs);font-weight:600;
   cursor:pointer;white-space:nowrap;
   animation:nw-fade-in .1s var(--nw-ease, ease) both;
   transition:border-color var(--nw-dur) ease, background var(--nw-dur) ease;
@@ -12722,7 +15939,7 @@ const SEL_EMIT_MS = 120;
   border-color:var(--nw-brand);
   background:color-mix(in srgb, var(--nw-brand) 8%, var(--nw-panel));
 }
-.nw-selbtn:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
+.nw-selbtn:focus-visible{outline:var(--nw-focus);outline-offset:2px;}
 .nw-selbtn .nw-selbtn-txt{line-height:1;}
 
 /* caret measuring mirror: same box, never painted */
@@ -12750,12 +15967,9 @@ const SEL_EMIT_MS = 120;
 
    R54: in normal mode the surface is wider than the paper (shelf + desk
    margins), so a full-bleed veil would dim the desk around the sheet too and
-   the page would look like a hole cut in a grey card. [data-immersive="0"]
-   therefore insets the wash to the page column; immersive mode keeps the
-   full-bleed version it has always had, because there the column nearly IS the
-   pane and the writer already approved that look. --nw-width is the same
-   value .nw-page is sized with (written by the component), so the two edges
-   agree to the pixel. */
+   the page would look like a hole cut in a grey card. R253: 这条 inset 现在只是
+   「第一帧的兜底」——真正的左右边由 syncVeilX() 量着 .nw-page 写进 inline 样式，
+   因为 --nw-width 是「面板正中」的假设，而窄面板里纸其实是偏左的。 */
 .nw-veil{
   position:absolute;left:0;right:0;pointer-events:none;user-select:none;
   z-index:1;display:none;
@@ -12790,10 +16004,35 @@ const SEL_EMIT_MS = 120;
 /* ---- find & replace overlay ---- */
 .nw-findbar{
   position:absolute;top:10px;right:14px;z-index:var(--nw-z-float);
-  width:min(342px,calc(100% - 28px));display:flex;flex-direction:column;gap:var(--nw-sp-0);
-  padding:var(--nw-sp-1);border-radius:var(--nw-r-card);
+  width:min(320px,calc(100% - 28px));display:flex;flex-direction:column;gap:6px;
+  padding:9px 10px 10px;border-radius:var(--nw-r-card);
   background:var(--nw-panel);border:1px solid var(--nw-panel-border);box-shadow:var(--nw-panel-shadow);
   color:var(--nw-btn-fg);font-size:12px;
+}
+/* Dismiss floats on the corner instead of taking a sixth button in the row:
+   as one of six equally-weighted buttons 关闭 competed with 替换, which is the
+   action the writer actually reaches for. */
+.nw-find-x{
+  position:absolute;top:-8px;right:-8px;width:22px;height:22px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  /* R248: 原来里面是一个「×」字。字体自己带基线，13px 的字放进 22px 的圆里，
+     上下各差 1–2px，看着就是「有点偏」。改成 svg 之后，圆和叉都由盒子居中，
+     左右上下一样宽。 */
+  border-radius:var(--nw-r-pill);border:1px solid var(--nw-panel-border);
+  background:var(--nw-panel);color:var(--nw-soft);
+  cursor:pointer;
+  box-shadow:var(--nw-shadow-1);
+  transition:color var(--nw-dur) ease,background-color var(--nw-dur) ease;
+}
+.nw-find-x > svg{display:block;}
+.nw-find-x:hover{color:var(--nw-fg);background:var(--nw-btn-hover);}
+.nw-find-x:focus-visible{outline:var(--nw-focus);outline-offset:1px;}
+/* When the column is narrowed by the notes lane or the folio drawer the bar
+   used to land on the chapter heading. Below 860px it docks to the bottom
+   edge instead — over the tail of the text, never over the title — and stops
+   76px short of the right edge so it clears the floating dock. */
+@container nws (max-width: 860px){
+  .nw-findbar{top:auto;bottom:12px;left:12px;right:76px;width:auto;}
 }
 /* 首页 / 目录 / 锁定 — the corner controls of the writing surface.
    R16: the home button lost its label and this row also hosts the shelf handle
@@ -12813,10 +16052,15 @@ const SEL_EMIT_MS = 120;
      lock — a destructive action — sat one 4px gap away from the shelf toggle.
      They were merged into one segmented capsule.
      R33: the shelf toggle is gone (首页 restores the shelf), so the capsule now
-     holds two things — navigation | a hairline | the lock. */
-  padding:3px;border-radius:var(--nw-r-pill);
-  border:1px solid var(--nw-btn-border);background:var(--nw-panel);
-  box-shadow:var(--nw-shadow-1);
+     holds two things — navigation | a hairline | the lock.
+     R248: 它是纸的一角，不是浮在上面的一枚胶囊。圆角、浮影、毛玻璃全撤掉，
+     只留纸自己的颜色和纸自己的那道细边——远看是稿纸右上角多出的一小块空白，
+     走近才看见字。
+     R252: 细边必须是纸的那一圈（--nw-line-soft），不是信封式的无边框色块：
+     没有这道边，色块在灰色桌面上就悬浮着、没有归属。 */
+  padding:3px;border-radius:0;
+  border:1px solid var(--nw-line);background:var(--nw-panel);
+  box-shadow:none;
 }
 .nw-acts-div{
   width:1px;height:16px;margin:0 var(--nw-sp-0);
@@ -12826,7 +16070,7 @@ const SEL_EMIT_MS = 120;
 .nw-actbtn{
   display:inline-flex;align-items:center;justify-content:center;
   width:26px;height:26px;padding:0;
-  border-radius:var(--nw-r-pill);border:1px solid transparent;
+  border-radius:0;border:1px solid transparent;
   background:transparent;color:var(--nw-btn-fg);
   font-family:inherit;font-size:12px;line-height:1;cursor:pointer;
   /* R21: 0.55 was meant as "quiet until hovered", but on the warm palettes it
@@ -12846,10 +16090,45 @@ const SEL_EMIT_MS = 120;
    was how neighbouring icons ended up 14/15/16px in the same row. */
 .nw-homebtn > svg,
 .nw-actbtn > svg{flex:0 0 auto;}
+/* 大纲 / 人物 get a word next to the glyph. Two bare pictograms in a corner
+   were readable only to whoever drew them: 分支 looked like 目录 and 人形
+   looked like the account menu. The label is 11px, the smallest step on the
+   scale, and disappears below 1080px where the column no longer has desk to
+   spare — the tooltips and aria-labels stay either way. */
+.nw-homebtn.has-lbl{width:auto;gap:5px;padding:0 8px 0 6px;}
+.nw-act-lbl{
+  font-size:var(--nw-fs-2xs);font-weight:500;line-height:1;letter-spacing:.02em;
+  white-space:nowrap;
+}
+@container nws (max-width: 1080px){
+  .nw-homebtn.has-lbl{width:26px;gap:0;padding:0;}
+  .nw-act-lbl{display:none;}
+}
 .nw-surface[data-immersive="1"] .nw-homebtn,
 .nw-surface[data-immersive="1"] .nw-actbtn{opacity:.28;}
 .nw-surface[data-immersive="1"] .nw-homebtn:hover,
 .nw-surface[data-immersive="1"] .nw-actbtn:hover{opacity:1;}
+/* R248：回到本章开头 —— 坞那颗圆钮的正上方，同一条中线、同一套皮。
+   数值是量出来的，不是推的：1440×900 下圆钮落在 [1370,752,46,46]，
+   屏面底边 866，所以 34px 的这颗要 bottom:124 才能留出 10px 的缝，
+   right:30 才和 46px 的圆钮同心。沉浸模式坞整体下移 38px、右移 4px，
+   这两个数跟着让位。手机那种底部工具栏没有圆钮，也就不该有这一颗。 */
+.nw-totop{
+  position:absolute;right:30px;bottom:124px;z-index:var(--nw-z-float);
+  width:34px;height:34px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--nw-r-pill);border:1px solid var(--nw-btn-border);
+  background:var(--nw-panel);color:var(--nw-btn-fg);
+  box-shadow:var(--nw-shadow-1);cursor:pointer;opacity:.9;
+  transition:opacity var(--nw-dur) ease,background var(--nw-dur) ease,
+    transform var(--nw-dur) var(--nw-ease,ease);
+}
+.nw-totop > svg{display:block;}
+.nw-totop:hover{opacity:1;background:var(--nw-btn-hover);transform:translateY(-1px);}
+.nw-totop:active{transform:none;}
+.nw-totop:focus-visible{outline:none;box-shadow:var(--nw-shadow-1),0 0 0 2px var(--nw-find-ring);}
+.nw-main:has(.nw-dock[data-immersive="1"]) .nw-totop{bottom:86px;right:26px;}
+.nw-main:has(.nw-dock-bar) .nw-totop{display:none;}
 .nw-findbar .nw-find-row{display:flex;align-items:center;gap:var(--nw-sp-0);}
 .nw-findbar .nw-find-input{
   flex:1 1 auto;min-width:0;height:27px;padding:0 8px;border-radius:var(--nw-r-control);
@@ -12875,6 +16154,10 @@ const SEL_EMIT_MS = 120;
 .nw-ebtn:hover:not([disabled]){background:var(--nw-btn-hover);}
 .nw-ebtn:active:not([disabled]){transform:translateY(.5px);}
 .nw-ebtn[disabled]{opacity:.45;cursor:default;}
+/* Secondary actions stay flat so the two nav buttons keep the only borders in
+   the row; weight, not colour, ranks them. */
+.nw-ebtn.is-ghost{border-color:transparent;background:transparent;color:var(--nw-soft);}
+.nw-ebtn.is-ghost:hover:not([disabled]){background:var(--nw-btn-hover);color:var(--nw-fg);}
 `);
 
   // =========================================================== the component ==
@@ -12900,6 +16183,11 @@ const SEL_EMIT_MS = 120;
     // R33: 首页 also reopens the shelf, because the home screen is where you pick
     // a book — landing there with the目录 still hidden made the button feel broken.
     const onHome = typeof p.onHome === 'function' ? p.onHome : null;
+    // R244: 大纲不藏在悬浮坞里。写作时它和首页同一枚角落按钮，就在纸面左上角，
+    // 点开是这一章那一支的思维导图。
+    const onOutline = typeof p.onOutline === 'function' ? p.onOutline : null;
+    // R246 · C2：纸面左上角同一排的「人物」——整屏人物档案，默认筛本章出场。
+    const onCharacters = typeof p.onCharacters === 'function' ? p.onCharacters : null;
     // R16 ③: the lock button lives next to the home button so the writing surface
     // keeps its own controls even when DSH chrome is hidden (immersive).
     const onLock = typeof p.onLock === 'function' ? p.onLock : null;
@@ -12973,7 +16261,7 @@ const SEL_EMIT_MS = 120;
     const surfaceStyle = {
       '--nw-font': fontFamily,
       '--nw-size': fontSize + 'px',
-      '--nw-line': String(lineHeight),
+      '--nw-lh': String(lineHeight),
       '--nw-width': effPageWidth + 'px',
       '--nw-caret-width': caretWidth + 'px',
     };
@@ -12998,6 +16286,9 @@ const SEL_EMIT_MS = 120;
     // R46: the two veils that fade everything but the line being written.
     const veilTopRef = React.useRef(null);
     const veilBotRef = React.useRef(null);
+    // R253: 渐隐带左右两条边是量着「纸」来的（syncVeilX），不是拿 --nw-width
+    // 去减半个面板宽。缓存键是面板宽度，滚动时不必再量。
+    const veilXRef = React.useRef({ w: -1, l: '', r: '' });
     // Content-space top of the caret's line, written by every measure pass.
     // Scrolling does not change it, which is what lets a scroll event repaint
     // the fade without measuring anything. -1 means "not measured yet".
@@ -13086,6 +16377,15 @@ const SEL_EMIT_MS = 120;
       chapter && typeof chapter.content === 'string' ? chapter.content : '',
     );
     const lastSavedRef = React.useRef(valueRef.current);
+    // G5: 标注位移已经按哪一份正文报给过 app。它跟着「发起」走，而
+    // lastSavedRef 跟着「确认」走；保存失败后再存一次，不能把同一段位移算两遍。
+    const marksTextRef = React.useRef(valueRef.current);
+    // G1/G5: 保存拆成「已确认落盘」(lastSavedRef) 与「已发起、尚未落定」(saveFlightRef)。
+    // 同一时刻只允许一趟在飞；在飞期间来的保存请求排进 saveQueueRef，等前一趟
+    // 落定后按最新正文合并再发。在飞期间 dirtyRef 仍是 true，草稿的 base 也只写
+    // lastSavedRef，所以关页/切后台照常留草稿，不会再出现「拿没确认的文本当基线」。
+    const saveFlightRef = React.useRef(null);
+    const saveQueueRef = React.useRef([]);
     const findRef = React.useRef({
       open: false,
       query: '',
@@ -13114,6 +16414,9 @@ const SEL_EMIT_MS = 120;
     // 'document'. Mirrored into `data-scroller` for diagnosis; only changes
     // when the host layout changes, so it never re-renders while typing.
     const [scrollerKind, setScrollerKind] = React.useState('self');
+    // R248: 纸面滚下去多远。只为「回到开头」那颗按钮的存在与否服务：在章节开头
+    // 它不该占地方，滚过一屏才浮出来。阈值按「一屏」算，短章永远不出现。
+    const [showToTop, setShowToTop] = React.useState(false);
     // R51: the little card that shows what a line says when the writer clicks
     // it. Reading happens in the writing surface too — that is where the line
     // is, after all — but it is read-only here: 读一遍 is where a note is written.
@@ -13430,7 +16733,12 @@ const SEL_EMIT_MS = 120;
       // R220: the only floating thing on that edge is the dock now, so the
       // clearance requirement is the dock rule itself.
       const clearPx = DOCK_CLEAR_PX;
-      if (!page || imm) {
+      // R251: 窄面板上工具坞是底栏（没有 .nw-dock-fab），它不压在右侧，右侧就
+      // 不需要让出 88px。原先不看 DOM 一律按 88px 算：390px 的手机上正文列只剩
+      // 214px，一行十个字。把车道交回样式表（98h-mobile.js 在 ≤560px 容器里给 0px），
+      // 桌面与平板仍然是 88px 的老规则。
+      const hasFab = !!s.querySelector('.nw-dock-fab');
+      if (!page || imm || !hasFab) {
         // -1 means "no inline lane": the stylesheet owns --nw-gutter-x (40px on
         // the baseline surface, 0px / 48px inside the immersive rules).
         if (dockLaneRef.current === -1) return false;
@@ -13463,6 +16771,8 @@ const SEL_EMIT_MS = 120;
       if (need === dockLaneRef.current) return false;
       dockLaneRef.current = need;
       s.style.setProperty('--nw-gutter-x', need + 'px');
+      // R253: the lane moves the sheet, so the fade band's edges are stale.
+      veilXRef.current.w = -1;
       return true;
     }
 
@@ -14522,6 +17832,8 @@ const SEL_EMIT_MS = 120;
         botEl.style.top = botY + 'px';
         botEl.__nwY = botY;
       }
+      // R253：带子成为可见之前，先把左右边对齐到纸边上。
+      syncVeilX();
       if (s.getAttribute('data-focus') !== '1') s.setAttribute('data-focus', '1');
     }
 
@@ -14531,6 +17843,45 @@ const SEL_EMIT_MS = 120;
       const s = surfaceRef.current;
       if (!sc || !s) return 0;
       return sc.getBoundingClientRect().top - s.getBoundingClientRect().top;
+    }
+
+    /**
+     * R253：渐隐带的左右边必须落在纸的两条边上。
+     *
+     * 原来是 CSS 用 `50% - min(--nw-width, 100%) / 2` 算的——那是把纸当成
+     * 「面板正中、宽度 = --nw-width」。可窄一点的面板里 `.nw-scroll` 左右留白
+     * 是不对称的（左边 12px 空气，右边 68px 给悬浮坞让路），还有 8px 的滚动条
+     * 槽，纸其实整体偏左；于是这条带子一边压到桌面上（把稿纸外的灰色也涂暗
+     * 了），另一边的纸边反而没被盖住。改成像稿纸一样去量：拿 `.nw-page` 的
+     * 实际 rect 和面板 rect 对一次，写成 inline 的 left/right。
+     *
+     * 只在面板宽度变了才重新量（滚动、打字都不量），沉浸模式仍交给 CSS 全幅，
+     * 那是用户已经认可的样子。
+     */
+    function syncVeilX() {
+      const s = surfaceRef.current;
+      const page = pageRef.current;
+      const topEl = veilTopRef.current;
+      const botEl = veilBotRef.current;
+      if (!s || !topEl || !botEl) return;
+      const cache = veilXRef.current;
+      if (s.getAttribute('data-immersive') === '1' || !page) {
+        cache.w = -1;
+        if (topEl.style.left !== '' || botEl.style.left !== '') {
+          topEl.style.left = ''; topEl.style.right = '';
+          botEl.style.left = ''; botEl.style.right = '';
+        }
+        return;
+      }
+      const sw = s.clientWidth;
+      if (cache.w === sw && cache.l && cache.r) return;
+      const sr = s.getBoundingClientRect();
+      const pr = page.getBoundingClientRect();
+      const left = Math.max(0, Math.round(pr.left - sr.left)) + 'px';
+      const right = Math.max(0, Math.round(sr.right - pr.right)) + 'px';
+      cache.w = sw; cache.l = left; cache.r = right;
+      if (topEl.style.left !== left) { topEl.style.left = left; botEl.style.left = left; }
+      if (topEl.style.right !== right) { topEl.style.right = right; botEl.style.right = right; }
     }
 
     /**
@@ -14686,91 +18037,209 @@ const SEL_EMIT_MS = 120;
       return ta ? ta.value : valueRef.current;
     }
 
-    function commitSave(immediate) {
-      cancelSave();
-      if (chapterIdRef.current == null) return;
-      const text = currentValue();
-      // Debounced writes are skipped when nothing changed since the last one.
-      // Immediate writes (blur / Ctrl+S / api.flush / unmount / beforeunload)
+    /** G5: 兑现一次保存请求的所有等待者：true=这份正文已在盘上，false=没写成。 */
+    function settleSaveJob(job, ok) {
+      const waiters = (job && job.waiters) || [];
+      if (job) job.waiters = [];
+      for (let i = 0; i < waiters.length; i += 1) {
+        try {
+          waiters[i](ok);
+        } catch (err) {
+          /* 等待者自己的异常不该打断保存队列 */
+        }
+      }
+    }
+
+    /** 缓冲回到已确认落盘的正文：清掉未保存标记与草稿，并告诉状态栏。 */
+    function settleClean(id) {
+      dirtyRef.current = false;
+      dropDraft(id);
+      const settled = propsRef.current.onDirty;
+      if (typeof settled === 'function') {
+        try {
+          settled(false);
+        } catch (err) {
+          /* ignore */
+        }
+      }
+    }
+
+    /** G5: 依次发起队列里的保存；同一时刻只有一趟在飞。 */
+    function drainSaveQueue() {
+      while (!saveFlightRef.current && saveQueueRef.current.length) {
+        startSaveJob(saveQueueRef.current.shift());
+      }
+    }
+
+    /**
+     * G1/G5: 一趟保存真正落定后的记账。只有它仍是当前在飞、且仍落在当前
+     * 章节上时才推进 lastSavedRef（已确认落盘的正文）；失败则保留旧的已确认
+     * 正文，草稿以它为 base。无论成败都不回写 textarea，用户更新的输入不会
+     * 被较旧保存的回声回滚。
+     */
+    function finishSaveJob(flight, ok) {
+      if (saveFlightRef.current !== flight) return;
+      saveFlightRef.current = null;
+      const chapterId = flight.chapterId;
+      const text = flight.text;
+      const live = String(chapterIdRef.current) === String(chapterId);
+      if (ok) {
+        if (live) {
+          lastSavedRef.current = text;
+          const ta = taRef.current;
+          if (ta && ta.value === text) {
+            // 这一趟之后没有新输入：没有未保存的东西，草稿可以删。
+            settleClean(chapterId);
+          } else {
+            // 在飞期间又写了：基线前进到刚确认的 text，新输入仍是脏的；
+            // 草稿的 base 用刚确认的 text（writeDraftNow 读 lastSavedRef）。
+            dirtyRef.current = true;
+            writeDraftNow();
+          }
+        } else {
+          // 已经切走的章节：没有更新的输入会覆盖它，落盘即干净。
+          dropDraft(chapterId);
+        }
+      } else if (live) {
+        dirtyRef.current = true;
+        // 失败：lastSavedRef 仍指向上一份已确认落盘的正文，草稿以它为 base；
+        // 写当前缓冲（可能比这一趟交出去的 text 还新）。
+        writeDraftFor(chapterId, currentValue(), lastSavedRef.current);
+      } else {
+        // 旧章失败且编辑器已切走：缓冲区已不是它的了，留一份发起时的正文；
+        // base 取当时已确认落盘的那份（flight.base），不能借新章的账。
+        writeDraftFor(chapterId, text, typeof flight.base === 'string' ? flight.base : null);
+      }
+      settleSaveJob(flight, ok);
+      drainSaveQueue();
+    }
+
+    /** G5: 只由 drainSaveQueue 调用，此时 saveFlightRef 为空。 */
+    function startSaveJob(job) {
+      const fn = propsRef.current.onSave;
+      const chapterId = job.chapterId;
+      const text = job.text;
+      const live = String(chapterIdRef.current) === String(chapterId);
+      // 只有当前章的 lastSavedRef 才是这一章已确认落盘的正文；旧章的队列项
+      // 不能拿新章的基线做判断。
+      const baseline = live ? lastSavedRef.current : null;
+      // Debounced writes are skipped when nothing changed since the last confirmed
+      // write. Immediate writes (blur / Ctrl+S / api.flush / unmount / beforeunload)
       // are always emitted: the app keys its "已保存" state and its version
       // snapshots off them, and a same-text write is harmless. Cross-writing a
-      // *different* chapter cannot happen: a new chapter means a new instance
-      // (App keys the editor by chapter.id), and the app flushes before it
-      // swaps chapterRef, so this closure can only ever see its own buffer.
-      if (!immediate && lastSavedRef.current !== null && text === lastSavedRef.current) {
+      // *different* chapter cannot happen: App keys the editor by chapter.id and
+      // flushes before swapping chapterRef.
+      if (!job.immediate && live && baseline !== null && text === baseline) {
         // R26: the buffer is back to what is already on disk (the author typed
         // and then undid it). No write happens, so the app has to be told the
-        // text is clean again — otherwise the status bar stays on 未保存 and
-        // beforeunload keeps warning about work that no longer exists.
-        dirtyRef.current = false;
-        dropDraft(chapterIdRef.current);
-        const settled = propsRef.current.onDirty;
-        if (typeof settled === 'function') {
-          try {
-            settled(false);
-          } catch (err) {
-            /* ignore */
-          }
-        }
+        // text is clean again — unless a newer edit is already in the buffer.
+        if (taRef.current && taRef.current.value === baseline) settleClean(chapterId);
+        settleSaveJob(job, true);
         return;
       }
+      if (typeof fn !== 'function') {
+        // 没有落盘通道：正文仍然是未保存的，不能假装成功。
+        if (live) dirtyRef.current = true;
+        writeDraftFor(chapterId, text, baseline);
+        settleSaveJob(job, false);
+        return;
+      }
+      const flight = {
+        chapterId: chapterId,
+        text: text,
+        base: baseline,
+        waiters: job.waiters,
+      };
+      job.waiters = [];
+      saveFlightRef.current = flight;
       // R47: annotations are pinned to characters, so a save is also the moment
-      // to tell the app how the text moved. Doing it here rather than per
-      // keystroke keeps it to one diff per save, and it covers every way the
-      // buffer can change (typing, paste, replace-all, IME commit) without
-      // hooking each of them. `lastSavedRef` still holds the text of the
-      // previous save at this point, which is exactly what the diff needs.
-      const previous = lastSavedRef.current;
-      const saveId = chapterIdRef.current;
-      if (typeof previous === 'string' && previous !== text && typeof propsRef.current.onMarksShift === 'function') {
-        const d = diffEnds(previous, text);
+      // to tell the app how the text moved. The base is the last text we already
+      // announced (not necessarily confirmed on disk), so a failed write followed
+      // by another save does not shift the same edit twice.
+      if (
+        live &&
+        typeof marksTextRef.current === 'string' &&
+        marksTextRef.current !== text &&
+        typeof propsRef.current.onMarksShift === 'function'
+      ) {
+        const d = diffEnds(marksTextRef.current, text);
         if (d.oldMid || d.newMid) {
           try {
             // R81: the owning chapter travels with the diff. The old unmount-flush
-            // path ran after `chapterRef` had already moved to the next chapter, so
+            // path ran after chapterRef had already moved to the next chapter, so
             // the parent applied this chapter's shift to the wrong one.
-            propsRef.current.onMarksShift(d, chapterIdRef.current);
+            propsRef.current.onMarksShift(d, chapterId);
           } catch (err) {
             /* a broken listener must not lose the save */
           }
         }
       }
-      lastSavedRef.current = text;
-      dirtyRef.current = false;
-      valueRef.current = text;
-      const fn = propsRef.current.onSave;
-      if (typeof fn !== 'function') return null;
+      if (live) marksTextRef.current = text;
+      let result;
       try {
-        const result = fn(text, !!immediate);
-        if (result && typeof result.then === 'function') {
-          // R99: the promise is returned so flush()/export can wait for the
-          // write to actually land. The failure branch never rethrows: most
-          // flushes are fire-and-forget and an unhandled rejection here would
-          // only spam the console — the app has already shown the toast.
-          return result.then(
-            () => {
-              // R99: the write landed, so the crash/close copy is redundant.
-              dropDraft(saveId);
-            },
-            () => {
-              // Persist failed: keep the buffer dirty so the next pass retries.
-              lastSavedRef.current = null;
-              dirtyRef.current = true;
-              // R227: the buffer is about to be replaced if the writer switches
-              // chapters. Keep a synchronous copy keyed to *this* chapter so the
-              // text can still be recovered instead of vanishing with the DOM.
-              writeDraftFor(saveId, text, previous);
-            },
-          );
-        }
-        dropDraft(saveId);
-        return result;
+        result = fn(text, !!job.immediate);
       } catch (err) {
-        lastSavedRef.current = null;
-        dirtyRef.current = true;
-        writeDraftFor(saveId, text, previous);
-        return null;
+        finishSaveJob(flight, false);
+        return;
       }
+      if (result && typeof result.then === 'function') {
+        // R99: the promise is awaited here so flush()/export can wait for the
+        // write to actually land. Failure never rethrows to onSave's caller: most
+        // flushes are fire-and-forget and the app has already shown the toast.
+        result.then(
+          () => {
+            finishSaveJob(flight, true);
+          },
+          () => {
+            finishSaveJob(flight, false);
+          },
+        );
+        return;
+      }
+      // 非 Promise 的同步返回（旧接口）：按「发起即完成」处理。
+      finishSaveJob(flight, true);
+    }
+
+    /**
+     * G5: 保存请求入口。返回的 Promise 在「这份正文已确认落盘」时 resolve(true)，
+     * 失败 resolve(false)，永不 reject。同一章的连续请求会合并，但每个等待者都会兑现。
+     */
+    function commitSave(immediate) {
+      cancelSave();
+      if (chapterIdRef.current == null) return Promise.resolve(true);
+      const text = currentValue();
+      const force = !!immediate;
+      const flight = saveFlightRef.current;
+      const chapterId = chapterIdRef.current;
+      const queue = saveQueueRef.current;
+      let pending = null;
+      for (let i = 0; i < queue.length; i += 1) {
+        if (String(queue[i].chapterId) === String(chapterId)) {
+          pending = queue[i];
+          break;
+        }
+      }
+      if (pending) {
+        // 队列里已有一份还没发出去的：用最新正文覆盖它，等它真正写完。
+        pending.text = text;
+        pending.immediate = pending.immediate || force;
+        return new Promise((resolve) => {
+          pending.waiters.push(resolve);
+        });
+      }
+      if (flight && String(flight.chapterId) === String(chapterId) && flight.text === text) {
+        // 这一趟交出去的正是当前缓冲：等它的结果，不重复写。
+        return new Promise((resolve) => {
+          flight.waiters.push(resolve);
+        });
+      }
+      const job = { chapterId: chapterId, text: text, immediate: force, waiters: [] };
+      queue.push(job);
+      const waiting = new Promise((resolve) => {
+        job.waiters.push(resolve);
+      });
+      drainSaveQueue();
+      return waiting;
     }
 
     /**
@@ -14783,7 +18252,9 @@ const SEL_EMIT_MS = 120;
       try {
         // R208: `base` is the signature of the text this draft typed on top of,
         // so reopening can refuse a draft the row has since outgrown.
-        const record = { text: String(text == null ? '' : text), at: nowMs() };
+        // G2: 草稿时间用墙钟 Date.now()，与 chapter.updatedAt、readDraft 的
+        // 7 天判断同一基准（performance.now() 是页面内的毫秒数，会被当成 1970）。
+        const record = { text: String(text == null ? '' : text), at: Date.now() };
         if (typeof baseText === 'string') record.base = textSig(baseText);
         window.localStorage.setItem(draftKeyOf(id), JSON.stringify(record));
       } catch (err) {
@@ -14996,11 +18467,31 @@ const SEL_EMIT_MS = 120;
      *   the character the writer was sitting on, and the viewport is only
      *   nudged when that line actually left the screen.
      */
+    /** G5: 缓冲里是否有尚未落盘的输入（在飞的那一趟不算数，它还没确认）。 */
+    function hasUnsavedInput() {
+      const ta = taRef.current;
+      const cur = ta ? ta.value : valueRef.current;
+      if (dirtyRef.current) return true;
+      if (saveFlightRef.current) return true;
+      if (saveQueueRef.current.length) return true;
+      return lastSavedRef.current !== null && cur !== lastSavedRef.current;
+    }
+
     function adoptExternalText(next) {
       const ta = taRef.current;
-      if (!ta) return;
+      if (!ta) return false;
       const text = typeof next === 'string' ? next : '';
       const before = ta.value;
+      if (before === text) return true;
+      // G5: 编辑器里还有没落盘的输入时，外部推来的正文（旧 chapter 快照、迟到的
+      // 保存回声、另一个窗口的同步）不能静默盖上去：保留用户正在写的内容并提示。
+      // 输入回到盘上那份后，app 下一次给到的正文才会被采纳。
+      if (hasUnsavedInput()) {
+        if (typeof NW !== 'undefined' && NW.ui && typeof NW.ui.toast === 'function') {
+          NW.ui.toast(NW.t('正文有更新，但这一章还有未保存的修改，已保留你正在写的内容'), 'warn');
+        }
+        return false;
+      }
       const d = diffEnds(before, text);
       const caret = shiftOffsetForEdit(before, text, ta.selectionStart || 0);
       // A save queued by earlier typing must not fire afterwards: the buffer no
@@ -15011,6 +18502,7 @@ const SEL_EMIT_MS = 120;
       // The adopted text *is* what is on disk, so the debounced save has
       // nothing to do; recording it also keeps an echo from counting as an edit.
       lastSavedRef.current = text;
+      marksTextRef.current = text;
       dirtyRef.current = false;
       // A centre request queued before the pull must not fire after it.
       pendingCenterRef.current = false;
@@ -15045,6 +18537,7 @@ const SEL_EMIT_MS = 120;
       rebuildHighlights();
       revealPeerEdit(d.head);
       scheduleMeasure(false);
+      return true;
     }
 
     /**
@@ -16457,13 +19950,17 @@ const SEL_EMIT_MS = 120;
     // ------------------------------------------------------- external API ----
     if (!apiRef.current) {
       apiRef.current = {
-        /** Replace the whole buffer and persist it immediately. */
+        /**
+         * Replace the whole buffer and persist it immediately.
+         * G6: 返回的 Promise 在这份正文确认落盘时 resolve(true)，失败 resolve(false)，
+         * 调用方（一键排版等）必须 await 它，才知道 flush 是否真的写成了。
+         */
         setContent(next) {
           const ta = taRef.current;
-          if (!ta) return;
+          if (!ta) return Promise.resolve(false);
           const text = typeof next === 'string' ? next : '';
           setEditorText(text, text.length, text.length);
-          flushNow();
+          return flushNow();
         },
         /**
          * R222: mirror a draft typed in the 摸鱼 strip without stealing the
@@ -16735,6 +20232,7 @@ const SEL_EMIT_MS = 120;
       }
       valueRef.current = body;
       lastSavedRef.current = nextId == null ? null : text;
+      marksTextRef.current = nextId == null ? null : text;
       dirtyRef.current = body !== text;
       highlightsRef.current = [];
       // R209: an undo entry belongs to the chapter whose text it quotes.
@@ -16924,6 +20422,8 @@ const SEL_EMIT_MS = 120;
     // whenever the column geometry can have moved. R71: `focusLines` is no
     // longer a dependency because the band height is the paragraph's.
     React.useEffect(() => {
+      // R253: 纸宽变了，带子的左右边就得重量一次，不能吃上一份缓存。
+      veilXRef.current.w = -1;
       const view = resolveScroller(false);
       paintFocus(view, surfaceOrigin(view));
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -16946,6 +20446,16 @@ const SEL_EMIT_MS = 120;
       if (!ta) return;
       if (incomingContent === ta.value) return;
       if (incomingContent === lastSavedRef.current) return;
+      // G5: 在飞/排队那几份正文的回声（app 保存完成后回填 chapter 的那份）不是
+      // 外部改写，不能当成外部正文采纳，也不能触发冲突提示；基线等保存落定后
+      // 再推进。flight 已结算但 app 的回声晚到时，它要么等于 lastSavedRef、
+      // 要么等于 ta.value，上面两行已拦下。
+      const flight = saveFlightRef.current;
+      if (flight && flight.text === incomingContent) return;
+      const queue = saveQueueRef.current;
+      for (let i = 0; i < queue.length; i += 1) {
+        if (queue[i].text === incomingContent) return;
+      }
       adoptExternalText(incomingContent);
     }, [incomingContent]);
 
@@ -16984,6 +20494,10 @@ const SEL_EMIT_MS = 120;
       const onWheel = markManual;
       const onTouchMove = markManual;
       const onScroll = () => {
+        // R248：这条要在所有 early return 之前——上面那些「这次滚动是我们自己
+        // 造的」判断会把事件丢掉，但用户看到的位移已经发生了，按钮该跟着变。
+        const st = scrollerRef.current ? scrollerRef.current.scrollTop || 0 : 0;
+        setShowToTop((prev) => (prev === st > 240 ? prev : st > 240));
         // R200：签挂在纸上，滚动后要跟着重排。
         scheduleGutter();
         // R46: the fade is positioned in viewport pixels, so it has to follow
@@ -17135,6 +20649,22 @@ const SEL_EMIT_MS = 120;
         ev.stopPropagation();
         flushNow();
       };
+      /**
+       * G7: Ctrl/Cmd+Shift+F 是「全书搜索」。以前只有 textarea 的 onKeyDown
+       * 认这个键，而 App 的 window capture（沉浸式开关）先一步 stopPropagation
+       * 把它吞了，全书搜索永远收不到。App 已让出这个 chord；这里在编辑器自己的
+       * capture 阶段直接接住它（不再依赖 textarea 焦点），并在对话框打开时放行。
+       */
+      const onBookSearchShortcut = (ev) => {
+        if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey) return;
+        if (String(ev.key || '').toLowerCase() !== 'f') return;
+        if (inDialogShell(ev.target)) return;
+        const openBook = propsRef.current.onBookSearch;
+        if (typeof openBook !== 'function') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openBook(String(findRef.current.query || ''));
+      };
 
       // Resolve against the live DOM (the refs are set by the time effects run)
       // and bind the scroll listeners to whatever actually scrolls.
@@ -17154,6 +20684,7 @@ const SEL_EMIT_MS = 120;
       // R30: Ctrl/Cmd+F works from anywhere on the surface, not just the textarea.
       window.addEventListener('keydown', onFindShortcut, true);
       window.addEventListener('keydown', onSaveShortcut, true);
+      window.addEventListener('keydown', onBookSearchShortcut, true);
       window.addEventListener('keydown', onEscSelBtn, true);
 
       let observer = null;
@@ -17215,9 +20746,10 @@ const SEL_EMIT_MS = 120;
         document.removeEventListener('visibilitychange', onVisibility);
         document.removeEventListener('mouseup', onMouseUp);
         document.removeEventListener('mousedown', onPointerDown);
-        window.removeEventListener('keydown', onFindShortcut, true);
-        window.removeEventListener('keydown', onSaveShortcut, true);
-        window.removeEventListener('keydown', onEscSelBtn, true);
+      window.removeEventListener('keydown', onFindShortcut, true);
+      window.removeEventListener('keydown', onSaveShortcut, true);
+      window.removeEventListener('keydown', onBookSearchShortcut, true);
+      window.removeEventListener('keydown', onEscSelBtn, true);
         if (observer) observer.disconnect();
         if (measureRafRef.current) {
           if (typeof window.cancelAnimationFrame === 'function') {
@@ -17334,6 +20866,7 @@ const SEL_EMIT_MS = 120;
             {
               className: 'nw-mark-view',
               'data-compact': markIsLine ? '1' : '0',
+              'data-kind': markKind,
               role: 'dialog',
               'aria-label': NW.t('标注'),
               ref: markCardRef,
@@ -17420,6 +20953,13 @@ const SEL_EMIT_MS = 120;
               role: 'search',
               'aria-label': NW.t('查找替换'),
             },
+            h('button', {
+              type: 'button',
+              className: 'nw-find-x',
+              title: NW.t('关闭') + ' (Esc)',
+              'aria-label': NW.t('关闭'),
+              onClick: () => closeFind(),
+            }, NW.icon('x', { size: 11 })),
             h(
               'div',
               { className: 'nw-find-row' },
@@ -17475,17 +21015,20 @@ const SEL_EMIT_MS = 120;
                 onClick: () => stepMatch(1),
                 disabled: !matchTotal,
               }),
+              h('span', { className: 'nw-find-spacer' }),
               mkBtn({
                 children: NW.t('替换'),
                 title: NW.t('替换'),
                 onClick: doReplace,
                 disabled: !matchTotal,
+                ghost: true,
               }),
               mkBtn({
                 children: NW.t('全部替换'),
                 title: NW.t('全部替换'),
                 onClick: replaceAll,
                 disabled: !find.query,
+                ghost: true,
               }),
               // R212: 这一章找不到，多半是在别的章里——把词带过去全书找。
               onBookSearch
@@ -17493,14 +21036,9 @@ const SEL_EMIT_MS = 120;
                     children: NW.t('全书'),
                     title: NW.t('在整本书里找') + ' (Ctrl+Shift+F)',
                     onClick: () => onBookSearch(String(findRef.current.query || '')),
+                    ghost: true,
                   })
                 : null,
-              h('span', { className: 'nw-find-spacer' }),
-              mkBtn({
-                children: NW.t('关闭'),
-                title: NW.t('关闭') + ' (Esc)',
-                onClick: () => closeFind(),
-              }),
             ),
           )
         : null;
@@ -17569,6 +21107,11 @@ const SEL_EMIT_MS = 120;
               // Uncontrolled, but pre-filled so the first paint already has the
               // text (the mount effect then only re-affirms the same value).
               defaultValue: chapter && typeof chapter.content === 'string' ? chapter.content : '',
+              // R62: an empty chapter was a title over a blank sheet with no
+              // cursor visible on an idle page — it read as a failed render
+              // rather than a new page. The placeholder is the only text on the
+              // paper that is not the writer's.
+              placeholder: NW.t('从这一句开始写…'),
               'aria-label': NW.t('正文'),
               onInput: handleInput,
               onKeyDown: handleKeyDown,
@@ -17694,6 +21237,24 @@ const SEL_EMIT_MS = 120;
       : null;
 
 
+    /**
+     * R248：回到本章开头。
+     *
+     * 滚哪个元素由 syncScroller() 早就判过了（自己 / 祖先 / document），这里
+     * 直接问 scrollerRef，不猜。平滑滚动，中途每一帧都会走 onScroll，所以那颗
+     * 按钮会自己在越过阈值时消失——不需要另外收尾。
+     */
+    const scrollToTop = () => {
+      const sc = scrollerRef.current || scrollRef.current;
+      if (!sc) return;
+      try {
+        if (typeof sc.scrollTo === 'function') sc.scrollTo({ top: 0, behavior: 'smooth' });
+        else sc.scrollTop = 0;
+      } catch (err) {
+        sc.scrollTop = 0;
+      }
+    };
+
     return h(
       'div',
       {
@@ -17717,12 +21278,49 @@ const SEL_EMIT_MS = 120;
       h('div', { className: 'nw-veil nw-veil-top', ref: veilTopRef, 'aria-hidden': 'true' }),
       h('div', { className: 'nw-veil nw-veil-bot', ref: veilBotRef, 'aria-hidden': 'true' }),
       findBar,
+      // R248：回到本章开头。只在真滚下去了才出现，压在坞的上方——
+      // 它是「往上」的动作，和坞那颗「展开工具」的向下动作不该挤在一格。
+      showToTop && chapter
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-totop',
+              title: NW.t('回到本章开头'),
+              'aria-label': NW.t('回到本章开头'),
+              onClick: (ev) => {
+                if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+                scrollToTop();
+              },
+            },
+            NW.icon('chevup', { size: 14 }),
+          )
+        : null,
       // R53c：角落胶囊里只剩「回到首页」和「锁定」。原来那颗标记铅笔被用户点名
       // 去掉了——标注是低频动作，不值得常驻一格视觉重量。入口改成选中字之后按
       // 右键（见 textarea 的 onContextMenu），菜单开在指针旁边。
       h(
             'div',
             { className: 'nw-surface-acts' },
+            onOutline
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-homebtn has-lbl',
+                    title: NW.t('本章大纲') + '（思维导图）',
+                    'aria-label': NW.t('本章大纲'),
+                    onClick: (ev) => {
+                      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+                      onOutline();
+                    },
+                  },
+                  // 用「分支/子树」而不是「列表」：列表在坞里是「目录」，两个图标
+                  // 撞脸会让左上角这颗看起来像另一个目录键。
+                  NW.icon('child', { size: 16 }),
+                  h('span', { className: 'nw-act-lbl' }, NW.t('大纲')),
+                )
+              : null,
             onHome
               ? h(
                   'button',
@@ -17800,6 +21398,31 @@ const SEL_EMIT_MS = 120;
 
   const THEME_KEYS = { claude: 1, eye: 1, night: 1, newspaper: 1, magazine: 1 };
 
+  // R245：试过把纸拆成竖条带做几何弯曲——条带之间会在纸面上留下竖缝，静止
+  // 时都能看见字被切开，已撤回。纸回到「一整张刚体」，弯曲感由折痕明暗、
+  // 卷边与游走的高光来画（见 poseFlip 与 .nw-read-roll / .nw-read-sheen）。
+
+  // ---------------------------------------------------------------------------
+  // R241 · F3 · 朗读播放控制（【裁定 Q15 · 硬约束 H-6】）
+  //
+  // 这两个常量**必须在模块级**（不放进组件闭包），并挂到 NW 上让 L2 / L3 能读到。
+  // 理由：把数值写死在闭包里，自检脚本就无法断言「看门狗是 1500ms 而不是某人
+  // 手滑改成的 15000ms」，而这两个数直接决定「用户按了继续之后要白等多久」。
+  //
+  // 注意本文件是**拼接产物**的一部分（不是 ESM 模块），顶层禁止 export，所以
+  // 「导出」= 定义在 IIFE 顶层 + 挂到 NW.speakConstants。
+  // ---------------------------------------------------------------------------
+
+  /** 【裁定 Q10】`resume()` 后无响应看门狗：`synth.speaking === false && synth.pending === false` 即判卡死。 */
+  const SPEAK_RESUME_WATCHDOG_MS = 1500;
+  /** 【裁定 Q-06】暂停超过 10 分钟则从 `pausedAt` 段重念（Chromium 的 pause/resume 不可靠）。 */
+  const SPEAK_PAUSE_MAX_MS = 600000;
+
+  NW.speakConstants = {
+    SPEAK_RESUME_WATCHDOG_MS: SPEAK_RESUME_WATCHDOG_MS,
+    SPEAK_PAUSE_MAX_MS: SPEAK_PAUSE_MAX_MS,
+  };
+
   // 与 60-editor.js 的占位判定保持一致：占位标题不进书页，否则每章顶上都会
   // 出现一行「新章节」。
   const PLACEHOLDER_TITLES = { 新章节: 1, 未命名: 1, 未命名章节: 1, 正文: 1, 无题: 1, 内容: 1 };
@@ -17818,6 +21441,47 @@ const SEL_EMIT_MS = 120;
 
   function clampNum(value, lo, hi) {
     return Math.min(hi, Math.max(lo, value));
+  }
+
+  /**
+   * R258：把一段要在线朗读的正文切成 ≤ max 的块（宿主 lib/tts.js 的
+   * TTS_MAX_CHARS 是 1200：每条合成请求只念前 1200 个 UTF-16 码元）。
+   *
+   * 优先在后半窗的句末标点处切，其次在逗号 / 顿号 / 冒号 / 空白处，实在
+   * 没有才硬切；硬切时绝不把代理对拆成两半。长度按 UTF-16 码元计，和宿主
+   * 的 String#slice 同一把尺子。空串返回空数组。
+   */
+  function splitSpeechText(text, max) {
+    const raw = String(text == null ? '' : text).trim();
+    const limit = Math.max(2, Math.floor(Number(max) || 1200));
+    if (!raw) return [];
+    if (raw.length <= limit) return [raw];
+    const strong = '。！？!?…；;';
+    const weak = '，、,：: ';
+    const out = [];
+    let rest = raw;
+    while (rest.length > limit) {
+      const win = rest.slice(0, limit);
+      const floor = Math.floor(limit * 0.4);
+      let cut = -1;
+      for (let i = win.length - 1; i >= floor; i -= 1) {
+        if (strong.indexOf(win.charAt(i)) >= 0) { cut = i + 1; break; }
+      }
+      if (cut < 0) {
+        for (let i = win.length - 1; i >= floor; i -= 1) {
+          if (weak.indexOf(win.charAt(i)) >= 0) { cut = i + 1; break; }
+        }
+      }
+      if (cut < 0) cut = limit;
+      const last = rest.charCodeAt(cut - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) cut -= 1;
+      if (cut <= 0) cut = limit;
+      const piece = rest.slice(0, cut).trim();
+      if (piece) out.push(piece);
+      rest = rest.slice(cut).trimStart();
+    }
+    if (rest) out.push(rest);
+    return out;
   }
 
   /**
@@ -17945,8 +21609,10 @@ const SEL_EMIT_MS = 120;
   --nw-read-spine:color-mix(in srgb, var(--nw-fg) 9%, transparent);
   /* The face of the leaf under the copy it carries: the paper seen in its
      own shadow, a hair lighter than the sheet so the lifted page reads as a
-     separate sheet even before the shading goes on. */
-  --nw-read-flip:color-mix(in srgb, var(--nw-fg) 3%, var(--nw-read-paper));
+     separate sheet even before the shading goes on.
+     R242：3% 的墨色提到 1.2% 之后它才真的只是「一根头发」。3% 的时候，纸落到
+     145° 还是一张明显比下面那页白的纸——同一个书里的纸不该有两种白。 */
+  --nw-read-flip:color-mix(in srgb, var(--nw-fg) 1.2%, var(--nw-read-paper));
   --nw-read-sheet-pad:30px;
   --nw-read-gap:48px;
   /* R141：桌面的空气。纸的上下不再顶到视口边缘——一张摊在桌上的书，上边
@@ -18097,7 +21763,7 @@ const SEL_EMIT_MS = 120;
 .nw-read-set-chip[data-same="1"]{font-style:italic;}
 .nw-read-speakmenu{
   position:absolute;top:calc(100% + 8px);right:0;z-index:9;
-  width:268px;padding:12px;display:flex;flex-direction:column;gap:10px;
+  width:292px;max-width:calc(100vw - 24px);padding:12px;display:flex;flex-direction:column;gap:10px;
   background:var(--nw-read-paper);color:var(--nw-fg);
   border:1px solid var(--nw-read-rule-soft);border-radius:var(--nw-r-control);
   box-shadow:0 18px 40px -20px color-mix(in srgb, var(--nw-fg) 55%, transparent);
@@ -18121,6 +21787,7 @@ const SEL_EMIT_MS = 120;
 }
 .nw-read-speakmenu-note{color:var(--nw-read-faint);line-height:1.6;}
 .nw-read-speakmenu-error{color:var(--nw-danger, #b3261e);}
+.nw-read-speakmenu-hint{color:var(--nw-read-muted);}
 /* 正在念的那一段：左侧一根短线把视线钉住，底色只到「能看出这一块是活的」为止。
    5% 是试出来的：8% 在正文里像被选中，2% 在夜theme下看不见。 */
 .nw-read-p.is-speaking{
@@ -18426,18 +22093,31 @@ const SEL_EMIT_MS = 120;
    and folios sit at 2 and later in the DOM, and a sheet that lets the page
    number print on top of it reads as a decal rather than as paper. */
 .nw-read-flip{
-  position:absolute;top:0;bottom:0;left:50%;z-index:3;
+  /* R243：裁剪框收到「纸」上。原来这一层 top:0;bottom:0，等于把整个舞台都算进
+     可画范围，纸抬到 120° 附近时，它的上角会翻出书页上沿、压到桌面上——一张纸
+     飞出了自己的书，这是最露假的一处。现在这一层的上下沿就是 .nw-read-sheet
+     的上下沿（同一个 --nw-read-air），纸再转也只会在纸框里翻。 */
+  position:absolute;top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);left:50%;z-index:3;
   width:calc(var(--nw-read-box, 680px) + var(--nw-read-sheet-pad) * 2);
   transform:translateX(-50%);
   /* R156: turn.js 的模型。整张纸是一个刚体平面，只绕书脊走完 180 度；纸的
      弧度和折线全靠纸面上的渐变画出来，不再用分段关节去拼。
      R213：这里原来写的是 perspective:none——正交投影让落点严丝合缝，但也让
-     纸在空中时永远是一个等宽的矩形，读起来就是「一张卡片在转」。真纸从桌上
-     掀起来，离你近的那条自由边会变大：整张纸投影成一个梯形，上下两条边在自由
-     边那头张开。2600px 的透视刚好给出这个张开量（纸宽 375px、抬到 55° 时自由
-     边高约 13%），又不至于把字拉歪。落定仍然是精确的：绕书脊转 180° 时整张纸
-     回到 z=0 平面，透视对它不起作用，纸还是与左页严丝合缝。 */
-  perspective:2600px;
+     纸在空中时永远是一个等宽的矩形，读起来就是「一张卡片在转」。
+     R243：2600 → 1800 → 3200。1800 那一版纸是「张开」了，可也把纸放大到了
+     盖满底下那一页：40° 时自由边投到 1.30 倍，纸比书页还宽，裁剪框一裁，
+     读者看到的是「这一页的字歪了一下」，连纸的边都看不见——比 2600 更假。
+     3200 相当于把眼睛挪远：40° 时纸比底下那页窄一成，外缘露出一条真书页，
+     落影就落在那条上；60° 时窄掉三分之一，纸的边、卷边、影子全在书里。
+     落定仍然是精确的：绕书脊转 180° 时整张纸回到 z=0 平面，纸与书页严丝合缝。
+     R244：3200 还是太近。实拍量下来，一页宽 665px 在 33.9° 时，靠折痕那一栏
+     的字被压到 0.75 倍，靠自由边那一栏却有 1.05 倍——同一页纸上两栏字号差
+     四成，读起来不是「纸在转」，是「纸上的字各自在缩放」。真人看书是 40~50cm
+     距离看 15cm 宽的一页，近远差不到百分之几；把眼睛挪到 7200px，投到屏幕上
+     的跨度只剩 3% 上下，整页纸均匀地收，字是同一张纸上的字。纸也不会再被
+     纵向放大：816px 高的纸在 40° 时仍是 816px，上下沿留在书框里，自由边的
+     切线与落影都在书里看得见。 */
+  perspective:7200px;
   perspective-origin:50% 50%;
   /* R156: 翻页层裁在书框里——turn.js 同样把纸放在 overflow:hidden 的书框
      内，所以纸永远不会越出书沿。裁剪必须在这一层：.nw-read-leaf 要保留
@@ -18451,8 +22131,11 @@ const SEL_EMIT_MS = 120;
 .nw-read-leaf{
   position:absolute;width:calc(50% - .5px);z-index:2;
   /* 掀起来的是一整张纸，不是一条正文带：上下一直长到纸边，页脚就在纸的
-     下边距里，跟着纸一起翻。 */
-  top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
+     下边距里，跟着纸一起翻。
+     R243：上下不再各让 --nw-read-air——纸框已经由 .nw-read-flip 收好，这里再让
+     一次会矮 36px，落定时和书页对不齐。绝对位置与旧版完全一致（父层下移 18px，
+     自己上移 18px），只是裁剪范围变成了纸本身。 */
+  top:0;bottom:0;
   background:transparent;
   transform-style:preserve-3d;
   backface-visibility:visible;
@@ -18468,77 +22151,66 @@ const SEL_EMIT_MS = 120;
    面自己 overflow:hidden 同时裁掉副本：副本的宽度是整整一个对开，比这张
    半页纸宽得多——不裁的话，抬手时那半页字会悬在纸外面。 */
 .nw-read-face{
-  position:absolute;inset:0;overflow:hidden;
+  position:absolute;top:0;bottom:0;left:0;width:100%;overflow:hidden;
   backface-visibility:hidden;
-  /* R214：纸是一张会弯的纸，不是一个平板。整张纸绕书脊转的同时，朝自由边那头
-     微微前倾（rotateX）、上下略错开（rotateZ），投影出来就是一个斜的四边形：
-     上角先起来、下角后走，读起来才是「从右上角折起来」。两个系数都乘
-     --nw-curl（=sin），贴平与落定时是 0，接缝与落点一丝不改。 */
-  transform:
-    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
-    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
-  transform-origin:50% 78%;
-  /* R160：自由边是弧的，不是刀切的一条直线。纸被掀起来的时候，靠折痕的地方
-     已经转过去了，自由边还留在原地往外鼓——鼓出来这十来个像素，是「这是纸」
-     最直接的一条线索。用一个大椭圆把整面裁一下，中段外鼓、上下角收回去：
-     只在摆纸的时候由 CSS 定一次，翻页过程里不动，所以不进每帧预算。 */
-  clip-path:ellipse(100% 180% at 0% 50%);
-  background-color:var(--nw-read-flip);
-  background-image:
-    var(--nw-texture, none),
-    /* R216：纸被掀起时朝光的那面会鼓出一条高光——光从自由边那侧溜过来，越往
-       自由边越亮。这条高光的位置跟着 --nw-curl 走：贴平时落在纸中间，掀到
-       直角时退到贴折痕的一侧；停着不动的高光是「印上去的」，跟着角度走的才
-       像纸面在转。 */
-    radial-gradient(70% 124% at calc(100% - var(--nw-curl, 0) * 72%) 50%,
-      color-mix(in srgb, #fff 22%, transparent) 0,
-      color-mix(in srgb, #fff 7%, transparent) 46%,
-      transparent 68%),
-    radial-gradient(90% 62% at 50% 46%,
-      color-mix(in srgb, #fff 5%, transparent) 0,
-      transparent 72%);
+  /* R243：面不再自己歪。倾斜搬到 .nw-read-leaf 上，整张纸只有一个姿态：
+     原来两面各自绕自己的圆心做 rotateX/rotateZ，纸背那一面还是镜像的，
+     90° 附近两张面朝不同方向歪，翻过去的那一瞬接缝会错开。而且旧值的
+     rotateX 是反的——纸抬起来时自由边朝读者来、上角该往上张开，旧值把上角
+     压下去（实拍里上沿越飞越低）。 */
+  /* R243：纸的颜色就是书页的颜色。原来这一面自带一层 12% 白的高光，翻页时
+     整张纸比它下面那张书页亮一档——读者看到的是「一张白卡片滑过书页」，不是
+     「一页纸被掀起来」。现在底色与 .nw-read-sheet 完全同源，亮只亮在弯处。 */
+  background-color:var(--nw-read-paper);
+  /* R245：纸面只留纸色。R243 的上下切边与静态高光全部撤掉；纸与书页的
+     明暗差由折痕明暗、卷边与会走的高光承担（分条带方案已撤回，见 R245 注记）。 */
   box-shadow:none;
 }
 .nw-read-face[data-face="back"]{
-  transform:
-    rotateY(180deg)
-    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
-    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
+  /* 背面先绕纸的中线转 180° 印在纸背：纸转到 -180° 时两面合计回转 0°，
+     字就正着落在读者眼前。 */
+  transform:rotateY(180deg);
 }
 /* R160：纸面上的弧度。刚体平面转起来的时候，整面纸是一块平色，看过去像一块
    塑料片；真纸是卷着走的——靠近折痕的地方已经转过去了，靠自由边的地方还迎着
    光，中间顺出一道亮带。这里在整面上压一道横跨「折痕 → 自由边」的渐变，强度
    由 poseFlip 每帧写进 --nw-bend（纸贴平与落定时为 0）。只是一层透明度渐变，
    合成器画得完，不进布局。 */
-.nw-read-face::before{
-  content:'';position:absolute;inset:0;pointer-events:none;
-  opacity:var(--nw-bend, 0);
+/* R245：整面 ::before 的筒式明暗撤掉；贴折痕的明暗由 .nw-read-shade 承担。 */
+/* R243：会走的那条高光。真纸被掀起来的时候，桌面上的灯是固定的，纸在转，反光
+   就在纸面上从折痕往自由边扫过去——这是「一个曲面在动」最直接的证据，比任何
+   渐变都管用。这一层是一块窄的亮斑，每帧只写 transform:translateX（合成器就能
+   画完），亮度由 --nw-curl 控制。 */
+.nw-read-sheen{
+  position:absolute;top:0;bottom:0;left:0;width:44%;
+  pointer-events:none;opacity:var(--nw-sheen-o, 0);
+  transform:translateX(var(--nw-sheen-x, -8%));
   background:linear-gradient(to right,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 0,
-    transparent 27%,
-    color-mix(in srgb, #fff 16%, transparent) 47%,
-    color-mix(in srgb, #fff 24%, transparent) 60%,
-    transparent 82%,
-    color-mix(in srgb, var(--nw-fg) 9%, transparent) 100%);
+    transparent 0,
+    color-mix(in srgb, #fff 9%, transparent) 46%,
+    color-mix(in srgb, #fff 16%, transparent) 62%,
+    color-mix(in srgb, #fff 6%, transparent) 84%,
+    transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+  mask-image:linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
 }
-/* 折痕在右边的那几种摆法（背面朝外 / 单页往回翻），自由边换到左边，椭圆的
-   圆心也跟着换到右边。 */
-.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"],
-.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"],
-.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"]{
-  clip-path:ellipse(100% 180% at 100% 50%);
-}
-.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"]::before,
-.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"]::before,
-.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"]::before{
+/* 折痕在右边的那几种摆法：高光从折痕往自由边扫的方向也要反过来。 */
+.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-sheen,
+.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-sheen,
+.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-sheen{
+  left:auto;right:0;
+  transform:translateX(calc(var(--nw-sheen-x, -8%) * -1));
   background:linear-gradient(to left,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 0,
-    transparent 27%,
-    color-mix(in srgb, #fff 16%, transparent) 47%,
-    color-mix(in srgb, #fff 24%, transparent) 60%,
-    transparent 82%,
-    color-mix(in srgb, var(--nw-fg) 9%, transparent) 100%);
+    transparent 0,
+    color-mix(in srgb, #fff 9%, transparent) 46%,
+    color-mix(in srgb, #fff 16%, transparent) 62%,
+    color-mix(in srgb, #fff 6%, transparent) 84%,
+    transparent 100%);
 }
+/* 折痕在右边的那几种摆法（背面朝外 / 单页往回翻），自由边换到左边。
+   R243：轮廓的裁剪已经由 poseFlip 每帧写（自由边的弧要跟着弯一起呼吸），
+   这里只剩明暗方向要镜像。 */
+/* R245：镜像 ::before 与带子明暗一起撤掉。 */
 /* R159: 纸的自由边。两面同色同纹理，纸在空中原本只剩「字被压扁」这一条
    线索，看过去像整页在滑而不是一张纸在翻。真纸的切口会压出一道极窄的暗
    边：这里沿自由边画 1px 实线 + 24px 收进去的软影。自由边永远在折线的对
@@ -18551,13 +22223,18 @@ const SEL_EMIT_MS = 120;
      「有厚度」。 */
   content:'';position:absolute;top:0;bottom:0;right:0;width:26px;
   pointer-events:none;
+  /* R242：纸芯那道白原来只有 1px，纸一转到 45° 就只剩半个像素，投影之后
+     整个消失——纸边的「厚度」又没了。现在在 2px 的芯线外面再让出一圈 3~7px
+     的柔光：纸被刀切过的断面本来就有这么宽，斜着看也还看得见。贴平时它就是
+     页沿的一道亮线，落定时正好收进书页的边，两头都不突兀。 */
   background:linear-gradient(to left,
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 0,
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 2px,
-    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
-    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    color-mix(in srgb, #fff 26%, transparent) 4px,
+    color-mix(in srgb, var(--nw-fg) 7%, transparent) 7px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 14px,
     transparent 26px);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"]::after,
@@ -18569,8 +22246,9 @@ const SEL_EMIT_MS = 120;
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 2px,
-    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
-    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    color-mix(in srgb, #fff 26%, transparent) 4px,
+    color-mix(in srgb, var(--nw-fg) 7%, transparent) 7px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 14px,
     transparent 26px);
 }
 /* R160：纸不是硬卡纸。用户的原话是「纸要柔体，有弯曲」——真纸翻起来的时候
@@ -18585,25 +22263,44 @@ const SEL_EMIT_MS = 120;
 .nw-read-roll{
   /* R213：卷边原来只有 40px、白压白，翻页时几乎看不见；纸在空中是一块平整的
      亮面，自由边就永远是一条直线。加宽到 56px 并让最外侧那几像素明显过曝
-     （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。 */
-  position:absolute;top:0;bottom:0;right:0;width:calc(56px + var(--nw-curl, 0) * 46px);
+     （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。
+     R243：56~102px 太宽了。实拍里这条边正好盖住自由边往里两三个字，字在翻页
+     途中被漂白；真纸的断面只有一两个像素宽。收到 16~42px，最亮那一段压到 60%。 */
+  position:absolute;top:0;bottom:0;right:0;width:calc(16px + var(--nw-curl, 0) * 26px);
   pointer-events:none;overflow:hidden;
   transform-origin:right center;
+  /* R242：卷边自己的外沿也是一条弧。原来它是一条直边，纸飞到半空时自由边就是
+     一根刀切线；把外侧两个角按纸的厚度收圆，卷边读起来才是「卷起来的」，而不
+     是「切齐的」。角只收在上下两端，正文所在的中段一动不动。 */
+  border-radius:0 100% 100% 0 / 0 18px 18px 0;
 }
 .nw-read-roll > i{
   position:absolute;top:0;bottom:0;right:0;display:block;
-  width:100%;transform-origin:right center;opacity:0;
-  transform:scaleX(0.5);
+  width:100%;transform-origin:right center;
+  opacity:var(--nw-roll-o, 0);
+  transform:scaleX(var(--nw-roll-x, .5));
 }
 /* 第一层画完整的一道卷边：切口那一线略暗、纸的厚度泛一点高光、弧顶最亮、
-   再往里是折痕的暗，最后化进纸面。四段都取自主题色，换主题不用改这里。 */
+   再往里是折痕的暗，最后化进纸面。四段都取自主题色，换主题不用改这里。
+   R242：亮的那一段原来摊在整条卷边上（最亮处离边 13%、34% 处还有 40% 白），
+   而这一带的宽度是 56~102px——远远盖过纸面那 30px 的白边，等于在最后半行字
+   上刷了一层白漆，翻页时纸上的字比纸下的字淡一截。现在弧顶收到离边 9% 以内，
+   20% 就回到纸色，卷边只卷在空白页边上，字不再被漂白。
+   R243：底色换回 --nw-read-paper（面已经不是 --nw-read-flip 了），最亮降到 62%，
+   切口那一条暗压到 34%——卷边的「厚」靠暗的那条切线读出来，不靠白。 */
 .nw-read-roll > i[data-seg="1"]{
+  /* R244：切口的宽度不能跟着卷边一起变。原来是百分比停靠点，卷边从 16px 长到
+     42px 时那条「暗切线」也跟着从 0.5px 长到 1.4px、高光从 1px 长到 3px——纸在
+     翻的过程中边越描越粗。真纸的断面是一层纤维：外沿一道 1px 的暗、紧里 2~3px
+     的亮（纸的厚度在反光），再往里立刻回到纸色。所以开头这几个停靠点写死成 px，
+     只有最后化进纸面的那一段用百分比。 */
   background:linear-gradient(to left,
-    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
-    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
-    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
-    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
+    color-mix(in srgb, var(--nw-fg) 58%, var(--nw-read-paper)) 0,
+    color-mix(in srgb, var(--nw-fg) 52%, var(--nw-read-paper)) 1px,
+    color-mix(in srgb, #fff 74%, var(--nw-read-paper)) 2.2px,
+    color-mix(in srgb, #fff 52%, var(--nw-read-paper)) 4px,
+    color-mix(in srgb, var(--nw-fg) 5%, var(--nw-read-paper)) 9%,
+    color-mix(in srgb, var(--nw-fg) 11%, var(--nw-read-paper)) 40%,
     transparent 100%);
 }
 .nw-read-roll > i[data-seg="2"]{
@@ -18626,6 +22323,8 @@ const SEL_EMIT_MS = 120;
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-roll{
   right:auto;left:0;
   transform-origin:left center;
+  /* R242：卷边换到左边时，收圆的也换成左边的两个角。 */
+  border-radius:100% 0 0 100% / 18px 0 0 18px;
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i,
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-roll > i,
@@ -18635,12 +22334,14 @@ const SEL_EMIT_MS = 120;
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i[data-seg="1"],
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"],
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"]{
+  /* R244：同 .nw-read-roll > i[data-seg="1"]，切口与厚度用 px，不随卷边变粗。 */
   background:linear-gradient(to right,
-    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
-    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
-    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
-    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
+    color-mix(in srgb, var(--nw-fg) 58%, var(--nw-read-paper)) 0,
+    color-mix(in srgb, var(--nw-fg) 52%, var(--nw-read-paper)) 1px,
+    color-mix(in srgb, #fff 74%, var(--nw-read-paper)) 2.2px,
+    color-mix(in srgb, #fff 52%, var(--nw-read-paper)) 4px,
+    color-mix(in srgb, var(--nw-fg) 5%, var(--nw-read-paper)) 9%,
+    color-mix(in srgb, var(--nw-fg) 11%, var(--nw-read-paper)) 40%,
     transparent 100%);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i[data-seg="2"],
@@ -18668,11 +22369,13 @@ const SEL_EMIT_MS = 120;
   letter-spacing:inherit;word-spacing:inherit;font-weight:inherit;
   text-align:inherit;text-indent:inherit;
   position:absolute;
+  left:var(--nw-foot-front, 0);
   top:calc(var(--nw-read-band-top, 64px) - var(--nw-read-air, 18px));
   bottom:calc(var(--nw-read-band-bottom, 58px) - var(--nw-read-air, 18px));
   width:var(--nw-read-box, 680px);
   height:auto; /* R156：全局 .nw-read-copy 是 height:100%，这里必须收回；否则副本比半页纸还高，底边被裁的行会画两遍。 */
 }
+.nw-read-face[data-face="back"] .nw-read-copy{left:var(--nw-foot-back, 0);}
 /* 纸的下边距里印着这一页自己的页码与书名/章名。它和副本用同一个横向原点
    （--nw-foot-front / --nw-foot-back 由 armFlip 按这一趟翻页的方向写一次），
    纸在空中的时候，页码跟着纸走，不会再「消失」。 */
@@ -18710,8 +22413,11 @@ const SEL_EMIT_MS = 120;
    背面黑 0.3。 */
 .nw-read-shade{
   position:absolute;top:0;bottom:0;left:0;
-  width:100%;transform-origin:left center;transform:scaleX(0);
-  pointer-events:none;opacity:0;
+  width:100%;transform-origin:left center;
+  /* R245：折线旁的明暗带跟着整趟翻页的 swing 走（由 --nw-swing 驱动），
+     每条带里的同一个面各画自己窗口里的那一段。 */
+  transform:scaleX(var(--nw-swing, 0));
+  pointer-events:none;opacity:var(--nw-swing, 0);
   background-repeat:no-repeat;
 }
 .nw-read-face[data-face="front"] .nw-read-shade{
@@ -18732,7 +22438,8 @@ const SEL_EMIT_MS = 120;
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-shade,
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-shade,
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-shade{
-  left:auto;right:0;transform-origin:right center;transform:scaleX(0);
+  left:auto;right:0;transform-origin:right center;
+  transform:scaleX(calc(var(--nw-swing, 0) * -1));
 }
 /* R157: 纸的厚度。零厚度的平面转到与视线共面（90 度）时投影面积为零，纸会
    凭空消失——真纸在那一刻看到的是切口。这道 2px 的竖线正对书脊，只在纸侧
@@ -18825,38 +22532,56 @@ const SEL_EMIT_MS = 120;
    alone. */
 .nw-read-cast{
   /* R213：落影分成两层——贴着自由边的那道「接触影」很窄、很实（纸的边缘离下面
-     那张纸最近的地方），外面再摊一层大而软的余影。旧版只有一层 300px 的模糊带，
-     纸抬起来时影子和纸一起被自己盖住，看上去像纸上蒙了一层灰，不像「一页正从
-     上面过去」。位置仍由 poseFlip 每帧写 transform，这里只管形状。 */
-  position:absolute;left:50%;
-  top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
-  width:360px;transform:translateX(-50%);
+     那张纸最近的地方），外面再摊一层大而软的余影。
+     R242：影子原来正压在自由边的投影上——一半藏在纸自己身下。于是两层都挪到
+     「露出来的那一半」上，并且按 --nw-cast-spread（=sin）张合。
+     R243：整套坐标重写。原来这一条自己只有 660px 宽、居中，再靠 translateX 把
+     它推出去，--nw-cast-side 只是个 ±1 的符号，实际落点 = 660 的一半 + 偏移，
+     跟纸真正投影出来的自由边（cos(角度) × 纸宽）差着几十像素——影子要么压在纸
+     底下，要么飘到书外。现在整条铺满舞台，锚点改成一个绝对量 --nw-cast-x
+     （= 自由边的投影位置，相对书脊，px），两团影从锚点往外长，方向由
+     --nw-cast-side 的符号决定。这样影子永远贴在自由边外侧，纸一动影子跟着走。 */
+  position:absolute;top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
+  left:0;right:0;
   pointer-events:none;z-index:2;opacity:0;contain:paint;
-  transform-origin:center;will-change:transform,opacity;
+  will-change:opacity;
+  --nw-cast-x:0px;
+  --nw-cast-side:1;
+  --nw-cast-spread:0;
 }
 .nw-read-cast::before,
 .nw-read-cast::after{
   content:'';position:absolute;pointer-events:none;
+  transform-origin:left center;
 }
-/* 接触影：自由边正下方，最实的一线。 */
+/* 接触影：自由边正下方，最实的一线。从锚点往外长；靠锚点那一侧最黑，40px 外
+   就化掉——纸的边离下面的纸最近，所以这一道既窄又硬。 */
 .nw-read-cast::before{
-  top:0;bottom:0;left:50%;width:150px;transform:translateX(-50%);
+  top:0;bottom:0;
+  left:calc(50% + var(--nw-cast-x));
+  width:calc(38px + var(--nw-cast-spread, 0) * 34px);
+  transform:scaleX(var(--nw-cast-side, 1));
   background:linear-gradient(to right,
-    transparent 0,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 26%,
-    color-mix(in srgb, var(--nw-fg) 30%, transparent) 50%,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 74%,
+    color-mix(in srgb, var(--nw-fg) 34%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 19%, transparent) 26%,
+    color-mix(in srgb, var(--nw-fg) 5%, transparent) 64%,
     transparent 100%);
-  filter:blur(4px);
+  filter:blur(3px);
 }
-/* 余影：纸抬得越高，投在下面的那一大片越往外摊。 */
+/* 余影：纸抬得越高，投在下面的那一大片越往外摊。R242：余影原来 520px 宽、18px
+   模糊，在纸上摊成一大片灰，像页面脏了一块。真书上一张纸的余影是贴着接触影
+   再往外五十来像素就化掉的。R243：再压一档，锚点外侧 60~150px 之间几乎看不见。 */
 .nw-read-cast::after{
-  top:-6%;bottom:-6%;left:50%;width:520px;transform:translateX(-50%);
-  background:radial-gradient(52% 46% at 50% 50%,
-    color-mix(in srgb, var(--nw-fg) 16%, transparent) 0,
-    color-mix(in srgb, var(--nw-fg) 7%, transparent) 46%,
-    transparent 78%);
-  filter:blur(18px);
+  top:-4%;bottom:-4%;
+  left:calc(50% + var(--nw-cast-x));
+  width:calc(120px + var(--nw-cast-spread, 0) * 130px);
+  transform:scaleX(var(--nw-cast-side, 1));
+  background:linear-gradient(to right,
+    color-mix(in srgb, var(--nw-fg) 11%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 5%, transparent) 34%,
+    color-mix(in srgb, var(--nw-fg) 1.5%, transparent) 70%,
+    transparent 100%);
+  filter:blur(14px);
 }
 /* One paged copy of the manuscript, used only by the leaf and the cover. It has
    to break its columns exactly like .nw-read-flow or the leaf would not line up
@@ -19208,6 +22933,11 @@ const SEL_EMIT_MS = 120;
   resize:none;overflow-y:auto;
 }
 .nw-mark-pop-note:focus{outline:none;border-color:var(--nw-brand);}
+.nw-mark-pop-count{
+  align-self:flex-end;padding:0 2px;color:var(--nw-soft);
+  font-size:calc(var(--nw-fs-tiny) - 1px);line-height:1.35;
+}
+.nw-mark-pop-count[data-over="1"]{color:var(--nw-danger);}
 .nw-mark-pop-hint{
   color:var(--nw-soft);font-size:calc(var(--nw-fs-tiny) - 1px);
   line-height:1.35;padding:0 2px;
@@ -19262,6 +22992,9 @@ const SEL_EMIT_MS = 120;
   const READ_FONT_KEY = 'nw.read.font';
   const READ_FONT_MIN = 14;
   const READ_FONT_MAX = 34;
+  // R247：批注入库时 db 层只留前 400 字（slice(0,400)）。这里必须同步拦住输入并
+  // 明说，不能等刷新后才发现后半截没了。
+  const READ_NOTE_MAX = 400;
   function readFontPref() {
     try {
       const raw = Number(window.localStorage.getItem(READ_FONT_KEY));
@@ -19305,8 +23038,14 @@ const SEL_EMIT_MS = 120;
     }
     return Math.max(0, Math.round(Number(hit.page)));
   }
-  // 反过来：给定一章的 DOM 与「章内第几个字」，量出它落在第几栏。段落被分栏切开时
-  // offsetLeft 仍是它第一片的位置，正好是「这段话从哪一栏开始」，也就是读者要找的那一栏。
+  // 反过来：给定一章的 DOM 与「章内第几个字」，量出它落在第几页。
+  // R247：旧实现只看段落开头的 offsetLeft——长段被分栏切开、跨了多页时（大字号 /
+  // 双栏），段首永远落在第一页，startAt 恢复到段落后半截就会退回段首。现在先用
+  // Range 找出「第 at 个字」这个字符本身：它相对正文流内容起点的横坐标 ÷ 页宽
+  // 向下取整，就是它实际所在的页。对开（cols=2）与单页一样以 step 为一页的跨度，
+  // 所以同一套算法两种模式都对——对开的奇数页由调用方再按纸面 snap，这里只报
+  // 字符落在哪一页。只有 DOM 量不到（没有布局、验证脚本的假节点）时才退回旧的
+  // offsetLeft 公式。
   function pageOfOffsetAt(section, at, step) {
     if (!section || !(step > 0)) return null;
     let paras = null;
@@ -19318,22 +23057,99 @@ const SEL_EMIT_MS = 120;
     if (!paras || !paras.length) return null;
     const want = Number(at);
     let pick = null;
-    for (let i = 0; i < paras.length; i += 1) {
-      const base = Number(paras[i].getAttribute('data-start')) || 0;
-      if (!Number.isFinite(want) || base <= want) pick = paras[i];
-      else break;
+    let base = 0;
+    if (Number.isFinite(want)) {
+      for (let i = 0; i < paras.length; i += 1) {
+        const b = Number(paras[i].getAttribute('data-start')) || 0;
+        if (b <= want) {
+          pick = paras[i];
+          base = b;
+        } else break;
+      }
     }
-    if (!pick) pick = paras[0];
+    if (!pick) {
+      pick = paras[0];
+      base = Number(pick.getAttribute('data-start')) || 0;
+    }
     // R227: 双栏时第二栏的 offsetLeft 正好在 paper 中线，round 会进到下一页。
     // 页号只认「这一栏属于哪张纸」，一律向下取整。
-    return Math.max(0, Math.floor((pick.offsetLeft || 0) / step));
+    const fallback = Math.max(0, Math.floor((Number(pick.offsetLeft) || 0) / step));
+    if (!Number.isFinite(want)) return fallback;
+    try {
+      const doc = pick.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      const flow = pick.closest ? pick.closest('.nw-read-flow') : null;
+      if (!doc || typeof doc.createTreeWalker !== 'function' || typeof doc.createRange !== 'function') return fallback;
+      if (!flow || typeof flow.getBoundingClientRect !== 'function') return fallback;
+      const text = String(pick.textContent || '');
+      if (!text.length) return fallback;
+      // 字符下标（相对 pick 起点）：夹在 [0, text.length - 1]。at 落在段首之前或
+      // 段尾之后时取最近的那个字（与章内偏移的边界语义一致）。
+      let left = Math.max(0, Math.min(text.length - 1, Math.round(want - base)));
+      let node = null;
+      let off = 0;
+      let lastNode = null;
+      const walker = doc.createTreeWalker(pick, 4); // NodeFilter.SHOW_TEXT = 4
+      let t = walker.nextNode();
+      while (t) {
+        const len = String(t.data || '').length;
+        if (len > 0) {
+          lastNode = t;
+          if (left < len) {
+            node = t;
+            off = left;
+            break;
+          }
+          left -= len;
+        }
+        t = walker.nextNode();
+      }
+      if (!node && lastNode) {
+        node = lastNode;
+        off = Math.max(0, String(lastNode.data || '').length - 1);
+      }
+      if (!node) return fallback;
+      const range = doc.createRange();
+      range.setStart(node, off);
+      range.setEnd(node, off + 1);
+      const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null;
+      let rect = null;
+      if (rects) {
+        for (let i = 0; i < rects.length; i += 1) {
+          const r = rects[i];
+          if (r && (r.width > 0 || r.height > 0)) {
+            rect = r;
+            break;
+          }
+        }
+      }
+      if (!rect && typeof range.getBoundingClientRect === 'function') rect = range.getBoundingClientRect();
+      if (!rect || !Number.isFinite(rect.left)) return fallback;
+      const fr = flow.getBoundingClientRect();
+      if (!fr || !Number.isFinite(fr.left)) return fallback;
+      // 正文流是 offsetParent（position:relative），offsetLeft 的 0 点在它的 padding
+      // 盒左缘。字符框的 left 是视口坐标：减掉流当前可见的左缘、加回 scrollLeft，
+      // 就与 offsetLeft 落在同一个坐标系里（两者都从 padding 边起算）。
+      const rel = rect.left - fr.left + (Number(flow.scrollLeft) || 0) - (Number(flow.clientLeft) || 0);
+      // 一个字符只会落在某一栏里；列间距算在下一栏的头上，所以加半个像素吸收
+      // 亚像素舍入后，仍一律向下取整。
+      return Math.max(0, Math.floor((rel + 0.5) / step));
+    } catch (err) {
+      return fallback;
+    }
   }
 
   NW.ReadView = function ReadView(props) {
     const p = props || {};
     const settings = p.settings || {};
+    // R247：阅读页是 aria-modal 的对话框，之前根节点既没有焦点陷阱也没有焦点恢复：
+    // Tab 会一路跑进背后的编辑器，关掉后焦点也不回触发按钮。挂上全站统一的
+    // useDialogFocus（40-ui.js）：Tab 圈在根节点内，卸载时把焦点还给打开前的元素。
+    const readBoxRef = NW.useDialogFocus();
 
-    const bookFont = clampNum(numOf(settings.fontSize, 20), 11, 42);
+    // R247：阅读页的字号只能在 READ_FONT_MIN–READ_FONT_MAX（14–34）之间——显示、
+    // A+/A−、按钮禁用与写回的 fontPref 必须同一个范围。旧设置里的越界值先夹回来，
+    // 这样「显示 40 却按不动 A−」「11 一按跳到 14」就不会再出现。
+    const bookFont = clampNum(numOf(settings.fontSize, 20), READ_FONT_MIN, READ_FONT_MAX);
     // R211: 阅读页内的字号按钮写的是这里，不是 settings —— 见 readFontPref()。
     const [fontPref, setFontPref] = React.useState(readFontPref);
     const fontSize = fontPref == null ? bookFont : clampNum(fontPref, 11, 42);
@@ -19516,17 +23332,10 @@ const SEL_EMIT_MS = 120;
     const flipWrapRef = React.useRef(null);
     const leafRef = React.useRef(null);
     const castRef = React.useRef(null);
-    // R156: 一张纸，两面。正面副本印离开的那页，背面副本印翻到的那页；
-    // 每面各有一道贴在折线上的渐变，弧度不再由几何产生。
+    // R156: 一张纸，两面。正面副本印离开的那页，背面副本印翻到的那页。
     const frontCopyRef = React.useRef(null);
     const backCopyRef = React.useRef(null);
-    const frontShadeRef = React.useRef(null);
     const edgeRef = React.useRef(null);
-    const backShadeRef = React.useRef(null);
-    // R156: 两面在 180 度附近共面，浏览器会把正面的背面对着人画出来（纸背上
-    // 透出上一层字）。过了 90 度就按朝向明开关一面，和 turn.js 换 fpage 一样。
-    const frontFaceRef = React.useRef(null);
-    const backFaceRef = React.useRef(null);
     // 摆纸那一刻量出来的几何（纸宽 / 每条宽 / 朝哪个方向），掀页时只用来算角度。
     const poseGeomRef = React.useRef(null);
     const rafRef = React.useRef(0);
@@ -19567,7 +23376,7 @@ const SEL_EMIT_MS = 120;
       const bc = backCopyRef.current;
       if (bc) bc.scrollLeft = back;
       const c = coverCopyRef.current;
-      if (c) c.scrollLeft = Math.max(0, Math.round(frontAt * s) - origin);
+      if (c) c.scrollLeft = front;
     }, [step]);
 
     const stopFlip = React.useCallback(() => {
@@ -19613,12 +23422,6 @@ const SEL_EMIT_MS = 120;
       const wrap = flipWrapRef.current;
       if (wrap) {
         wrap.removeAttribute('data-live');
-        // R158: poseFlip 为了换面会在两面写 inline visibility:visible。
-        // visibility 是继承的，但子元素把 visible 写回去就会盖掉父层的 hidden——
-        // 于是一次翻页之后，那张纸就永远留在屏幕上，副本停在页首，右半页变成
-        // 左半页的复制品。这里必须把 inline 值清掉，让父层的 hidden 生效。
-        if (frontFaceRef.current) frontFaceRef.current.style.visibility = '';
-        if (backFaceRef.current) backFaceRef.current.style.visibility = '';
         wrap.removeAttribute('data-dir');
         wrap.removeAttribute('data-single');
       }
@@ -19630,32 +23433,13 @@ const SEL_EMIT_MS = 120;
       if (leaf) {
         leaf.style.transform = 'rotateY(0deg)';
         leaf.style.setProperty('--nw-bend', '0');
-        if (edgeRef.current) edgeRef.current.style.opacity = '0';
+        leaf.style.setProperty('--nw-curl', '0');
+        leaf.style.setProperty('--nw-swing', '0');
+        leaf.style.setProperty('--nw-roll-o', '0');
+        leaf.style.setProperty('--nw-sheen-o', '0');
       }
-      const fs = frontShadeRef.current;
-      if (fs) {
-        fs.style.opacity = '0';
-        fs.style.transform = 'scaleX(0)';
-      }
-      const bs = backShadeRef.current;
-      if (bs) {
-        bs.style.opacity = '0';
-        bs.style.transform = 'scaleX(0)';
-      }
-      // R160：卷边归零。纸收走了，边缘就不该还留着一道卷起来的亮边。
-      const rollSegs = poseGeomRef.current && poseGeomRef.current.segs;
-      if (rollSegs) {
-        for (let i = 0; i < rollSegs.length; i += 1) {
-          const seg = rollSegs[i];
-          if (seg) seg.style.opacity = '0';
-        }
-      }
-      // R160：这里原先还有一段「收纸之后把正脸写回 visible、背面写 hidden」的收尾。
-      // 它是 R158 之前留下的：那时以为落地后要把纸复位成正面朝上，可 .nw-read-flip
-      // 平时是 visibility:hidden，子元素这句 visible 会把纸重新点亮——上面刚清掉的
-      // inline 值又被写回去，于是每翻完一页，一张白纸就永久盖在左半页上，正文还是
-      // 上一页的开头。读者看到的就是「左右字体不一样」。收纸只清不写，翻页开始时
-      // armFlip 会自己把两面点亮。
+      if (edgeRef.current) edgeRef.current.style.opacity = '0';
+      // 卷边 / 高光 / 折痕明暗都由 leaf 上的自定义属性驱动，收纸时已在上面归零。
       const cover = coverRef.current;
       if (cover) {
         cover.removeAttribute('data-on');
@@ -19712,10 +23496,6 @@ const SEL_EMIT_MS = 120;
       if (single) wrap.setAttribute('data-single', '1');
       else wrap.removeAttribute('data-single');
       wrap.setAttribute('data-live', '1');
-      const ff = frontFaceRef.current;
-      if (ff) ff.style.visibility = 'visible';
-      const bf = backFaceRef.current;
-      if (bf) bf.style.visibility = 'hidden';
       armColsRef.current = layout.cols;
       // 纸宽全部由量好的栏宽推出来，不去读 DOM：对开时是一半书页，单栏时是整页。
       const box = layout.w * layout.cols + layout.gap * (layout.cols - 1);
@@ -19726,17 +23506,14 @@ const SEL_EMIT_MS = 120;
       // 那圈页边距上。
       const spreadFwd = !single && dir > 0;
       const side = dir > 0 ? 1 : -1;
-      // R159：明暗带的方向（贴折线那一道在左还是在右）。正面在回翻时、背面在
-      // 前翻时，画在纸上的折线落在右边；这两个情况要靠 scaleX 取负来镜像。
-      // 这里一次算好存进 geom，每帧只写 transform / opacity，不再改宽度——
-      // 改宽度会让浏览器重排纸里的整份正文（两列排版），一帧能卡 200ms。
+      // 翻页几何：纸宽与方向只在摆纸时算一次，每帧只读这几个数。
       poseGeomRef.current = {
         dir: side,
+        single: single,
         leafW: leafW,
-        mirrorFront: side < 0,
-        mirrorBack: spreadFwd || single,
-        // R160：卷边的三层条带，摆纸时取一次，之后每帧只写它们的 transform。
-        segs: Array.prototype.slice.call(wrap.querySelectorAll('.nw-read-roll > i')),
+        // R243：落影的锚点要相对书脊算，而书脊不一定在纸幅正中——单栏时整页
+        // 都是那张纸，书脊落在整页的左缘，要补一个 -半页 的偏移。
+        hingeX: single ? -sheet / 2 : 0,
       };
       // 半个对开：书缝在正文第 w+gap/2 列（w 已是「一页两栏 + 页内一缝」）。
       const spineAt = layout.w + layout.gap / 2;
@@ -19746,11 +23523,7 @@ const SEL_EMIT_MS = 120;
       // 副本让开一个页边距；回翻落到右页，副本要向左让出书缝那一半；单栏的
       // 背面已经翻到书外，只需保证那一瞬的字不反。
       const backLeft = spreadFwd ? pad : (single ? pad : -spineAt);
-      const fc = frontCopyRef.current;
-      if (fc) fc.style.left = (frontLeft + 0.35).toFixed(3) + 'px';
-      const bc = backCopyRef.current;
-      if (bc) bc.style.left = (backLeft + 0.35).toFixed(3) + 'px';
-      // 页脚和副本共用同一个横向原点；整张纸只写一次。
+      // 页脚和副本共用同一个横向原点；整张纸只写一次（副本的 left 与页脚都读它）。
       leafRef.current.style.setProperty('--nw-foot-front', (frontLeft + 0.35).toFixed(3) + 'px');
       leafRef.current.style.setProperty('--nw-foot-back', (backLeft + 0.35).toFixed(3) + 'px');
       syncCopies(frontAt, backAt);
@@ -19761,91 +23534,71 @@ const SEL_EMIT_MS = 120;
     // 纸是刚体平面，只绕书脊转；弧度不靠分段，靠叠加在纸面上的两道渐变
     // （正面贴折线一道暗、紧贴折线一道亮，背面贴折线更暗）画出来。所有节点与
     // 几何都在 armFlip 里准备好，这里不读布局、不查询 DOM。
+    // R245：纸面的「弯」现在是真的弯了（见 poseFlip 里的条带链），这里只把同一个
+    // 弯量分发给纸面上的几层装饰：卷边、高光。折线旁的明暗带由 poseFlip 写
+    // --nw-swing（整趟翻页的 sin）驱动。全部写到 .nw-read-leaf 的继承自定义属性上，
+    // 由每条带的每一面各自读取——一帧只写 handful 个数，不再逐条遍历子层。
+    const applyCurl = React.useCallback((curlVal) => {
+      const curl = Math.max(0, Math.min(1, Number(curlVal) || 0));
+      const leaf = leafRef.current;
+      if (!leaf) return;
+      leaf.style.setProperty('--nw-curl', curl.toFixed(3));
+      leaf.style.setProperty('--nw-bend', curl.toFixed(3));
+      // 卷边：贴平或落定时归零，立起来的半程最厚。
+      leaf.style.setProperty('--nw-roll-o', (0.92 * curl).toFixed(3));
+      leaf.style.setProperty('--nw-roll-x', (0.34 + 0.66 * curl).toFixed(4));
+      // 会走的高光：贴平时停在折痕附近，弯到最深时扫到自由边。
+      leaf.style.setProperty('--nw-sheen-o', (0.52 * curl).toFixed(3));
+      leaf.style.setProperty('--nw-sheen-x', (-8 + 62 * curl).toFixed(2) + '%');
+    }, []);
+
     const poseFlip = React.useCallback((angleDeg) => {
       const leaf = leafRef.current;
       if (!leaf) return;
-      const abs = Math.min(200, Math.abs(angleDeg));
+      const angle = Math.max(-200, Math.min(200, Number(angleDeg) || 0));
+      const rad = (angle * Math.PI) / 180;
+      const abs = Math.abs(angle);
       const rise = Math.min(1, abs / 180);
       const swing = Math.sin(Math.PI * rise);
       const g = poseGeomRef.current;
       const side = g && g.dir ? g.dir : 1;
       const leafW = g && g.leafW ? g.leafW : 500;
-      // R213：纸仍然只绕书脊转。R159 试过抬起与前后推，落页会差半个像素；
-      // 立体感交给透视、落影与自由边的厚度，不靠位移。
-      leaf.style.transform = 'rotateY(' + angleDeg.toFixed(2) + 'deg)';
-      // R160：纸面的弧度（.nw-read-face::before 的透明度）。贴平与落定时 0，
-      // 立起来的半程最明显。
-      leaf.style.setProperty('--nw-bend', swing.toFixed(3));
-      // R214：纸面的倾斜量。两个角度都在 .nw-read-face 上由 CSS 乘出来，
-      // 这里只写一个数，不进布局、不查 DOM。
+      const halfW = g && g.hingeX ? g.hingeX : 0;
+      // R245：纸是一整张刚体，只绕书脊转一个角度（条带方案已撤回）。
+      leaf.style.transform = 'rotateY(' + angle.toFixed(2) + 'deg)';
+      // 装饰层（卷边、游走的高光、折痕明暗）都从 leaf 继承这几个变量，
+      // 一帧只写 handful 个数，不逐节点遍历。
+      leaf.style.setProperty('--nw-swing', swing.toFixed(3));
       leaf.style.setProperty('--nw-curl', swing.toFixed(3));
-      leaf.style.setProperty('--nw-curl-side', side < 0 ? '-1' : '1');
-      if (spineRef.current) spineRef.current.style.opacity = (0.72 + 0.28 * swing).toFixed(3);
-      // turn.js 的 gradientSize：纸越侧过去，折线旁的明暗带越宽；贴平或落定
-      // 时 sin=0，带子消失。R159：宽度不用改——两道渐变条铺满整面，用
-      // scaleX 压出来。改宽度会重排纸里的正文（两列排版），那是翻页中途卡
-      // 200ms 的原因；scaleX 只重投影，不碰布局。
-      const gmirrorF = g && g.mirrorFront ? -1 : 1;
-      const gmirrorB = g && g.mirrorBack ? -1 : 1;
-      const frontShade = frontShadeRef.current;
-      if (frontShade) {
-        frontShade.style.transform = 'scaleX(' + (gmirrorF * swing).toFixed(4) + ')';
-        frontShade.style.opacity = swing.toFixed(3);
-      }
-      const backShade = backShadeRef.current;
-      if (backShade) {
-        backShade.style.transform = 'scaleX(' + (gmirrorB * swing).toFixed(4) + ')';
-        backShade.style.opacity = swing.toFixed(3);
-      }
-      // R160：自由边卷起来一点。三层条带一起跟 sin 走——纸贴平或落定的时候
-      // 归零，立起来的半程最厚（那时自由边正对读者，卷边最该被看见）。这里
-      // 只有 transform 与 opacity，合成器就能画完，不进布局。
-      const segs = g && g.segs;
-      if (segs && segs.length) {
-        const curl = Math.max(0, Math.min(1, swing));
-        const breathe = 0.34 + 0.66 * curl;
-        for (let i = 0; i < segs.length; i += 1) {
-          const seg = segs[i];
-          if (!seg) continue;
-          seg.style.transform = 'scaleX(' + breathe.toFixed(4) + ')';
-          seg.style.opacity = (0.92 * curl).toFixed(3);
-        }
-      }
-      // R157: 90 度附近纸是侧着的，投影为零。这道切口只在这个角度窗口里浮现，
-      // 越接近正侧越实（rise=0.5），离开 ±22 度就完全隐去。
+      leaf.style.setProperty('--nw-bend', swing.toFixed(3));
+      leaf.style.setProperty('--nw-roll-o', (0.92 * swing).toFixed(3));
+      leaf.style.setProperty('--nw-roll-x', (0.34 + 0.66 * swing).toFixed(4));
+      leaf.style.setProperty('--nw-sheen-o', (0.52 * swing).toFixed(3));
+      leaf.style.setProperty('--nw-sheen-x', (-8 + 62 * swing).toFixed(2) + '%');
+      const spine = spineRef.current;
+      if (spine) spine.style.opacity = (0.7 + 0.3 * swing).toFixed(3);
+      // R157: 90° edge of the sheet, visible only in the side-on window.
       const edge = edgeRef.current;
       if (edge) edge.style.opacity = Math.max(0, 1 - Math.abs(rise - 0.5) * 8).toFixed(3);
-      // 纸过 90 度翻到背面。浏览器在两面共面时偶尔会把背面的正面也画出来，
-      // 形成重影；这里像 turn.js 换 fpage 一样，按朝向把另一面关掉。
-      const over = abs > 90;
-      const ff = frontFaceRef.current;
-      if (ff) ff.style.visibility = over ? 'hidden' : 'visible';
-      const bf = backFaceRef.current;
-      if (bf) bf.style.visibility = over ? 'visible' : 'hidden';
-
-      // R149：页码不在这里换。对开的两半不是同时露出来的——被掀起的那一半从
-      // 第一帧起就该是新页（turnTo 用 halfOverride 一次登记），被压住的那一半
-      // 等纸落地（stopFlip）才换。R148 在这里按 90° 整体换码，结果外缘的页码
-      // 与它旁边真正印着的内容对不上：前半程新右页配旧页码，后半程旧左页配新页码。
-
-      // 落影是一道随自由边横跨书页的椭圆。纸越竖直，投影越窄；纸越高，
-      // 影子越柔、越明显。它和 turn.js 的 bshadow 是同一个意思：让底下那张
-      // 纸知道有一页正从它上面过去。
+      // Cast shadow: anchored at the free edge's projected position.
       const cast = castRef.current;
       if (cast) {
-        const base = angleDeg * Math.PI / 180;
-        // 自由边的投影位置（相对书脊）：纸立起来，边就往书脊收；影跟着它走。
-        const edgeX = Math.cos(base) * side * leafW;
-        // R213：纸只要离开纸面就挡光，所以影子的出现比 sin 早一截——用 sin^0.7
-        // 抬低角度的那一段（18° 时是 .44，按原来的 sin 只有 .31，几乎看不见），
-        // 两头仍然归零：贴平与落定不留影。纸越侧过去，影越散、越淡。
-        const shade = Math.pow(Math.max(0, swing), 0.7);
-        const smear = 0.55 + 0.45 * swing;
-        cast.style.opacity = (0.78 * shade).toFixed(3);
-        cast.style.transform = 'translateX(-50%) translateX(' + edgeX.toFixed(2)
-          + 'px) scaleX(' + (side * smear).toFixed(3) + ')';
+        const base = (angle * Math.PI) / 180;
+        const sinA = Math.sin(base);
+        const cosA = Math.cos(base);
+        // 自由边的三维位置：横向 X = side·W·cos，纵深 Z = -side·W·sin（朝读者为正）。
+        const z = -side * leafW * sinA;
+        const persp = 7200; // R244：与 .nw-read-flip 的 perspective 同一个数
+        const mag = persp / Math.max(400, persp - z);
+        const edgeX = halfW + side * leafW * cosA * mag;
+        const shade = Math.pow(Math.max(0, swing), 0.75);
+        cast.style.opacity = (0.82 * shade).toFixed(3);
+        cast.style.setProperty('--nw-cast-x', edgeX.toFixed(1) + 'px');
+        cast.style.setProperty('--nw-cast-side', side * cosA >= 0 ? '1' : '-1');
+        cast.style.setProperty('--nw-cast-spread', swing.toFixed(3));
       }
     }, []);
+
 
     // R149：纸的转速。旧曲线起手先甩出 7%、再按 2.35 次幂一路减速——一半的
     // 时间就走完 85% 的角度，剩下的四成时间全耗在最后 28° 上，读起来是「甩开
@@ -19856,7 +23609,43 @@ const SEL_EMIT_MS = 120;
     // 正文重绘（实测 30~70ms），两段延迟叠在一起就是用户说的"卡"。
     // 改成 1-(1-t)^1.8：起手不留白，前 100ms 就走掉六分之一的角度，末尾仍然
     // 速度归零、不越界，落页是收住而不是撞住。
-    const turnCurve = (t) => 1 - Math.pow(1 - Math.min(1, t), 1.8);
+    // R243：这条曲线本身就是「假」的一大来源。实拍的 12 帧里 88ms 已 24°、
+    // 170ms 51°、325ms 102°：前 42% 的时间吃掉一半角度，后 58% 磨最后一半，
+    // 而落地速度是 0——纸像被气垫托着、轻轻放在了纸面上。真纸是「甩出去 →
+    // 顶着空气滑一段 → 最后几十度重力接手、砸下去」：起手约 70ms 手在给力
+    // （速度从 0 抬到最大），中段只有空气在吃速度，尾段速度再回升一截，
+    // 接触纸面那一刻纸还带着速度，那一下由 settle 的轻碰接住。
+    // 这种手感拼不出来，直接把速度曲线积成位移，查表插值（96 格，误差 < 0.1°）。
+    const turnCurve = (() => {
+      const N = 96;
+      const ramp = 0.085; // 起手给力的时间占比
+      const air = 0.30; // 中段空气/摩擦吃掉的速度（按 u² 摊）
+      const gravity = 6; // 末段重力接回来的力度
+      const drop = 0.78; // 从哪个时刻起重力接手
+      const v = [];
+      const f = [];
+      let acc = 0;
+      for (let i = 0; i <= N; i += 1) {
+        const u = i / N;
+        const hand = Math.min(1, u / ramp);
+        const coast = 1 - air * u * u;
+        const lift = gravity * Math.pow(Math.max(0, u - drop), 2);
+        const speed = Math.max(0.2, hand * coast + lift);
+        v.push(speed);
+        if (i > 0) acc += (v[i - 1] + speed) * 0.5;
+        f.push(acc);
+      }
+      const total = f[N];
+      for (let i = 0; i <= N; i += 1) f[i] /= total;
+      return (t) => {
+        const u = t <= 0 ? 0 : t >= 1 ? 1 : t;
+        const x = u * N;
+        const i = x >= N ? N - 1 : Math.floor(x);
+        const a = f[i];
+        const b = f[i + 1];
+        return a + (b - a) * (x - i);
+      };
+    })();
 
     const turnTo = React.useCallback((index, fromAngle) => {
       const flow = flowRef.current;
@@ -20003,6 +23792,32 @@ const SEL_EMIT_MS = 120;
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
+      // R242：落定的余震。角度已经停在 180°（剪影与下面那一页严丝合缝），这里
+      // 只让纸面的弯曲量走一条衰减的振荡：--nw-curl 抖两下，纸面的高光、卷边、
+      // 折线明暗跟着它一起服帖下去。真纸拍在书上就是这个声音之前的最后一百毫秒；
+      // 少了它，纸是「贴」上去的，不是「落」下去的。
+      // R243：130ms / 0.22 两下几乎看不见——纸落在纸上，纸是轻的，落下去那一下
+      // 会先从自由边「噗」地拍一下，再顺着折线收回平（实测纸页落地约 0.2 秒、
+      // 头一下的弯量能到半张纸的三分之一）。拉长到 200ms、三下递减，弯量沿着
+      // applyCurl 一路分发给高光/卷边/轮廓，跟着一起收。
+      const settle = (fromAt, genId) => {
+        const settleDur = 200;
+        const tick = (now) => {
+          rafRef.current = 0;
+          if (flipGenRef.current !== genId) return;
+          const u = Math.min(1, (now - fromAt) / settleDur);
+          if (leafRef.current) {
+            const amp = Math.pow(1 - u, 2) * Math.sin(u * Math.PI * 3) * 0.55;
+            applyCurl(Math.abs(amp));
+          }
+          if (u < 1) {
+            rafRef.current = window.requestAnimationFrame(tick);
+            return;
+          }
+          land();
+        };
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
       const t0 = (typeof performance !== 'undefined' && performance.now)
         ? performance.now()
         : Date.now();
@@ -20019,13 +23834,13 @@ const SEL_EMIT_MS = 120;
           rafRef.current = window.requestAnimationFrame(frame);
           return;
         }
-        land();
+        settle(now, gen);
       };
       poseFlip(from);
       rafRef.current = window.requestAnimationFrame(frame);
-      // 兜底：后台标签页里 rAF 会被冻住，时长 + 240ms 后一定收。
-      flipTimerRef.current = window.setTimeout(land, dur + 240);
-    }, [step, maxPage, advance, armFlip, stopFlip, repaintGutter, layout.cols, poseFlip]);
+      // 兜底：后台标签页里 rAF 会被冻住，时长 + 240ms（再给落定余震留 200ms）后一定收。
+      flipTimerRef.current = window.setTimeout(land, dur + 500);
+    }, [step, maxPage, advance, armFlip, stopFlip, repaintGutter, layout.cols, poseFlip, applyCurl]);
 
     // 瞬间落到某一页：开场定位、窗口重排后的回位、TTS 念到下一页走这里。不翻纸。
     // R148：它原来只挪 scrollLeft 不写 pageRef/setPage——正文已经在那一页，
@@ -20083,8 +23898,11 @@ const SEL_EMIT_MS = 120;
       ['zh-TW-HsiaoChenNeural', '晓臻 · 台湾'],
       ['zh-HK-HiuGaaiNeural', '晓佳 · 粤语'],
     ];
+    // R267：默认改走百度朗读——免密钥、国内直连稳定，是微软被拒时仍能用的一档。
+    // 微软神经（晓晓等自然音色）、自定义接口与系统语音都留在引擎列表里可选；
+    // 旧偏好里明确存过 'system' / 'edge' / 'api' 的仍尊重读者自己的选择。
     const engineOf = (value) =>
-      value === 'edge' || value === 'api' || value === 'baidu' ? value : 'system';
+      value === 'system' || value === 'api' || value === 'edge' ? value : 'baidu';
     const [speakEngine, setSpeakEngine] = React.useState(() => engineOf(readSpeakPref('engine')));
     const cfgRef = React.useRef({});
     cfgRef.current = {
@@ -20103,7 +23921,12 @@ const SEL_EMIT_MS = 120;
     // 路由——浏览器自己发不出去：Edge 会拒掉不是扩展 Origin 的 websocket，
     // 自定义接口多半要带密钥，跨域也过不去。
     const [speaking, setSpeaking] = React.useState(false);
+    // R241 · F3：`paused` 是独立于 `speaking` 的第三个状态。暂停时 `speaking`
+    // **仍为 true**（暂停不是停止，u.onend 链不能被打断）。`error` 不是状态 ——
+    // 朗读出错走既有 `speakError` 通道，出错时既有 `stopSpeak()` 会把这里清回 idle。
+    const [paused, setPaused] = React.useState(false);
     const [speakError, setSpeakError] = React.useState('');
+    const [speakNote, setSpeakNote] = React.useState('');
     const [speakMenu, setSpeakMenu] = React.useState(false);
     // R211: 目录抽屉。翻页与朗读都不碰它。
     // R217: 改成「鼠标停上去就展开、移开就收起」——点一下再点一下是这个抽屉里
@@ -20122,7 +23945,19 @@ const SEL_EMIT_MS = 120;
       return Number.isFinite(raw) && raw >= 0.5 && raw <= 2 ? raw : 1;
     });
     const [speakVoice, setSpeakVoice] = React.useState(() => String(readSpeakPref('voice') || ''));
-    const speakRef = React.useRef({ gen: 0, list: [] });
+    // R258：remote 播放按「块」走（段内分块，见 speakRemote）。audioAt /
+    // loadingAt 仍是段落下标（暂停时与 pausedAt 对得上），unitAt /
+    // unitLoading / unitNow 是块下标：恢复播放时必须确认 el 里装的正是
+    // 暂停的那一块，否则会把上一块已经放完的音频重放一遍。
+    const speakRef = React.useRef({ gen: 0, list: [], unitAt: -1, unitLoading: -1, unitNow: -1 });
+    // R241 · F3：暂停三元组。既有 gen / list / audio / url 字段逐字不动。
+    //   pausedAt      当前暂停的段下标；未暂停时 -1
+    //   pausedAtMs    暂停发生的 epoch ms；未暂停时 0
+    //   pausedEngine  暂停时生效的引擎（'system' | 'remote' | ''）
+    const pausedRef = React.useRef({ pausedAt: -1, pausedAtMs: 0, pausedEngine: '', pausedUnit: -1 });
+    // R241 · F3：resume 看门狗计时器。必须在 stopSpeak / 卸载时清掉，否则用户
+    // 按了「停止」之后看门狗还会把朗读拉回来。
+    const resumeWatchdogRef = React.useRef(0);
     // R239：语速换档的 30ms 重启计时器。用户在这 30ms 里按了停止/关了读页，
     // 它不能再把朗读拉起来。
     const restartTimerRef = React.useRef(0);
@@ -20140,6 +23975,16 @@ const SEL_EMIT_MS = 120;
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = 0;
       }
+      // R241 · T16：卸载时必须补清 paused 系列字段与看门狗，否则暂停态会残留成
+      // 幽灵状态（下次进来控制组还亮着「继续」，但引擎早就被 cancel 了）。
+      if (resumeWatchdogRef.current) {
+        window.clearTimeout(resumeWatchdogRef.current);
+        resumeWatchdogRef.current = 0;
+      }
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      pausedRef.current.pausedUnit = -1;
       dropAudio();
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
@@ -20199,6 +24044,13 @@ const SEL_EMIT_MS = 120;
         try { URL.revokeObjectURL(url); } catch (err) { /* 同上 */ }
       }
       speakRef.current.url = '';
+      // R247：Audio 已经清空了。audioAt 记「el 里装的是哪一段」，loadingAt 记
+      // 「哪一段的请求还在飞」——两者都随 dropAudio 作废。
+      speakRef.current.audioAt = -1;
+      speakRef.current.loadingAt = -1;
+      speakRef.current.unitAt = -1;
+      speakRef.current.unitLoading = -1;
+      speakRef.current.unitNow = -1;
     }, []);
 
     const stopSpeak = React.useCallback(() => {
@@ -20211,6 +24063,17 @@ const SEL_EMIT_MS = 120;
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = 0;
       }
+      // R241 · T3：停止必须同时清 paused 系列（否则暂停态残留成幽灵状态）。
+      // 这是对既有函数的**追加清理**，不改它的既有行为。
+      if (resumeWatchdogRef.current) {
+        window.clearTimeout(resumeWatchdogRef.current);
+        resumeWatchdogRef.current = 0;
+      }
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      pausedRef.current.pausedUnit = -1;
+      setPaused(false);
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -20263,6 +24126,7 @@ const SEL_EMIT_MS = 120;
       speakRef.current.gen = gen;
       speakRef.current.list = list;
       setSpeakError('');
+      setSpeakNote('');
       setSpeaking(true);
 
       const el = speakRef.current.audio || (typeof Audio === 'function' ? new Audio() : null);
@@ -20277,27 +24141,67 @@ const SEL_EMIT_MS = 120;
       const pageOf = (node) => Math.max(0, Math.floor((node.offsetLeft || 0) / stepNow));
       const textOf = (node) => String(node.textContent || '').replace(/\s+/g, ' ').trim();
 
-      // 每一段的请求都缓存起来：预取的那一段在真正播的时候直接复用，不再问一次。
+      // R258：一段可以很长（网文一整段两三千字不换段很常见），而宿主每条
+      // 合成请求只念前 1200 个 UTF-16 码元（lib/tts.js TTS_MAX_CHARS）——
+      // 多出来的部分以前会被静默截掉。这里先把每段正文按句末标点切成
+      // ≤1200 的块：段落仍是高亮、翻页与暂停的「段」（pausedAt 不变），
+      // 块只是在段内顺序播放、预取的最小单位。
+      const TTS_CHUNK = 1200;
+      const units = [];
+      const from = Math.max(0, Math.min(list.length - 1, startIndex));
+      for (let pi = from; pi < list.length; pi += 1) {
+        const parts = splitSpeechText(textOf(list[pi]), TTS_CHUNK);
+        for (let k = 0; k < parts.length; k += 1) units.push({ para: pi, text: parts[k] });
+      }
+      if (!units.length) {
+        stopSpeak();
+        return;
+      }
+
+      // 每一块的请求都缓存起来：预取的那一块在真正播的时候直接复用，不再问一次。
       const pending = [];
+      // R267：这次朗读里微软若被拒（403）或连不上，就记住了：后面预取的块不再
+      // 逐块重试微软、也不再每块都闪同一句提示，直接走百度。
+      let fellBack = false;
       const want = (at) => {
-        if (at >= list.length) return null;
+        if (at >= units.length) return null;
         if (pending[at]) return pending[at];
         const cfg = cfgRef.current;
-        const text = textOf(list[at]);
-        if (!text) return null;
-        const job = NW.io.tts
-          .speak({
-            engine: cfg.engine,
-            text,
+        const engine = cfg.engine === 'edge' && fellBack ? 'baidu' : cfg.engine;
+        const triedEdge = engine === 'edge';
+        const voice = cfg.engine === 'edge' ? cfg.edgeVoice : cfg.api.voice;
+        const request = (which) =>
+          NW.io.tts.speak({
+            engine: which,
+            text: units[at].text,
             rate: speakRate,
-            voice: cfg.engine === 'edge' ? cfg.edgeVoice : cfg.api.voice,
+            voice: which === 'edge' ? cfg.edgeVoice : voice,
             edgeVoice: cfg.edgeVoice,
             api: cfg.api,
-          })
-          .then((payload) => audioBlob(payload));
+          });
+        const settle = (payload) => {
+          // R267：宿主在微软语音失败时已自动回退到百度朗读，并带回一行说明。
+          if (payload && payload.fallback === 'edge' && payload.engine === 'baidu') fellBack = true;
+          if (payload && payload.note && speakRef.current.gen === gen) setSpeakNote(String(payload.note));
+          return audioBlob(payload);
+        };
+        let job = request(engine).then(settle);
+        if (triedEdge) {
+          job = job.catch((error) => {
+            // R267：没重载过的旧宿主选微软会直接回 403、不会自己退百度。在客户端
+            // 兜一道底：当场改请百度再要一次，并给读者一行说明。
+            fellBack = true;
+            if (speakRef.current.gen === gen) setSpeakNote('微软语音暂时不可用，本次已改用百度朗读');
+            return request('baidu').then(settle, (backupError) => {
+              const first = error && error.message ? error.message : '微软朗读失败';
+              const second = backupError && backupError.message ? backupError.message : '朗读失败';
+              throw new Error(first + '（备用的百度朗读也失败：' + second + '）');
+            });
+          });
+        }
         pending[at] = job;
-        // 预取失败要等真正播到那一段时才提示；这里先把 rejection 标记为
-        // 已处理，否则当前段还在播的时候控制台会先冒一条 unhandledrejection。
+        // 预取失败要等真正播到那一块时才提示；这里先把 rejection 标记为
+        // 已处理，否则当前块还在播的时候控制台会先冒一条 unhandledrejection。
         job.catch(() => {});
         return job;
       };
@@ -20310,26 +24214,40 @@ const SEL_EMIT_MS = 120;
 
       const play = (at) => {
         if (speakRef.current.gen !== gen) return;
-        if (at >= list.length) {
+        if (at >= units.length) {
           stopSpeak();
           return;
         }
-        const node = list[at];
+        const para = units[at].para;
+        const node = list[para];
         const page = pageOf(node);
         if (page !== pageRef.current) scrollToPage(Math.max(0, Math.min(maxPage, page)));
         markSpeaking(node);
-        // 预取下一段：这一段还在响的时候就把下一段的请求发出去。
-        if (at + 1 < list.length) want(at + 1);
+        speakRef.current.unitNow = at;
+        // 预取下一块：这一块还在响的时候就把下一块的请求发出去。
+        if (at + 1 < units.length) want(at + 1);
         const job = want(at);
         if (!job) {
           window.setTimeout(() => { if (speakRef.current.gen === gen) play(at + 1); }, 0);
           return;
         }
+        // R247/R258：这一块的请求已发出。此时若读者点暂停，job.then 里要能认出
+        // 「还是这一块在等」，只装好不自动播；继续时也靠它知道请求还在同一路上。
+        speakRef.current.loadingAt = para;
+        speakRef.current.unitLoading = at;
         job.then((blob) => {
           if (speakRef.current.gen !== gen) return;
+          if (speakRef.current.unitLoading === at) {
+            speakRef.current.loadingAt = -1;
+            speakRef.current.unitLoading = -1;
+          }
           dropAudio();
           const url = URL.createObjectURL(blob);
           speakRef.current.url = url;
+          // R247/R258：音频已经装进 el（音频元素同源复用）。「继续」必须先确认
+          // 这一步完成才能 el.play()，不能对着空 src 硬播。
+          speakRef.current.audioAt = para;
+          speakRef.current.unitAt = at;
           el.onended = () => {
             if (speakRef.current.gen === gen) play(at + 1);
           };
@@ -20337,6 +24255,10 @@ const SEL_EMIT_MS = 120;
             if (speakRef.current.gen === gen) fail(new Error('音频播放失败'));
           };
           el.src = url;
+          // R247：请求在飞时点的暂停：这里只把音频挂上，不自动响。读者按「继续」
+          // 时由 resumeSpeak 播；如果期间已经切段 / 停止 / 从头再读（pausedAt 不再
+          // 是这一段），就照常开播。
+          if (pausedRef.current.pausedEngine === 'remote' && pausedRef.current.pausedUnit === at) return;
           const started = el.play();
           if (started && typeof started.catch === 'function') {
             started.catch((err) => fail(err));
@@ -20344,7 +24266,7 @@ const SEL_EMIT_MS = 120;
         }).catch(fail);
       };
 
-      play(Math.max(0, Math.min(list.length - 1, startIndex)));
+      play(0);
     }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, speechParagraphs, stopSpeak]);
 
     // 句子在纸上换页时把纸翻过去：念到一半跳页很刺眼，所以只在「下一段不在
@@ -20472,22 +24394,233 @@ const SEL_EMIT_MS = 120;
       }
     }, [speechParagraphs, stopSpeak]);
 
+    // -------------------------------------------------------------------------
+    // R241 · F3 · 朗读播放控制（契约 §5.2–§5.6）
+    // -------------------------------------------------------------------------
+
+    /**
+     * §5.3：「当前段下标」的唯一取法，**禁止另发明**。
+     * 与既有 `restartAt` 同一算法（`flowRef.current` → `.nw-read-p.is-speaking`
+     * → `list.indexOf(cur)`）。`at < 0` 是异常态（段落被过滤 / 尚未 markSpeaking）。
+     */
+    const currentSpeakIndex = React.useCallback(() => {
+      const flow = flowRef.current;
+      const cur = flow ? flow.querySelector('.nw-read-p.is-speaking') : null;
+      const list = speechParagraphs();
+      return cur ? list.indexOf(cur) : -1;
+    }, [speechParagraphs]);
+
+    /**
+     * 【硬约束 H-10】T7..T11 与所有兜底重念**必须**复用 `restartTimerRef` +
+     * `setTimeout(30)` + `speakFromRef.current(...)` 时序：
+     *   1. 闭包里的 `speakFrom` 可能是上一帧的旧引用（换语速/音色后会用旧参数）；
+     *   2. 30ms 是既有实测出的时序，直接连调会与 `stopSpeak` 的 `gen += 1` /
+     *      `synth.cancel()` 抢帧。
+     * 既有 `stopSpeak` 与卸载清理已经会 clearTimeout(restartTimerRef)，
+     * 所以复用它不会残留幽灵定时器；另起新 ref 就会。
+     */
+    const restartFromIndex = React.useCallback((index) => {
+      stopSpeak();
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = 0;
+        speakFromRef.current(index);
+      }, 30);
+    }, [stopSpeak]);
+
+    /** T2 / T11：「从头读」= 从**整本书**第一段念起（与 `startSpeakHere` 语义不同）。 */
+    const speakFromStart = React.useCallback(() => {
+      const list = speechParagraphs();
+      // 空段落表：与既有 startSpeakHere 一样静默不开始。
+      if (!list.length) return;
+      restartFromIndex(0);
+    }, [restartFromIndex, speechParagraphs]);
+
+    /** T7 / T9：「上一段」。永不 disabled —— at-1 < 0 时重念第 0 段。 */
+    const speakPrev = React.useCallback(() => {
+      const at = paused ? pausedRef.current.pausedAt : currentSpeakIndex();
+      if (at < 0) {
+        // 异常态降级为停止，不抛错、不弹提示。
+        stopSpeak();
+        return;
+      }
+      restartFromIndex(Math.max(0, at - 1));
+    }, [currentSpeakIndex, paused, restartFromIndex, stopSpeak]);
+
+    /** T8 / T10：「下一段」。永不 disabled —— 越界即停止，与读到书末一致。 */
+    const speakNext = React.useCallback(() => {
+      const list = speechParagraphs();
+      const at = paused ? pausedRef.current.pausedAt : currentSpeakIndex();
+      if (at < 0) {
+        stopSpeak();
+        return;
+      }
+      if (at + 1 >= list.length) {
+        stopSpeak();
+        return;
+      }
+      restartFromIndex(at + 1);
+    }, [currentSpeakIndex, paused, restartFromIndex, speechParagraphs, stopSpeak]);
+
+    /**
+     * T4：暂停（双轨，【裁定 Q-06 / Q10】）。
+     *
+     * 【硬约束 H-11】remote 引擎**绝不能** `gen += 1` —— `speakRemote` 的
+     * `pending[]` 预取缓存是闭包局部变量，只在 gen 不变时存活；gen 变了恢复后会
+     * 把已取到的音频重新向宿主要一遍，违反「不新增任何宿主请求」。
+     * system 引擎同样禁止 `gen += 1` / `synth.cancel()` / `dropAudio()` /
+     * `setSpeaking(false)` —— 保持 speaking === true，u.onend 链不被打断。
+     */
+    const pauseSpeak = React.useCallback(() => {
+      const at = currentSpeakIndex();
+      if (at < 0) {
+        // §5.3：at < 0 一律降级为 stopSpeak()。
+        stopSpeak();
+        return;
+      }
+      pausedRef.current.pausedAt = at;
+      pausedRef.current.pausedAtMs = Date.now();
+      const remote = cfgRef.current.engine !== 'system';
+      pausedRef.current.pausedEngine = remote ? 'remote' : 'system';
+      // R258：记住暂停时停在段内的哪一块；同一段可能由好几块音频接起来。
+      pausedRef.current.pausedUnit = remote ? speakRef.current.unitNow : -1;
+      if (remote) {
+        const el = speakRef.current.audio;
+        if (el) {
+          try { el.pause(); } catch (err) { /* 已经停了 */ }
+        }
+      } else {
+        const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        if (synth) {
+          try { synth.pause(); } catch (err) { /* 引擎不支持就算了，继续走状态 */ }
+        }
+      }
+      setPaused(true);
+    }, [currentSpeakIndex, stopSpeak]);
+
+    /**
+     * T5：继续（双轨）。
+     * system 引擎有三条兜底（【裁定 Q-06 + Q10】），兜底一律是「从 pausedAt 段重念」：
+     *   1. 引擎不支持 resume（`typeof synth.resume !== 'function' || !synth.paused`）
+     *   2. 暂停已超 SPEAK_PAUSE_MAX_MS
+     *   3. 【裁定 Q10】resume() 后 SPEAK_RESUME_WATCHDOG_MS 内
+     *      `synth.speaking === false && synth.pending === false` → 判定 Chromium 卡死
+     * remote 引擎直接 play()，不做 10 分钟兜底、不做看门狗（Audio.pause/play 可靠）。
+     */
+    const resumeSpeak = React.useCallback(() => {
+      const at = pausedRef.current.pausedAt;
+      const engine = pausedRef.current.pausedEngine;
+      const stamp = pausedRef.current.pausedAtMs;
+      const unit = pausedRef.current.pausedUnit;
+
+      if (engine === 'remote') {
+        const el = speakRef.current.audio;
+        setPaused(false);
+        pausedRef.current.pausedAt = -1;
+        pausedRef.current.pausedAtMs = 0;
+        pausedRef.current.pausedEngine = '';
+        pausedRef.current.pausedUnit = -1;
+        if (!el) {
+          // 音频元素没了（异常态）→ 从暂停段兜底重念。
+          if (at >= 0) restartFromIndex(at);
+          return;
+        }
+        // R247/R258：按「块」判断。段内分块后 audioAt 是段落下标，同一段的
+        // 前一块已经放完时 audioAt 仍等于 at；必须确认 el 里装的正是暂停的
+        // 那一块（unitAt === unit）才能 play()。暂停时请求还没回来（unitAt 不
+        // 是这一块）——别对着空 src play()，那会 reject 并触发 stopSpeak；请求
+        // 还在飞（unitLoading 是这一块）时，上面已清掉暂停态，job.then 落地后
+        // 会自动开播；只有连请求都丢了才从暂停段兜底重念。
+        if (unit < 0 || speakRef.current.unitAt !== unit || el.ended) {
+          if (speakRef.current.unitLoading !== unit && at >= 0) restartFromIndex(at);
+          return;
+        }
+        const started = el.play();
+        if (started && typeof started.catch === 'function') {
+          started.catch((err) => {
+            setSpeakError(err && err.message ? err.message : '音频播放失败');
+            stopSpeak();
+          });
+        }
+        return;
+      }
+
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      const supported = !!synth && typeof synth.resume === 'function' && synth.paused === true;
+      const expired = Date.now() - stamp >= SPEAK_PAUSE_MAX_MS;
+      if (!supported || expired || at < 0) {
+        // 兜底：从 pausedAt 段重念（不是「从下一段继续」—— 重念会丢掉暂停那段的
+        // 已读部分，这是可接受的代价，换来不丢段下标）。
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
+      try {
+        synth.resume();
+      } catch (err) {
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
+      setPaused(false);
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      // 【裁定 Q10 · H-7】看门狗：resume() 后 SPEAK_RESUME_WATCHDOG_MS 内若引擎
+      // 既没在说也没在排队 → 判定 Chromium 卡死 → 从 pausedAt 段兜底重念。
+      if (resumeWatchdogRef.current) window.clearTimeout(resumeWatchdogRef.current);
+      resumeWatchdogRef.current = window.setTimeout(() => {
+        resumeWatchdogRef.current = 0;
+        const current = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        if (!current) return;
+        let speakingNow = false;
+        let pendingNow = false;
+        try {
+          speakingNow = current.speaking === true;
+          pendingNow = current.pending === true;
+        } catch (err) {
+          return;
+        }
+        if (speakingNow || pendingNow) return;
+        // 卡死：兜底重念。注意这里不能只看 speakRef.current.gen —— gen 在暂停
+        // 期间没有变（这正是 H-11 的要求），所以「是否还在这一轮」用 speaking 判。
+        if (!speaking) return;
+        if (at >= 0) restartFromIndex(at);
+      }, SPEAK_RESUME_WATCHDOG_MS);
+    }, [restartFromIndex, speaking, stopSpeak]);
+
+    /** T4 / T5 的单一入口：暂停·继续按钮。 */
+    const togglePause = React.useCallback(() => {
+      if (paused) resumeSpeak();
+      else pauseSpeak();
+    }, [pauseSpeak, paused, resumeSpeak]);
+
     const changeRate = React.useCallback((next) => {
       const value = Number(next);
       if (!Number.isFinite(value)) return;
       setSpeakRate(value);
       writeSpeakPref('rate', value);
+      // R241 · T13：playing 态走既有 restartAt()，行为不变（重念当前段）。
+      // R241 · T14：paused 态**视为「继续」** —— 从 pausedAt 段重念（用新语速）。
+      // 暂停态下「当前段」= pausedAt；不能走 restartAt()，因为它会读 DOM 里的
+      // is-speaking，而暂停期间我们刻意没有清掉那个类（保持 onend 链）。
+      if (paused) {
+        const at = pausedRef.current.pausedAt;
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
       if (speaking) restartAt();
-    }, [restartAt, speaking]);
-
+    }, [paused, restartAt, restartFromIndex, speaking, stopSpeak]);
     const changeEngine = React.useCallback((next) => {
       const value = engineOf(next);
       if (value === speakEngine) return;
       setSpeakEngine(value);
       writeSpeakPref('engine', value);
       setSpeakError('');
+      setSpeakNote('');
       if (speaking) stopSpeak();
     }, [speakEngine, speaking, stopSpeak]);
+
 
 
     // ---- 选字 → 标注 --------------------------------------------------------
@@ -20529,7 +24662,9 @@ const SEL_EMIT_MS = 120;
       }
       if (!st.dirty || !st.id) return;
       st.dirty = false;
-      const body = String(st.body || '').trim();
+      // R247：输入侧已经 maxLength 拦住；这里是最后一道闸，保证写进 db 的绝不会
+      // 超过它悄悄 slice 的长度，也就不会再出现「界面说存了、刷新后少了半截」。
+      const body = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
       if (body === st.saved) return;
       st.saved = body;
       if (typeof p.onNote === 'function') p.onNote(st.id, body);
@@ -20537,8 +24672,21 @@ const SEL_EMIT_MS = 120;
 
     const scheduleNote = React.useCallback((id, body) => {
       const st = noteSaveRef.current;
-      st.id = String(id);
-      st.body = body;
+      const nextId = String(id);
+      // R247：saved 是「当前这一条批注已经落盘的文字」，绝不能跨批注沿用。id 变了
+      // 先把上一条补存，再把 saved 清空——否则另一条无字标注写同一段文字时，
+      // flushNote 会拿上一条的 saved 判成「已保存过」而静默丢掉。
+      if (st.id !== nextId) {
+        if (st.dirty) flushNote();
+        st.saved = '';
+        st.dirty = false;
+        if (st.timer) {
+          window.clearTimeout(st.timer);
+          st.timer = 0;
+        }
+      }
+      st.id = nextId;
+      st.body = String(body == null ? '' : body).slice(0, READ_NOTE_MAX);
       st.dirty = true;
       if (st.timer) window.clearTimeout(st.timer);
       st.timer = window.setTimeout(() => {
@@ -20567,7 +24715,7 @@ const SEL_EMIT_MS = 120;
         window.clearTimeout(st.timer);
         st.timer = 0;
       }
-      const body = String(st.body || '').trim();
+      const body = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
       if (st.id) {
         if (body === st.saved) return;
         st.saved = body;
@@ -20599,7 +24747,7 @@ const SEL_EMIT_MS = 120;
           if (created && created.id != null) {
             st.id = String(created.id);
             // 建行期间又打的字：现在有 id 了，补一次真正的写入。
-            const latest = String(st.body || '').trim();
+            const latest = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
             if (latest && latest !== st.saved) {
               st.saved = latest;
               if (typeof p.onNote === 'function') p.onNote(st.id, latest);
@@ -20623,7 +24771,7 @@ const SEL_EMIT_MS = 120;
 
     const scheduleComposer = React.useCallback((body) => {
       const st = composerSaveRef.current;
-      st.body = body;
+      st.body = String(body == null ? '' : body).slice(0, READ_NOTE_MAX);
       if (st.timer) window.clearTimeout(st.timer);
       st.timer = window.setTimeout(() => {
         st.timer = 0;
@@ -21205,10 +25353,15 @@ const SEL_EMIT_MS = 120;
         const key = row && row.id != null ? String(row.id) : '';
         const el = key ? marksRef.current[key] : null;
         if (!el) continue;
-        const at = step > 0 ? Math.floor(el.offsetLeft / step) : 0;
+        // R247：对开时 page 只停在一张纸的起点（偶页号）。章若从右页（奇数页）起头，
+        // 目录的 scrollToPage 会落回同一跨的左页——starts.page 必须按同一个 snap
+        // 规则对齐后再参与比较，否则跳转落点、目录高亮和 chapterAtPage /
+        // onChapterChange 各说各话（点目录后仍高亮前一章）。
+        const rawAt = step > 0 ? Math.floor(el.offsetLeft / step) : 0;
+        const at = snap(rawAt);
         starts.push({
           id: key,
-          page: Math.max(0, Math.min(at, total - 1)),
+          page: at,
           // 一章的左边界（px）：翻页时纸上那份副本要用它把 scrollLeft
           // 换算成「副本里的偏移」——读一次量好，翻页就不用再碰 DOM。
           left: el.offsetLeft || 0,
@@ -21449,13 +25602,17 @@ const SEL_EMIT_MS = 120;
       // 点在标注、工具条或批注面板上时，这一下是给它们的，不是翻页的。
       // 记下来在 pointerup 里用：一次点击会先 pointerup 再 click，如果 up 里
       // 就翻了页，等 click 打开批注时书已经跳到下一页了。
-      const onSomething = !!(node && typeof node.closest === 'function'
-        && node.closest('.nw-mark[data-mark], .nw-mark-bar, .nw-mark-pop, .nw-mark-side, .nw-read-gutter'));
+      // R247：拆开「标注本体」与「工具条 / 弹层 / 页边签 / 按钮」——双击已有标注上
+      // 的词同样要能选词标批注（onMark），但点在面板或按钮上时（onChrome）不能
+      // 拿纸上残留的旧选区重新把工具条叫出来，也不该拖动翻页。
+      const onMark = !!(node && typeof node.closest === 'function'
+        && node.closest('.nw-mark[data-mark]'));
       // 指针监听挂在整个舞台上（纸边、栏间空档也能起手拖），所以一切按钮
       // 和输入框都得先摘出去，否则点工具条/便签会连带翻一页。
       const onChrome = !!(node && typeof node.closest === 'function'
-        && node.closest('button, a, input, textarea, select'));
-      pointerRef.current = { x: ev.clientX, y: ev.clientY, onSomething: onSomething || onChrome };
+        && node.closest('.nw-mark-bar, .nw-mark-pop, .nw-mark-side, .nw-read-gutter, button, a, input, textarea, select'));
+      const onSomething = onMark || onChrome;
+      pointerRef.current = { x: ev.clientX, y: ev.clientY, onSomething: onSomething, onChrome: onChrome };
       dragRef.current = null;
       if (onSomething || onChrome) return;
       if (ev.pointerType === 'touch' || ev.button !== 0) return;
@@ -21595,12 +25752,29 @@ const SEL_EMIT_MS = 120;
         }
         return;
       }
+      // R247：点在工具条、弹层、页边签或按钮上的这一下只归它们。纸上可能还留着
+      // 上一次选区的非折叠范围，这里不能拿旧选区重新把工具条叫出来。
+      if (down.onChrome) return;
+      // R247：没动不等于没有选区——双击选词、三击选段都不产生位移，选区却已经
+      // 在纸上了。只要选区两端仍落在这本书的正文段落里（readSelection 能给出
+      // 区间），同样亮出标注工具条；有选区的这一下不算翻页（沿用旧行为）。
+      // 空白处点击时选区是折叠的，仍走下面的清除 + 翻页，互不干扰。
+      const s0 = typeof window.getSelection === 'function' ? window.getSelection() : null;
+      if (s0 && String(s0.toString() || '').length > 0) {
+        const hit = readSelection();
+        if (hit) {
+          if (composer) {
+            setComposer(null);
+            setComposerNote('');
+          }
+          setSel(hit);
+        }
+        return;
+      }
       // 没动 = 一次点击。点在标注、工具条或批注面板上时这一下是给它们的，
       // 不是翻页的：一次点击会先 pointerup 再 click，若在 up 里就翻了页，
       // 等 click 打开批注时书已经跳到下一页了。
       if (down.onSomething) return;
-      const s0 = typeof window.getSelection === 'function' ? window.getSelection() : null;
-      if (s0 && String(s0.toString() || '').length > 0) return;
       // 便签还开着时点正文这一下已经在 pointerdown 里收起（并保存）了，不再翻页。
       setSel(null);
       const flow = flowRef.current;
@@ -22008,29 +26182,21 @@ const SEL_EMIT_MS = 120;
         ),
     );
 
-    // R156: 一张纸只有两面。正面印离开的那页，背面印翻到的那页；每面都是
-    // 一份整页副本 + 一道贴在折线上的渐变，浏览器负责 3D 旋转与背面裁剪。
-    const renderLeafFace = (face, folio, key, copyRef, shadeRef, faceRef) => h(
+    // R245：纸面仍是一整张刚体的纸——一面印离开的那页（正面），一面印翻到
+    // 的那页（背面）。分条带会在纸面留下竖缝，已撤回；弯曲感由折痕明暗、
+    // 卷边与高光来画。
+    const renderLeafFace = (which, folio, copyRef) => h(
       'div',
-      { className: 'nw-read-face', 'data-face': face, key: key, ref: (el) => { faceRef.current = el; } },
-      h('div', {
-        className: 'nw-read-copy',
-        ref: (el) => { copyRef.current = el; },
-        style: flowStyle,
-      }, mirrorTailed),
-      h('span', {
-        className: 'nw-read-shade',
-        ref: (el) => { shadeRef.current = el; },
-        'aria-hidden': 'true',
-      }),
-      // R160：自由边的卷边（三层条带，见 CSS）。放在页脚之前，让页码压在
-      // 卷边上面——页码永远要看得清，纸的边可以是软的。
-      h('div', { className: 'nw-read-roll', 'data-roll': face, 'aria-hidden': 'true' },
+      { className: 'nw-read-face', 'data-face': which, key: which },
+      h('div', { className: 'nw-read-copy', ref: copyRef, style: flowStyle }, mirrorTailed),
+      h('span', { className: 'nw-read-shade', 'aria-hidden': 'true' }),
+      h('i', { className: 'nw-read-sheen', 'aria-hidden': 'true' }),
+      h('div', { className: 'nw-read-roll', 'data-roll': which, 'aria-hidden': 'true' },
         h('i', { 'data-seg': '1', key: 's1' }),
         h('i', { 'data-seg': '2', key: 's2' }),
         h('i', { 'data-seg': '3', key: 's3' })),
-      faceFoot(face + '-foot', folio),
-      faceHead(face + '-head', folio),
+      faceFoot(which + '-foot', folio),
+      faceHead(which + '-head', folio),
     );
 
     // —— 眉题与页脚 ---------------------------------------------------------
@@ -22191,6 +26357,20 @@ const SEL_EMIT_MS = 120;
               // 不调 closeMark()：那会顺手把刚刚点亮的标注也熄灭，而编辑框还开着，
               // 亮着才对得上「我在改这一条」。
               const at = picked;
+              // R247：这条标注还没有字。noteSaveRef 里若还留着上一条批注的
+              // saved（刚才改成 X 的那条），写同样的 X 会被 flushNote 的
+              // 「body === saved」当成已存过而不落盘。进「写批注」时按当前 mark
+              // 重置 id/body/saved/dirty，先补存上一条没落库的字。
+              flushNote();
+              const st = noteSaveRef.current;
+              if (st.timer) {
+                window.clearTimeout(st.timer);
+                st.timer = 0;
+              }
+              st.id = String(at.mark.id);
+              st.body = String(at.mark.note || '');
+              st.saved = String(at.mark.note || '').trim();
+              st.dirty = false;
               setPicked(null);
               setNoteDraft(String(at.mark.note || ''));
               setEditing({ mark: at.mark, x: at.x, y: at.y });
@@ -22214,11 +26394,14 @@ const SEL_EMIT_MS = 120;
           className: 'nw-mark-pop-note',
           value: noteDraft,
           rows: 1,
+          maxLength: READ_NOTE_MAX,
           'aria-label': NW.t('批注'),
           autoFocus: true,
           // R53g：没有保存键。打字即存（700ms 合并一次），收起时补最后一次。
           onChange: (ev) => {
-            const body = ev.target.value;
+            // R247：超过 400 字的那部分 db 不会收（slice(0,400)）——在输入这一层
+            // 就截住，界面上的字始终与能存下去的一致，不静默丢后半截。
+            const body = String(ev.target.value || '').slice(0, READ_NOTE_MAX);
             setNoteDraft(body);
             scheduleNote(editing.mark.id, body);
           },
@@ -22232,6 +26415,12 @@ const SEL_EMIT_MS = 120;
             }
           },
         }),
+        // R247：字数计数；到上限变红，并明说再打字也放不进去——不静默截断。
+        h('div', {
+          className: 'nw-mark-pop-count',
+          'data-over': noteDraft.length >= READ_NOTE_MAX ? '1' : '0',
+          'aria-live': 'polite',
+        }, noteDraft.length + '/' + READ_NOTE_MAX + (noteDraft.length >= READ_NOTE_MAX ? ' · ' + NW.t('已达 400 字上限') : '')),
         h(
           'div',
           { className: 'nw-mark-pop-acts' },
@@ -22273,10 +26462,11 @@ const SEL_EMIT_MS = 120;
           className: 'nw-mark-pop-note',
           value: composerNote,
           rows: 1,
+          maxLength: READ_NOTE_MAX,
           'aria-label': NW.t('批注'),
           autoFocus: true,
           onChange: (ev) => {
-            const body = ev.target.value;
+            const body = String(ev.target.value || '').slice(0, READ_NOTE_MAX);
             setComposerNote(body);
             const st = composerSaveRef.current;
             st.draft = {
@@ -22297,6 +26487,11 @@ const SEL_EMIT_MS = 120;
             }
           },
         }),
+        h('div', {
+          className: 'nw-mark-pop-count',
+          'data-over': composerNote.length >= READ_NOTE_MAX ? '1' : '0',
+          'aria-live': 'polite',
+        }, composerNote.length + '/' + READ_NOTE_MAX + (composerNote.length >= READ_NOTE_MAX ? ' · ' + NW.t('已达 400 字上限') : '')),
       )
       : null;
 
@@ -22317,6 +26512,7 @@ const SEL_EMIT_MS = 120;
     return h(
       'div',
       {
+        ref: readBoxRef,
         className: 'nw-read nw-surface',
         'data-theme': themeKey,
         'data-read': '1',
@@ -22570,6 +26766,72 @@ const SEL_EMIT_MS = 120;
         h(
           'div',
           { className: 'nw-read-speakbar' },
+          // R241 · F3 · 朗读播放控制组（契约 §5.6）。
+          // 并入既有 .nw-read-speakbar（inline-flex，gap:2px），**不新增顶栏 /
+          // 底栏 / 新容器类**。idle 时整组不渲染（speaking || paused）。
+          // 顺序：从头读 / 上一段 / 暂停·继续 / 下一段 /（既有喇叭）/（既有小三角）。
+          // 按钮一律既有 .nw-read-bar-btn + data-narrow="1"（22px 宽）。
+          // 【硬约束】前进 / 后退**永不 disabled** —— 越界行为已定义（上一段在
+          // 第一段时重念第 0 段；下一段在末段时停止）。因此不触碰既有
+          // `.nw-read-bar-btn:disabled` 规则，也不需要新增 CSS。
+          speaking || paused
+            ? [
+                h(
+                  'button',
+                  {
+                    key: 'restart',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('从头读'),
+                    title: NW.t('从头读'),
+                    onClick: speakFromStart,
+                  },
+                  NW.icon('refresh', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'prev',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('上一段'),
+                    title: NW.t('上一段'),
+                    onClick: speakPrev,
+                  },
+                  NW.icon('chevleft', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'pause',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'data-on': paused ? '1' : '0',
+                    'aria-pressed': paused ? 'true' : 'false',
+                    'aria-label': paused ? NW.t('继续朗读') : NW.t('暂停朗读'),
+                    title: paused ? NW.t('继续朗读') : NW.t('暂停朗读'),
+                    onClick: togglePause,
+                  },
+                  NW.icon(paused ? 'play' : 'pause', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'next',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('下一段'),
+                    title: NW.t('下一段'),
+                    onClick: speakNext,
+                  },
+                  NW.icon('chevright', { size: 14 }),
+                ),
+              ]
+            : null,
           h(
             'button',
             {
@@ -22604,10 +26866,10 @@ const SEL_EMIT_MS = 120;
                   { className: 'nw-read-speakmenu-row' },
                   h('span', { className: 'nw-read-speakmenu-label' }, NW.t('引擎')),
                   [
-                    ['system', NW.t('系统')],
-                    ['edge', NW.t('微软')],
                     ['baidu', NW.t('百度')],
+                    ['edge', NW.t('微软神经')],
                     ['api', NW.t('自定义')],
+                    ['system', NW.t('系统')],
                   ].map(([value, label]) =>
                     h(
                       'button',
@@ -22675,6 +26937,9 @@ const SEL_EMIT_MS = 120;
                     ),
                 speakError
                   ? h('div', { className: 'nw-read-speakmenu-note nw-read-speakmenu-error' }, speakError)
+                  : null,
+                speakNote
+                  ? h('div', { className: 'nw-read-speakmenu-note nw-read-speakmenu-hint' }, speakNote)
                   : null,
               )
             : null,
@@ -22781,12 +27046,11 @@ const SEL_EMIT_MS = 120;
           h(
             'i',
             { className: 'nw-read-leaf', ref: leafRef },
-            // R156: 一张纸，两面。正面印离开的那页，背面印翻到的那页；
-            // 弧度不再由几何产生，而是每面一道贴在折线上的渐变。
+            // 一张纸，两面：正面印旧页、背面印新页；几何与姿态在 poseFlip 里。
             mirrorBody
               ? [
-                renderLeafFace('front', frontFolio, 'front', frontCopyRef, frontShadeRef, frontFaceRef),
-                renderLeafFace('back', backFolio, 'back', backCopyRef, backShadeRef, backFaceRef),
+                renderLeafFace('front', frontFolio, frontCopyRef),
+                renderLeafFace('back', backFolio, backCopyRef),
               ]
               : null,
           ),
@@ -22975,9 +27239,9 @@ const SEL_EMIT_MS = 120;
             )
           : NW.h(
               'span',
-              { className: 'nw-folio-count' },
-              NW.h('span', { className: 'nw-folio-k' }, '稿'),
+              { className: 'nw-folio-count' + (count ? '' : ' is-zero') },
               NW.h('strong', null, String(count)),
+              NW.h('span', { className: 'nw-folio-k' }, '稿'),
             ),
       ),
     );
@@ -23086,6 +27350,11 @@ const SEL_EMIT_MS = 120;
               NW.h('strong', null, label),
               isFinal ? seal('is-word') : null,
               index === 0 ? NW.h('span', { className: 'nw-folio-badge' }, '最新') : null,
+              // R241 · F2：版本行分数徽标。`score` 缺失 → **不渲染徽标**
+              // （不是「0 分」——没打过分和打了 0 分是两件事）。
+              row.score && row.score.total != null
+                ? NW.h('span', { className: 'nw-score-badge' }, String(row.score.total) + NW.t(' 分'))
+                : null,
             ),
             NW.h(
               'span',
@@ -23128,6 +27397,20 @@ const SEL_EMIT_MS = 120;
               },
               '恢复',
             ),
+            // R241 · F2：「AI 打分」入口（版本行）。既有四个按钮行为不变。
+            // 版本不存在 → 按钮不渲染（id 为空）。`p.onScore` 由 App 接线；
+            // 没接线时走既有「可点但说明原因」约定，不静默 disabled。
+            id && p.onScore
+              ? NW.h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-folio-act',
+                    onClick: () => p.onScore(row),
+                  },
+                  row.score ? NW.t('重新打分') : NW.t('AI 打分'),
+                )
+              : null,
             NW.h(
               'button',
               {
@@ -23240,6 +27523,14 @@ const SEL_EMIT_MS = 120;
                 'div',
                 { className: 'nw-folio-empty' },
                 NW.h('p', null, '还没有完稿版本。'),
+                // R62: with no versions the drawer used to be two thirds empty
+                // and one line of text. This is the one place that can explain
+                // what 完稿 is for, so it says it here instead of leaving a void.
+                NW.h(
+                  'p',
+                  { className: 'nw-folio-empty-hint' },
+                  '写一句「这一稿改了什么」，点上面的「完稿」，就把此刻的正文存成一份可以回看、恢复、并排比对的版本。',
+                ),
               ),
         ),
         NW.h(
@@ -23334,8 +27625,30 @@ const SEL_EMIT_MS = 120;
             { type: 'button', className: 'nw-folio-act', onClick: () => p.onRestore(row) },
             '恢复此稿',
           ),
+          // R241 · F2：「AI 打分」入口（预览操作区）。
+          p.onScore
+            ? NW.h(
+                'button',
+                { type: 'button', className: 'nw-folio-act', onClick: () => p.onScore(row) },
+                row.score ? NW.t('重新打分') : NW.t('AI 打分'),
+              )
+            : null,
         ),
       ),
+      // R241 · F2：打分面板（展开时才渲染；`scoreOpen` 由 App 控制）。
+      p.scoreOpen
+        ? NW.h(
+            'div',
+            { className: 'nw-folio-readscore' },
+            NW.h(NW.FolioScorePanel, {
+              versionId: String(row.id),
+              chapterTitle: p.chapterTitle || '',
+              novelTitle: p.novelTitle || '',
+              provider: p.scoreProvider || '',
+              model: p.scoreModel || '',
+            }),
+          )
+        : null,
       NW.h(
         'div',
         { className: 'nw-folio-readscroll' },
@@ -23784,6 +28097,308 @@ const SEL_EMIT_MS = 120;
     );
   };
 
+  // ------------------------------------------------------- AI 打分（R241）---
+  //
+  // F2：给**选定版本**的章节稿打分。分数跟着版本走（【裁定 Q-05】），明文元数据，
+  // 与加密的 `content` 并存；版本被删则分数同删。
+  //
+  // 【硬约束】分数必须来自真实模型调用。这里没有任何本地启发式 / 字数统计 /
+  // 关键词规则兜底 —— 模型失败就是失败，渲染错误态，绝不伪造一个分数。
+  //
+  // 流程：`NW.db.getVersion(id)` 解密正文 → `NW.ai.scoreSafe(...)` → 宿主
+  // `score` 路由 → `NW.db.setVersionScore(id, score)` 落盘 → 展示。
+  NW.FolioScorePanel = function FolioScorePanel(props) {
+    const p = props || {};
+    const versionId = p.versionId == null ? '' : String(p.versionId);
+    const [state, setState] = useState('idle'); // idle | loading | done | error
+    const [error, setError] = useState('');
+    // R243：标题行说人话，原始英文错误收进这行小字（可折叠），不再当标题。
+    const [errorDetail, setErrorDetail] = useState('');
+    const [score, setScore] = useState(null);
+    const [progress, setProgress] = useState('');
+    const [saved, setSaved] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const abortRef = useRef(null);
+
+    // 读取已落盘的分数（刷新 / 换版本时都要重新读）。
+    useEffect(() => {
+      let alive = true;
+      setState('idle');
+      setError('');
+      setScore(null);
+      setSaved(false);
+      setSaveError('');
+      if (!versionId) return undefined;
+      (async () => {
+        try {
+          const version = await NW.db.getVersion(versionId);
+          if (!alive) return;
+          if (!version) {
+            setState('error');
+            setError(NW.t('这一稿已经不在了'));
+            return;
+          }
+          if (version.locked === true) {
+            setState('error');
+            setError(NW.t('这一稿已加密且当前处于锁定状态，请先解锁'));
+            return;
+          }
+          if (version.score) {
+            setScore(version.score);
+            setState('done');
+          }
+        } catch (err) {
+          if (!alive) return;
+          setState('error');
+          setError(String((err && err.message) || err || '读取失败'));
+        }
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [versionId]);
+
+    // 卸载 / 换版本时取消在飞的请求（abort → code:'aborted'）。
+    useEffect(
+      () => () => {
+        if (abortRef.current) {
+          try { abortRef.current.abort(); } catch (err) { /* 已经结束了 */ }
+          abortRef.current = null;
+        }
+      },
+      [],
+    );
+
+    const run = async () => {
+      if (!versionId || state === 'loading') return;
+      setState('loading');
+      setError('');
+      setErrorDetail('');
+      setSaveError('');
+      setSaved(false);
+      setProgress(NW.t('正在读取正文…'));
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      abortRef.current = controller;
+      try {
+        const version = await NW.db.getVersion(versionId);
+        if (!version) throw new Error(NW.t('这一稿已经不在了'));
+        // 【硬约束】锁屏态禁止调用 NW.ai.score（契约 §2.8 客户端前置守卫）。
+        if (version.locked === true) throw new Error(NW.t('这一稿已加密且当前处于锁定状态，请先解锁'));
+        const text = String(version.content || '');
+        if (!text.trim()) throw new Error(NW.t('这一稿没有正文可以打分'));
+        setProgress(NW.t('正在打分…'));
+        const data = await NW.ai.scoreSafe({
+          text,
+          chapterTitle: p.chapterTitle || '',
+          novelTitle: p.novelTitle || '',
+          provider: p.provider || undefined,
+          model: p.model || undefined,
+          signal: controller ? controller.signal : undefined,
+          onRetry: (candidate) => {
+            setProgress(NW.t('正在改用') + ' ' + (candidate && candidate.label ? candidate.label : '') + ' ' + NW.t('重试…'));
+          },
+        });
+        // 落盘：覆盖写（同一 versionId 反复打分只保留最后一次）；scoredAt 由
+        // **客户端** stamp（宿主不返回时间戳，避免两端时钟不一致）。
+        const record = Object.assign({}, data.score, {
+          model: data.model,
+          focus: data.focus,
+          scoredChars: data.scoredChars,
+          truncated: data.truncated,
+          scoredAt: Date.now(),
+        });
+        try {
+          await NW.db.setVersionScore(versionId, record);
+          setSaved(true);
+        } catch (saveErr) {
+          // 分数算出来了但没存下：要说清楚，不能让用户以为已经存好。
+          setSaveError(NW.t('评分已算出，但没能存下来：') + String((saveErr && saveErr.message) || saveErr || ''));
+        }
+        setScore(record);
+        setState('done');
+      } catch (err) {
+        const message = NW.ai && typeof NW.ai.scoreErrorText === 'function'
+          ? NW.ai.scoreErrorText(err)
+          : String((err && err.message) || err || '打分失败');
+        const detail = NW.ai && typeof NW.ai.scoreErrorDetail === 'function'
+          ? NW.ai.scoreErrorDetail(err)
+          : '';
+        setError(message);
+        setErrorDetail(detail || '');
+        setState('error');
+      } finally {
+        abortRef.current = null;
+        setProgress('');
+      }
+    };
+
+    const cancel = () => {
+      if (abortRef.current) {
+        try { abortRef.current.abort(); } catch (err) { /* 已经结束了 */ }
+        abortRef.current = null;
+      }
+    };
+
+    if (!versionId) return null;
+
+    const dimensions = score && Array.isArray(score.dimensions) ? score.dimensions : [];
+    const suggestions = score && Array.isArray(score.suggestions) ? score.suggestions : [];
+    const labelOf = (key) => {
+      for (let i = 0; i < dimensions.length; i += 1) {
+        if (dimensions[i] && dimensions[i].key === key) return dimensions[i].label || key;
+      }
+      return '';
+    };
+
+    return NW.h(
+      'section',
+      { className: 'nw-score', 'aria-label': NW.t('AI 打分') },
+      NW.h(
+        'div',
+        { className: 'nw-score-head' },
+        NW.h('span', { className: 'nw-score-kicker' }, NW.t('AI 打分')),
+        NW.h(
+          'div',
+          { className: 'nw-score-acts' },
+          state === 'loading'
+            ? NW.h(
+                'button',
+                { type: 'button', className: 'nw-folio-act', onClick: cancel },
+                NW.t('取消'),
+              )
+            : NW.h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-folio-act',
+                  onClick: run,
+                  // 锁屏态：走既有「可点但说明原因」约定，禁止静默 disabled。
+                  'data-blocked': p.locked ? '1' : undefined,
+                  'aria-disabled': p.locked ? 'true' : undefined,
+                  title: p.locked ? NW.t('这一稿已加密且当前处于锁定状态，请先解锁') : undefined,
+                },
+                score ? NW.t('重新打分') : NW.t('AI 打分'),
+              ),
+        ),
+      ),
+      state === 'loading'
+        ? NW.h('div', { className: 'nw-score-state' }, NW.ui.spinner(progress || NW.t('正在打分…')))
+        : null,
+      state === 'error' && error
+        ? NW.h(
+            'div',
+            { className: 'nw-score-state is-error' },
+            NW.h('div', null, error),
+            errorDetail
+              ? NW.h(
+                  'details',
+                  { className: 'nw-score-detail' },
+                  NW.h('summary', null, NW.t('技术详情')),
+                  NW.h('code', null, errorDetail),
+                )
+              : null,
+          )
+        : null,
+      saveError ? NW.h('div', { className: 'nw-score-state is-error' }, saveError) : null,
+      score && state === 'done'
+        ? NW.h(
+            'div',
+            { className: 'nw-score-body' },
+            // 截断提示条（truncated === false → 不渲染）。
+            score.truncated === true
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-truncated' },
+                  NW.t('正文较长，只评了前 ') + String(score.scoredChars || 0) + NW.t(' 字'),
+                )
+              : null,
+            NW.h(
+              'div',
+              { className: 'nw-score-total' },
+              NW.h('strong', null, String(score.total == null ? '' : score.total)),
+              NW.h('span', null, NW.t('分')),
+            ),
+            NW.h(
+              'ul',
+              { className: 'nw-score-dims' },
+              dimensions.map((dim, index) =>
+                NW.h(
+                  'li',
+                  { key: (dim && dim.key) || String(index), className: 'nw-score-dim' },
+                  NW.h(
+                    'div',
+                    { className: 'nw-score-dimhead' },
+                    NW.h('span', { className: 'nw-score-dimname' }, String((dim && dim.label) || '')),
+                    NW.h(
+                      'span',
+                      { className: 'nw-score-dimnum' },
+                      String((dim && dim.score) != null ? dim.score : '') +
+                        ' / ' +
+                        String((dim && dim.max) != null ? dim.max : 100),
+                    ),
+                    dim && dim.weight != null
+                      ? NW.h('span', { className: 'nw-score-dimweight' }, NW.t('权重 ') + String(dim.weight) + '%')
+                      : null,
+                  ),
+                  NW.h(
+                    'div',
+                    { className: 'nw-score-bar', 'aria-hidden': 'true' },
+                    NW.h('i', {
+                      style: {
+                        width:
+                          Math.max(
+                            0,
+                            Math.min(100, numOf(dim && dim.score, 0) / Math.max(1, numOf(dim && dim.max, 100)) * 100),
+                          ) + '%',
+                      },
+                    }),
+                  ),
+                  dim && dim.comment ? NW.h('p', { className: 'nw-score-comment' }, String(dim.comment)) : null,
+                ),
+              ),
+            ),
+            score.summary
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-summary' },
+                  NW.h('span', { className: 'nw-score-subhead' }, NW.t('总评')),
+                  NW.h('p', null, String(score.summary)),
+                )
+              : null,
+            suggestions.length
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-suggest' },
+                  NW.h('span', { className: 'nw-score-subhead' }, NW.t('改进建议')),
+                  NW.h(
+                    'ol',
+                    null,
+                    suggestions.map((row, index) =>
+                      NW.h(
+                        'li',
+                        { key: String(index) },
+                        // dimension 为 '' → 不显示归属标签。
+                        row && row.dimension ? NW.h('span', { className: 'nw-score-tag' }, labelOf(row.dimension) || String(row.dimension)) : null,
+                        NW.h('span', null, String((row && row.text) || '')),
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+            NW.h(
+              'div',
+              { className: 'nw-score-foot' },
+              NW.h('span', null, NW.t('由 ') + String(score.model || '') + NW.t(' 打分')),
+              score.scoredAt ? NW.h('span', null, NW.t('打分于 ') + dateText(score.scoredAt)) : null,
+              score.focus && score.focus.length
+                ? NW.h('span', null, NW.t('本次侧重：') + score.focus.map(labelOf).filter(Boolean).join('、'))
+                : null,
+            ),
+          )
+        : null,
+    );
+  };
+
   NW.CSS_PARTS.push(`
 /* ======================================================== 完稿版本 ======== */
 /* The folio tab is clipped to the top-right corner of the paper. At rest it is
@@ -23797,9 +28412,9 @@ const SEL_EMIT_MS = 120;
   right:12px;
   z-index:var(--nw-z-float,10);
   display:flex;align-items:center;gap:2px;
-  font-family:var(--nw-ui-font,inherit);font-size:11px;
+  font-family:var(--nw-ui-font,inherit);font-size:var(--nw-fs-2xs);
   user-select:none;
-  transition:opacity .12s ease,transform .12s ease,visibility .12s;
+  transition:opacity var(--nw-dur) ease,transform var(--nw-dur) ease,visibility var(--nw-dur);
 }
 /* 查找替换的浮条占着同一角。它一出现，稿签就让位——findbar 是临时的
    操作面板，不该同时和一枚常驻按钮抢注意力。 */
@@ -23810,8 +28425,8 @@ const SEL_EMIT_MS = 120;
   display:inline-flex;align-items:center;gap:4px;height:27px;
   max-width:84px;opacity:1;overflow:hidden;padding:0 9px;
   border:1px solid color-mix(in srgb,var(--nw-brand) 18%,transparent);
-  border-radius:13px;background:color-mix(in srgb,var(--nw-brand) 4%,transparent);color:var(--nw-brand);
-  font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;
+  border-radius:var(--nw-r-pill);background:color-mix(in srgb,var(--nw-brand) 4%,transparent);color:var(--nw-brand);
+  font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;white-space:nowrap;
   transition:max-width .18s var(--nw-ease,ease),opacity .16s ease,padding .18s ease,
     background .16s ease,border-color .16s ease;
 }
@@ -23823,8 +28438,8 @@ const SEL_EMIT_MS = 120;
 .nw-folio-capture:disabled{opacity:.45;cursor:default;}
 .nw-folio-open{
   display:inline-flex;align-items:center;gap:4px;height:27px;padding:0 9px;
-  font-size:11.5px;
-  border:1px solid var(--nw-line-soft);border-radius:13.5px;
+  font-size:var(--nw-fs-2xs);
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-pill);
   background:color-mix(in srgb,var(--nw-panel) 82%,transparent);
   color:var(--nw-fg-soft);font:inherit;cursor:pointer;
   box-shadow:var(--nw-shadow-1);
@@ -23834,7 +28449,13 @@ const SEL_EMIT_MS = 120;
   border-color:color-mix(in srgb,var(--nw-brand) 30%,var(--nw-line-soft));
   color:var(--nw-fg);
 }
-.nw-folio-k{letter-spacing:.08em;opacity:.75;}
+/* 「稿3」 had no gap at all, so at 11px it read as one squashed word — and with
+   zero drafts it read 「稿0」, which looks like a typo rather than a count.
+   Baseline-aligned digits plus 3px of air, and the count now leads: 「0 稿」. */
+.nw-folio-count{display:inline-flex;align-items:baseline;gap:3px;font-variant-numeric:tabular-nums;}
+.nw-folio-count strong{font-weight:600;}
+.nw-folio-count.is-zero{color:var(--nw-soft);}
+.nw-folio-k{letter-spacing:.04em;opacity:.75;}
 .nw-folio-open strong{font-weight:600;font-variant-numeric:tabular-nums;color:var(--nw-fg);}
 .nw-folio.has-final .nw-folio-open{
   border-color:color-mix(in srgb,var(--nw-brand) 34%,var(--nw-line-soft));
@@ -23852,12 +28473,12 @@ const SEL_EMIT_MS = 120;
 .nw-folio-seal{
   display:inline-flex;align-items:center;justify-content:center;
   width:18px;height:18px;border:1.4px solid color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
-  border-radius:3px;color:color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
-  font-family:Georgia,"Songti SC",serif;font-size:10px;line-height:1;
+  border-radius:var(--nw-r-hair);color:color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
+  font-family:Georgia,"Songti SC",serif;font-size:var(--nw-fs-2xs);line-height:1;
   transform:rotate(-5deg);flex:0 0 auto;
 }
 .nw-folio-seal.is-mini{width:15px;height:15px;font-size:8px;border-width:1.1px;}
-.nw-folio-seal.is-word{width:20px;height:20px;font-size:11px;margin:0 2px;}
+.nw-folio-seal.is-word{width:20px;height:20px;font-size:var(--nw-fs-2xs);margin:0 2px;}
 
 .nw-main.has-folio .nw-bench{
   /* The drawer is a slip of paper laid beside the manuscript, not a pane of
@@ -23881,21 +28502,22 @@ const SEL_EMIT_MS = 120;
 .nw-folio-drawer{
   position:absolute;top:0;right:0;bottom:0;z-index:calc(var(--nw-z-panel,20) + 1);
   display:flex;flex-direction:column;width:376px;max-width:94%;min-height:0;
-  background:
-    linear-gradient(180deg,color-mix(in srgb,var(--nw-brand) 4%,transparent),transparent 200px),
-    color-mix(in srgb,var(--nw-panel) 94%,var(--nw-brand));
-  border-left:1px solid color-mix(in srgb,var(--nw-fg) 12%,var(--nw-line-soft));
-  box-shadow:-30px 0 70px color-mix(in srgb,var(--nw-fg) 17%,transparent),
-             -1px 0 0 color-mix(in srgb,var(--nw-fg) 6%,transparent);
+  /* R62: this was a warm brand wash fading over the panel — on the cream theme
+     the whole drawer went pink and read as a different product bolted onto the
+     page. A drawer attached to the manuscript should be the same material as
+     the column it covers: one flat panel colour, one hairline, one shadow. */
+  background:var(--nw-panel);
+  border-left:1px solid var(--nw-line);
+  box-shadow:-24px 0 56px color-mix(in srgb,var(--nw-fg) 14%,transparent);
   animation:nw-folio-in .24s var(--nw-ease,ease);
 }
 .nw-folio-head{
   display:flex;align-items:flex-start;gap:10px;
-  padding:18px 16px 10px;
+  padding:16px 16px 10px;
 }
 .nw-folio-headtext{min-width:0;flex:1 1 auto;}
 .nw-folio-kicker{
-  display:block;font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  display:block;font-size:var(--nw-fs-2xs);letter-spacing:.08em;
   color:var(--nw-fg-soft);margin-bottom:3px;
 }
 .nw-folio-head h3{
@@ -23904,51 +28526,53 @@ const SEL_EMIT_MS = 120;
 }
 .nw-folio-close{
   display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;
-  flex:0 0 auto;border:1px solid transparent;border-radius:8px;
+  flex:0 0 auto;border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:var(--nw-fg-soft);cursor:pointer;
 }
 .nw-folio-close:hover{background:var(--nw-sunken);color:var(--nw-fg);}
 .nw-folio-summary{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:0 16px 12px;font-size:11px;color:var(--nw-fg-soft);
+  padding:0 16px 12px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);
 }
 .nw-folio-finalnow{display:inline-flex;align-items:center;gap:4px;color:var(--nw-fg);}
 .nw-folio-muted{opacity:.72;}
 
+/* Solid hairline card. The dashed border said "drop something here", but this
+   is a small form: one label, one field, one checkbox, one button. */
 .nw-folio-savecard{
-  margin:0 14px 10px;padding:11px 12px 10px;
-  border:1px dashed color-mix(in srgb,var(--nw-brand) 28%,var(--nw-line-soft));
-  border-radius:11px;
-  background:color-mix(in srgb,var(--nw-brand) 3.5%,var(--nw-bg));
+  margin:0 14px 12px;padding:11px 12px 11px;
+  border:1px solid var(--nw-line);
+  border-radius:var(--nw-r-card);
+  background:var(--nw-bg);
 }
-.nw-folio-savelabel{display:block;font-size:11px;color:var(--nw-fg-soft);margin-bottom:6px;}
+.nw-folio-savelabel{display:block;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);margin-bottom:6px;}
 .nw-folio-noteinput{
   width:100%;box-sizing:border-box;height:29px;padding:0 9px;
-  border:1px solid var(--nw-line-soft);border-radius:7px;
-  background:var(--nw-bg);color:var(--nw-fg);font:inherit;font-size:12px;outline:none;
+  border:1px solid var(--nw-line);border-radius:var(--nw-r-control);
+  background:var(--nw-panel);color:var(--nw-fg);font:inherit;font-size:12px;outline:none;
 }
 .nw-folio-noteinput::placeholder{color:var(--nw-fg-soft);opacity:.6;}
 .nw-folio-noteinput:focus{border-color:color-mix(in srgb,var(--nw-brand) 45%,var(--nw-line-soft));box-shadow:var(--nw-ring-soft);}
 .nw-folio-saverow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;}
-.nw-folio-asfinal{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nw-fg-soft);cursor:pointer;}
+.nw-folio-asfinal{display:inline-flex;align-items:center;gap:5px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);cursor:pointer;}
 .nw-folio-asfinal input{accent-color:var(--nw-brand);margin:0;}
 .nw-folio-primary{
   display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 13px;
-  border:1px solid color-mix(in srgb,var(--nw-brand) 55%,transparent);border-radius:14px;
+  border:1px solid color-mix(in srgb,var(--nw-brand) 55%,transparent);border-radius:var(--nw-r-pill);
   background:var(--nw-brand);color:var(--nw-on-brand);
-  font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;
+  font:inherit;font-size:var(--nw-fs-2xs);font-weight:500;cursor:pointer;
   transition:filter .16s ease,opacity .16s ease;
 }
 .nw-folio-primary:hover{filter:brightness(1.05);}
 .nw-folio-primary:disabled{opacity:.42;cursor:default;filter:none;}
-.nw-folio-saveerror{margin:7px 0 0;font-size:10.5px;line-height:1.5;color:var(--nw-danger,#b4483f);}
-.nw-folio-hint{margin:7px 0 0;font-size:10px;line-height:1.5;color:var(--nw-fg-soft);opacity:.75;}
+.nw-folio-saveerror{margin:7px 0 0;font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-danger,#b4483f);}
+.nw-folio-hint{margin:7px 0 0;font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-fg-soft);opacity:.75;}
 
 .nw-folio-list{flex:1 1 auto;min-height:0;overflow:auto;padding:2px 10px 12px;}
 .nw-folio-item{
   display:grid;grid-template-columns:17px minmax(0,1fr);gap:7px;
   padding:10px 6px;border-bottom:1px solid var(--nw-line-soft);
-  border-radius:7px;
+  border-radius:var(--nw-r-chip);
 }
 .nw-folio-item.is-final{background:color-mix(in srgb,var(--nw-brand) 4%,transparent);}
 .nw-folio-item.is-checked{background:color-mix(in srgb,var(--nw-brand) 8%,transparent);}
@@ -23961,12 +28585,12 @@ const SEL_EMIT_MS = 120;
   font:inherit;text-align:left;cursor:pointer;
 }
 .nw-folio-item-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
-.nw-folio-item-top strong{font-size:13px;font-weight:600;color:var(--nw-fg);}
+.nw-folio-item-top strong{font-size:var(--nw-fs-micro);font-weight:600;color:var(--nw-fg);}
 .nw-folio-badge{
-  font-size:8.5px;letter-spacing:.06em;padding:1px 5px;border-radius:7px;
+  font-size:8.5px;letter-spacing:.06em;padding:1px 5px;border-radius:var(--nw-r-chip);
   color:var(--nw-fg-soft);background:var(--nw-sunken);
 }
-.nw-folio-meta{font-size:11px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-folio-meta{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
 .nw-folio-note{
   font-size:12px;line-height:1.45;color:var(--nw-fg);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -23975,20 +28599,24 @@ const SEL_EMIT_MS = 120;
 .nw-folio-act{
   padding:0;border:0;background:transparent;
   color:color-mix(in srgb,var(--nw-fg) 68%,var(--nw-fg-soft));
-  font:inherit;font-size:11px;cursor:pointer;
+  font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-folio-act:hover{color:var(--nw-brand);}
 .nw-folio-act.is-danger:hover{color:var(--nw-danger);}
-.nw-folio-current{font-size:10.5px;color:var(--nw-brand);}
-.nw-folio-empty{padding:28px 14px;text-align:center;color:var(--nw-fg-soft);}
-.nw-folio-empty p{margin:0 0 7px;font-size:12px;line-height:1.6;}
-.nw-folio-empty p:last-child{font-size:11px;opacity:.7;}
+.nw-folio-current{font-size:var(--nw-fs-2xs);color:var(--nw-brand);}
+.nw-folio-empty{padding:26px 18px;text-align:center;color:var(--nw-fg-soft);}
+.nw-folio-empty p{margin:0 0 8px;font-size:12px;line-height:1.7;}
+.nw-folio-empty p:last-child{margin-bottom:0;}
+.nw-folio-empty-hint{
+  font-size:var(--nw-fs-2xs);line-height:1.85;
+  color:color-mix(in srgb,var(--nw-fg) 60%,var(--nw-panel));
+}
 .nw-folio-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));
   border-top:1px solid var(--nw-line-soft);background:var(--nw-panel);
 }
-.nw-folio-footnote{font-size:10.5px;color:var(--nw-fg-soft);}
+.nw-folio-footnote{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
 
 /* Read-only archive sheet: covers the paper, not the shell. The editor stays
    mounted underneath so closing it restores caret + scroll without a reload. */
@@ -24006,11 +28634,11 @@ const SEL_EMIT_MS = 120;
 }
 .nw-folio-back{
   display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 7px;
-  border:1px solid transparent;border-radius:7px;
-  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:11.5px;cursor:pointer;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-folio-back:hover{background:var(--nw-sunken);color:var(--nw-fg);}
-.nw-folio-readmeta{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px;color:var(--nw-fg-soft);}
+.nw-folio-readmeta{display:flex;align-items:center;gap:7px;min-width:0;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
 .nw-folio-readmeta strong{font-size:12px;font-weight:600;color:var(--nw-fg);white-space:nowrap;}
 .nw-folio-readmeta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-folio-readacts{display:flex;align-items:center;gap:11px;margin-left:auto;flex-wrap:wrap;}
@@ -24026,7 +28654,13 @@ const SEL_EMIT_MS = 120;
 
 /* ========================================================== 校样台 ======= */
 .nw-proof{
-  position:fixed;inset:0;z-index:calc(var(--nw-z-modal,40) + 4);
+  /* R243：这是一层 fixed 覆盖，宿主的外壳（标题栏 / 菜单条）也在同一个视口里。
+     以前写死 inset:0，校样台顶到 y=0，把宿主的顶栏整个盖住——「回到写作」那行
+     按钮还正好压在宿主窗口按钮下面。改为从宿主顶上那一条量起：--nw-chrome-top
+     由 90-app.js 量好写在 root 上，量不到再退宿主自己的三个变量，最后才是 0。 */
+  position:fixed;
+  inset:max(var(--nw-chrome-top,0px),var(--dsh-frame-top-clearance,0px),var(--dsh-windows-titlebar-height,0px),var(--dsh-frame-chrome-top,0px)) 0 0 0;
+  z-index:calc(var(--nw-z-modal,40) + 4);
   display:flex;flex-direction:column;min-height:0;overflow:hidden;
   color:#ece3d5;
   background-color:#221c16;
@@ -24044,7 +28678,7 @@ const SEL_EMIT_MS = 120;
 }
 .nw-proof-back{
   display:inline-flex;align-items:center;gap:3px;height:29px;padding:0 8px;
-  border:1px solid transparent;border-radius:7px;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:#d9cdbb;font:inherit;font-size:12px;cursor:pointer;
 }
 .nw-proof-back:hover{background:rgba(255,255,255,.07);color:#fff8ec;}
@@ -24054,8 +28688,8 @@ const SEL_EMIT_MS = 120;
 .nw-proof-selects{display:flex;align-items:center;gap:6px;margin-left:auto;}
 .nw-proof-select{
   height:28px;max-width:150px;padding:0 7px;
-  border:1px solid rgba(236,227,213,.2);border-radius:7px;
-  background:rgba(255,255,255,.055);color:#efe5d5;font:inherit;font-size:11px;outline:none;
+  border:1px solid rgba(236,227,213,.2);border-radius:var(--nw-r-chip);
+  background:rgba(255,255,255,.055);color:#efe5d5;font:inherit;font-size:var(--nw-fs-2xs);outline:none;
 }
 .nw-proof-select:focus{border-color:rgba(230,190,125,.65);}
 .nw-proof-select option{background:#2a2119;color:#f0e5d4;}
@@ -24064,14 +28698,14 @@ const SEL_EMIT_MS = 120;
   background:transparent;color:#d9cdbb;font:inherit;font-size:14px;line-height:1;cursor:pointer;
 }
 .nw-proof-swap:hover{background:rgba(255,255,255,.07);color:#fff8ec;}
-.nw-proof-stats{display:flex;align-items:center;gap:8px;font-size:11px;font-variant-numeric:tabular-nums;}
-.nw-proof-stats span{padding:2px 6px;border-radius:8px;background:rgba(255,255,255,.055);}
+.nw-proof-stats{display:flex;align-items:center;gap:8px;font-size:var(--nw-fs-2xs);font-variant-numeric:tabular-nums;}
+.nw-proof-stats span{padding:2px 6px;border-radius:var(--nw-r-chip);background:rgba(255,255,255,.055);}
 .nw-proof-add{color:#a9c3a1;}
 .nw-proof-del{color:#d9a08e;}
 .nw-proof-chg{color:#e0bd7d;}
-.nw-proof-stats em{font-style:normal;color:rgba(236,227,213,.5);font-size:10px;}
+.nw-proof-stats em{font-style:normal;color:rgba(236,227,213,.5);font-size:var(--nw-fs-2xs);}
 .nw-proof-close{
-  width:28px;height:28px;margin-left:2px;border:1px solid transparent;border-radius:7px;
+  width:28px;height:28px;margin-left:2px;border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:rgba(236,227,213,.7);cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;
 }
@@ -24088,13 +28722,13 @@ const SEL_EMIT_MS = 120;
 .nw-proof-folios{display:flex;flex-direction:column;gap:3px;}
 .nw-proof-folio{
   display:flex;flex-direction:column;gap:2px;width:100%;padding:7px 8px;
-  border:1px solid transparent;border-radius:8px;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:#e9dfcf;font:inherit;text-align:left;cursor:pointer;
 }
 .nw-proof-folio:hover{background:rgba(255,255,255,.055);}
 .nw-proof-folio.is-left{border-color:rgba(230,190,125,.42);background:rgba(230,190,125,.08);}
 .nw-proof-folio.is-right{border-color:rgba(151,186,156,.4);}
-.nw-proof-folio-no{font-size:11.5px;font-weight:500;}
+.nw-proof-folio-no{font-size:var(--nw-fs-2xs);font-weight:500;}
 .nw-proof-folio-meta{font-size:9.5px;color:rgba(236,227,213,.48);font-variant-numeric:tabular-nums;}
 .nw-proof-folio .nw-folio-seal{position:absolute;display:inline-flex;}
 .nw-proof-foliolive{margin-top:8px;border-top:1px solid rgba(236,227,213,.1);border-radius:0 0 8px 8px;}
@@ -24111,12 +28745,12 @@ const SEL_EMIT_MS = 120;
 }
 .nw-proof-pagehead:last-child{border-right:0;}
 .nw-proof-pageheadtext{display:flex;flex-direction:column;line-height:1.3;min-width:0;}
-.nw-proof-pageheadtext strong{font-size:12.5px;font-weight:600;color:#f0e5d4;white-space:nowrap;}
+.nw-proof-pageheadtext strong{font-size:var(--nw-fs-tiny);font-weight:600;color:#f0e5d4;white-space:nowrap;}
 .nw-proof-pageheadtext span{font-size:9.5px;color:rgba(236,227,213,.48);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-proof-pageacts{display:flex;align-items:center;gap:8px;flex:0 0 auto;}
 .nw-proof-smallbtn{
-  border:1px solid rgba(236,227,213,.18);border-radius:6px;padding:3px 7px;
-  background:transparent;color:rgba(236,227,213,.78);font:inherit;font-size:10.5px;cursor:pointer;
+  border:1px solid rgba(236,227,213,.18);border-radius:var(--nw-r-chip);padding:3px 7px;
+  background:transparent;color:rgba(236,227,213,.78);font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-proof-smallbtn:hover{border-color:rgba(230,190,125,.5);color:#f4e8d5;}
 .nw-proof-livebadge{font-size:9.5px;color:rgba(236,227,213,.45);}
@@ -24160,7 +28794,7 @@ const SEL_EMIT_MS = 120;
 }
 .nw-proof-state{padding:36px;text-align:center;color:rgba(236,227,213,.72);font-size:12px;}
 .nw-proof-state.is-error{color:#e5b3a4;}
-.nw-proof-truncated{padding:12px 16px;font-size:10px;color:rgba(236,227,213,.55);text-align:center;}
+.nw-proof-truncated{padding:12px 16px;font-size:var(--nw-fs-2xs);color:rgba(236,227,213,.55);text-align:center;}
 
 .nw-proof-notes{
   min-height:0;overflow:auto;padding:14px 11px;
@@ -24176,9 +28810,9 @@ const SEL_EMIT_MS = 120;
 }
 .nw-proof-note:hover{background:rgba(255,255,255,.06);border-left-color:#e6be7d;}
 .nw-proof-noteno{font-size:9px;color:rgba(236,227,213,.42);}
-.nw-proof-notetext{font-size:10.5px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nw-proof-notetext{font-size:var(--nw-fs-2xs);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-proof-notecount{font-size:9px;color:rgba(230,190,125,.68);}
-.nw-proof-notesempty{font-size:10.5px;line-height:1.6;color:rgba(236,227,213,.45);}
+.nw-proof-notesempty{font-size:var(--nw-fs-2xs);line-height:1.6;color:rgba(236,227,213,.45);}
 .nw-proof-notesfoot{margin-top:14px;padding-top:10px;border-top:1px solid rgba(236,227,213,.09);font-size:9.5px;color:rgba(236,227,213,.38);}
 
 @keyframes nw-folio-in{from{opacity:0;transform:translateX(18px);}to{opacity:1;transform:none;}}
@@ -24198,7 +28832,7 @@ const SEL_EMIT_MS = 120;
   .nw-proof-rail,.nw-proof-notes{display:none;}
   .nw-proof-pageheads{display:none;}
   .nw-proof-grid{min-width:640px;}
-  .nw-proof-stats{gap:5px;font-size:10px;}
+  .nw-proof-stats{gap:5px;font-size:var(--nw-fs-2xs);}
   .nw-folio{top:8px;right:8px;}
   .nw-folio-capture{max-width:84px;opacity:1;padding:0 8px;border-color:color-mix(in srgb,var(--nw-brand) 24%,transparent);}
   .nw-folio-capture span{display:inline;}
@@ -24206,7 +28840,7 @@ const SEL_EMIT_MS = 120;
   .nw-folio-drawer{
     position:fixed;top:auto;left:0;right:0;bottom:0;width:auto;max-width:none;
     max-height:82vh;max-height:82dvh;
-    border-left:0;border-top:1px solid var(--nw-line-soft);border-radius:15px 15px 0 0;
+    border-left:0;border-top:1px solid var(--nw-line-soft);border-radius:var(--nw-r-pill) 15px 0 0;
     animation-name:nw-folio-up;
   }
   .nw-folio-head{padding-top:15px;}
@@ -24278,6 +28912,61 @@ const SEL_EMIT_MS = 120;
 .nw-proof-noteno,.nw-proof-notesempty{color:var(--nw-fg-soft);}
 .nw-proof-notecount{color:var(--nw-brand);}
 .nw-proof-notesfoot{border-top-color:var(--nw-rule);}
+
+/* ───────────────────────────── AI 打分（R241 · F2）─────────────────────────
+   只用既有 CSS 变量（--nw-brand / --nw-fg / --nw-fg-soft / --nw-line-soft /
+   --nw-sunken / --nw-danger / --nw-ok）；不新增任何颜色字面量，明暗主题与
+   4 套阅读主题下都跟着走。字号 / 圆角 / 间距一律取既有值。 */
+.nw-score{display:flex;flex-direction:column;gap:9px;min-width:0;}
+.nw-score-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.nw-score-kicker{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--nw-fg-soft);}
+.nw-score-acts{display:flex;align-items:center;gap:9px;}
+.nw-score-state{font-size:12px;line-height:1.6;color:var(--nw-fg-soft);}
+.nw-score-state.is-error{color:var(--nw-danger);}
+/* R243：英文原文收进折叠行，标题只留一句中文。 */
+.nw-score-detail{margin-top:4px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-detail summary{cursor:pointer;opacity:.85;list-style:none;}
+.nw-score-detail summary::-webkit-details-marker{display:none;}
+.nw-score-detail summary::before{content:'▸ ';}
+.nw-score-detail[open] summary::before{content:'▾ ';}
+.nw-score-detail code{display:block;margin-top:4px;padding:6px 8px;border-radius:var(--nw-r-chip);
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);font-size:var(--nw-fs-2xs);line-height:1.6;
+  white-space:pre-wrap;word-break:break-all;}
+.nw-score-body{display:flex;flex-direction:column;gap:11px;min-width:0;}
+.nw-score-truncated{font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-warn);}
+.nw-score-total{display:flex;align-items:baseline;gap:4px;}
+.nw-score-total strong{font-size:28px;font-weight:600;color:var(--nw-fg);font-variant-numeric:tabular-nums;}
+.nw-score-total span{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-dims{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
+.nw-score-dim{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.nw-score-dimhead{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;}
+.nw-score-dimname{font-size:12px;font-weight:600;color:var(--nw-fg);}
+.nw-score-dimnum{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-score-dimweight{margin-left:auto;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-bar{height:3px;border-radius:2px;background:var(--nw-sunken);overflow:hidden;}
+.nw-score-bar i{display:block;height:100%;border-radius:2px;background:var(--nw-brand);}
+.nw-score-comment{margin:0;font-size:var(--nw-fs-2xs);line-height:1.55;color:var(--nw-fg);}
+.nw-score-summary,.nw-score-suggest{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.nw-score-subhead{font-size:var(--nw-fs-2xs);letter-spacing:.1em;color:var(--nw-fg-soft);}
+.nw-score-summary p{margin:0;font-size:12px;line-height:1.65;color:var(--nw-fg);}
+.nw-score-suggest ol{display:flex;flex-direction:column;gap:5px;margin:0;padding-left:17px;}
+.nw-score-suggest li{font-size:12px;line-height:1.6;color:var(--nw-fg);}
+.nw-score-tag{
+  margin-right:5px;padding:1px 5px;border-radius:var(--nw-r-chip);
+  font-size:8.5px;letter-spacing:.06em;color:var(--nw-fg-soft);background:var(--nw-sunken);
+}
+.nw-score-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-badge{
+  margin-left:5px;padding:1px 5px;border-radius:var(--nw-r-chip);
+  font-size:8.5px;letter-spacing:.06em;font-variant-numeric:tabular-nums;
+  color:var(--nw-brand);background:var(--nw-sunken);
+}
+/* 打分面板在预览页里的落点：贴着读条下面，不新开浮层、不遮正文。 */
+.nw-folio-readscore{
+  flex:0 0 auto;max-height:46%;overflow:auto;
+  padding:12px 16px;border-bottom:1px solid var(--nw-line-soft);
+  background:var(--nw-panel);
+}
 
 @media (prefers-reduced-motion:reduce){
   .nw-folio-drawer,.nw-folio-read,.nw-proof{animation:none;}
@@ -24617,16 +29306,21 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-advice-kind[data-sev="low"]{opacity:.72;}
 .nw-advice-foot{display:flex;align-items:center;gap:var(--nw-sp-0);flex-wrap:wrap;}
 /* Ten dimensions do not fit one segmented control, and a <select> would hide
-   nine tenths of them behind a click. Chips wrap onto as many rows as needed. */
+   nine tenths of them behind a click. Chips wrap onto as many rows as needed.
+   R62: at the default 300–560px column the eleventh chip sat alone on a second
+   row, which reads as a broken layout rather than a wrap. Tightening the
+   padding and the gap lets all eleven hold one line down to ~560px; below that
+   they wrap in twos and threes, which still looks like a wrapped row. */
 .nw-advice-focus{
-  flex:0 0 auto;display:flex;flex-wrap:wrap;gap:var(--nw-sp-0);
+  flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px;
   padding:8px 12px 9px;border-bottom:1px solid var(--dsw-alias-border-l1);
 }
 .nw-advice-chip{
-  height:24px;padding:0 10px;border-radius:var(--nw-r-pill);
+  height:22px;padding:0 8px;border-radius:var(--nw-r-pill);
   border:1px solid var(--dsw-alias-border-l1);
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);
-  font-family:inherit;font-size:12px;line-height:22px;cursor:pointer;
+  font-family:inherit;font-size:var(--nw-fs-2xs);line-height:20px;cursor:pointer;
+  white-space:nowrap;
   transition:background var(--nw-dur) ease,border-color var(--nw-dur) ease,color var(--nw-dur) ease;
 }
 .nw-advice-chip:hover:not(:disabled){border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);}
@@ -24660,17 +29354,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-advice-notebar{display:flex;align-items:center;gap:var(--nw-sp-0);margin-top:var(--nw-sp-0);}
 .nw-advice-notehint{font-size:var(--nw-fs-tiny);color:var(--nw-fg-soft);opacity:.85;}
 /* R85：粘贴其他 AI 建议的入口。做成文字按钮而不是第二个输入框，平时收起来，
-   不跟「补充要求」抢视线。 */
+   不跟「补充要求」抢视线。
+   R62：虚线胶囊改成一行静字。虚线在全球范围内都是「拖到这里」的意思，而这里
+   只是打开一块粘贴区；放在输入框右下角时，它还像是这个框自己的角标。 */
 .nw-advice-paste-toggle{
-  border:1px dashed color-mix(in srgb,var(--nw-brand) 32%,var(--nw-line));
-  background:none;padding:2px 9px;border-radius:999px;cursor:pointer;
-  color:var(--nw-brand);font:inherit;font-size:var(--nw-fs-tiny);
+  border:0;background:none;padding:1px 0;margin:0;cursor:pointer;
+  color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-tiny);
+  line-height:1.6;border-radius:0;
+  transition:color var(--nw-dur) ease;
 }
-.nw-advice-paste-toggle:hover{
-  color:var(--nw-brand-strong,var(--nw-brand));
-  background:color-mix(in srgb,var(--nw-brand) 7%,transparent);
+.nw-advice-paste-toggle:hover{color:var(--nw-fg);}
+.nw-advice-paste-toggle:focus-visible{
+  outline:var(--nw-focus);outline-offset:2px;border-radius:2px;color:var(--nw-fg);
 }
-.nw-advice-paste-toggle:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;border-radius:2px;}
 /* R85/R87/R88：粘贴面板是一张独立的导入卡：标题 + 格式说明 + 一个复制入口 +
    输入框。等宽格式块限高，面板整体限高，避免把下面的建议卡片挤没。 */
 .nw-advice-paste{
@@ -24755,10 +29451,28 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   flex:1 1 100%;font-size:10.5px;line-height:1.5;color:var(--nw-fg-soft);opacity:.75;
 }
 .nw-suggest-empty{
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--nw-sp-2);
-  flex:1 1 auto;padding:24px 18px;text-align:center;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  flex:1 1 auto;padding:32px 22px;text-align:center;
   color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7;
 }
+/* The plate gives the empty state a centre of gravity; without it the icon and
+   the button floated in the middle of a mostly blank column. */
+.nw-suggest-empty-glyph{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:44px;height:44px;border-radius:50%;
+  background:color-mix(in srgb, var(--nw-brand) 8%, transparent);
+  color:color-mix(in srgb, var(--nw-brand) 78%, var(--nw-fg));
+  margin-bottom:2px;
+}
+.nw-suggest-empty-title{
+  font-size:14px;font-weight:600;color:var(--nw-fg);letter-spacing:.01em;
+}
+.nw-suggest-empty-hint{
+  max-width:24em;font-size:var(--nw-fs-2xs);line-height:1.7;
+  color:color-mix(in srgb, var(--nw-fg) 62%, var(--nw-panel));
+}
+.nw-suggest-empty > .nw-inline,
+.nw-suggest-empty > button{margin-top:4px;}
 .nw-suggest-foot{
   flex:0 0 auto;display:flex;align-items:center;gap:var(--nw-sp-1);flex-wrap:wrap;
   padding:9px 12px;border-top:1px solid var(--dsw-alias-border-l1);
@@ -25024,20 +29738,30 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-shelfrestore{
   position:absolute;z-index:var(--nw-z-float);left:0;top:50%;transform:translateY(-50%);
   display:inline-flex;flex-direction:column;align-items:center;gap:var(--nw-sp-1);
-  padding:10px 6px;border-radius:0 10px 10px 0;
-  border:1px solid var(--dsw-alias-border-l1);border-left:none;
-  background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base));
-  color:var(--dsw-alias-label-secondary);
-  cursor:pointer;opacity:.5;font-size:12px;line-height:1;
-  transition:opacity var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             padding var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
+  padding:9px 5px;border-radius:0 var(--nw-r-chip) var(--nw-r-chip) 0;
+  border:1px solid var(--nw-line);border-left:none;
+  /* R62: host aliases (bg-overlay / label-secondary) only resolve inside the
+     host shell, so on the plugin's own palette this handle was a white tab with
+     grey text lying on the paper's edge. It now speaks the same language as the
+     paper: panel colour, hairline, quiet ink. */
+  background:var(--nw-panel);
+  color:var(--nw-fg-soft);
+  cursor:pointer;opacity:.66;font-size:var(--nw-fs-tiny);line-height:1;
+  box-shadow:var(--nw-shadow-1);
+  transition:opacity var(--nw-dur) var(--nw-ease,ease),
+             color var(--nw-dur) var(--nw-ease,ease),
+             padding var(--nw-dur) var(--nw-ease,ease);
 }
 .nw-shelfrestore:hover,.nw-shelfrestore:focus-visible{
-  opacity:1;color:var(--dsw-alias-label-primary);padding-left:var(--nw-sp-2);
+  opacity:1;color:var(--nw-fg);padding-left:var(--nw-sp-2);
 }
-.nw-shelfrestore-txt{writing-mode:vertical-rl;letter-spacing:.2em;max-height:72px;overflow:hidden;}
+.nw-shelfrestore-txt{writing-mode:vertical-rl;letter-spacing:.14em;max-height:72px;overflow:hidden;}
 .nw-shelfrestore-ico{display:inline-flex;flex:0 0 auto;}
+/* Phone width already has a 目录 key in the bottom bar; this tab would be a
+   second door to the same room, standing on the paper. */
+@container nw (max-width: 720px){
+  .nw-shelfrestore{display:none;}
+}
 /* ---- 浮动坞（R61）--------------------------------------------------------
    R57 把它摊成五枚常驻单字，R58 给它一块玻璃板，R59 才发现「点了没反应」
    的病灶根本不在按钮上——是坞自己的 padding 在子元素之间留了一圈可命中的
@@ -25144,10 +29868,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    四字行 8.21em、三字行 7.21em、两字行 6.21em（14px 字号下量出来的），各加 0.5em
    余量就成了下面几个数。上一版顶层给到 10.4em 而那一行只有四字，左边空出一大块。
    R118：AI 校对并入 AI建议，菜单从五行变四行，「AI建议」是三字行，阶梯整体收紧。 */
-.nw-dock-menu .nw-dock-btn:nth-child(1){--nw-dock-w:8.7em;--nw-dock-h:46px;}
-.nw-dock-menu .nw-dock-btn:nth-child(2){--nw-dock-w:8em;--nw-dock-h:44px;}
-.nw-dock-menu .nw-dock-btn:nth-child(3){--nw-dock-w:7.7em;--nw-dock-h:42px;}
-.nw-dock-menu .nw-dock-btn:nth-child(4){--nw-dock-w:6.7em;--nw-dock-h:40px;}
+/* R62（本轮）：阶梯撤掉。R67 给四行各配了一级宽度（8.7 / 8 / 7.7 / 6.7em），
+   结果每行的左缘都多出一段与字无关的空白，四个按钮看着像一块歪掉的积木；
+   R66 当时用户说的是「每个按钮只长得像它自己的字，右缘对齐圆钮」。现在宽度
+   回到内容本身，高度统一 40px，右缘仍然齐着圆钮，左缘随字走——长短不一，
+   但每一级的差别都是字给的，不是尺子给的。 */
+.nw-dock-menu .nw-dock-btn{--nw-dock-h:40px;}
 .nw-dock-btn::before{
   content:'';position:absolute;inset:4px 0;z-index:-1;
   border-radius:calc(var(--nw-r-control) + 2px);
@@ -25217,7 +29943,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-dock-fab{
   position:relative;isolation:isolate;
   display:flex;align-items:center;justify-content:center;
-  width:52px;height:52px;padding:0;flex:0 0 auto;
+  /* 52px 实心品牌圆压在纸角，是屏幕上第二重的物体（仅次于标题），而它只是
+     一个工具栏的把手。46px 仍然好点，但不再抢正文。 */
+  width:46px;height:46px;padding:0;flex:0 0 auto;
   border-radius:0;border:0;background:transparent;
   color:var(--nw-on-brand,#fff);
   cursor:pointer;
@@ -25228,9 +29956,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   pointer-events:none;
   background:var(--nw-brand);
   box-shadow:
-    0 8px 20px -8px color-mix(in srgb, var(--nw-brand) 60%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--nw-fg) 16%, transparent);
-  opacity:.9;
+    0 6px 16px -8px color-mix(in srgb, var(--nw-brand) 52%, transparent),
+    0 1px 4px -1px color-mix(in srgb, var(--nw-fg) 14%, transparent);
+  opacity:.86;
   transition:opacity .2s var(--nw-ease, ease),
     box-shadow .2s var(--nw-ease, ease),
     filter .2s var(--nw-ease, ease);
@@ -25242,9 +29970,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-dock-fab:focus-visible{outline:none;}
 .nw-dock-fab:focus-visible::before{
   box-shadow:
-    0 8px 20px -8px color-mix(in srgb, var(--nw-brand) 60%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--nw-fg) 16%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--nw-brand) 40%, transparent);
+    0 6px 16px -8px color-mix(in srgb, var(--nw-brand) 52%, transparent),
+    0 1px 4px -1px color-mix(in srgb, var(--nw-fg) 14%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--nw-brand) 38%, transparent);
 }
 .nw-dock-fab > *{pointer-events:none;}
 .nw-dock-fabicon{
@@ -25579,6 +30307,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     return { theme: mapped };
   }
 
+  /**
+   * 收件箱读失败时的中文说法。这里的失败来自宿主取信（IMAP / fetch），
+   * 和模型服务无关，所以不能直接套 NW.errText（那会把「连不上模型服务」
+   * 指到错的地方）；又不能把 err.message 原样糊上去——浏览器给的是
+   * "Failed to fetch"，Node 给的是 "ECONNREFUSED 127.0.0.1:993"。
+   */
+  function inboxErrorText(err) {
+    const raw = err && err.message ? String(err.message) : '';
+    const low = raw.trim().toLowerCase();
+    if (!low) return '收件箱暂时读不出来，稍后再试一次。';
+    if (/failed to fetch|networkerror|network error|load failed|econnrefused|enotfound|econnreset|etimedout|timed? ?out|socket/.test(low)) {
+      return '连不上邮件服务器：检查设置里的服务器地址、端口和网络。';
+    }
+    if (/auth|401|403|login|password|credential|invalid user|授权/.test(low)) {
+      return '邮箱登录被拒：检查账号和授权码是否还有效。';
+    }
+    return '收件箱读取失败，稍后再试一次。';
+  }
+
   NW.App = function App() {
     const [ready, setReady] = useState(false);
     const [bootError, setBootError] = useState('');
@@ -25590,6 +30337,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // instead of one per chapter.
     const [marks, setMarks] = useState([]);
     const [settings, setSettings] = useState(() => NW.db.DEFAULT_SETTINGS || {});
+    // F8：applySettings 失败回滚要拿到「这次保存前」的值，并判断某个键之后
+    // 有没有被更新的保存接管——用镜像 ref（同步读最新值）+ 每键递增序号。
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    const settingsSeqRef = useRef({});
     const [activeNovelId, setActiveNovelId] = useState(null);
     const [activeChapterId, setActiveChapterId] = useState(null);
     const [chapter, setChapter] = useState(null);
@@ -25644,6 +30396,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const modelPickerRef = useRef(null);
     const [toasts, setToasts] = useState([]);
     const [locked, setLocked] = useState(false);
+    // F1：锁屏必须知道「到底有没有设置过密码」。无密码时进入的是设置密码
+    // 的引导态，可以返回书房；只有真正有 verifier 时才显示密码解锁表单。
+    const [lockHasPassword, setLockHasPassword] = useState(true);
     // R238: sealing a library takes I/O (flush + snapshot + encryptAll). The
     // lock screen used to wait for that whole chain, so on wake the writer saw
     // the manuscript for a second or two before it appeared. A curtain paints
@@ -25788,6 +30543,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     /** R81: last mirrored note/submission signatures (they are snapshot-only). */
     const mirrorMetaRef = useRef({ note: '', submission: '' });
     /**
+     * R241: 任何一次写库都要能叫醒自动保存。
+     *
+     * 大纲和人物日志不在 `novels` / `chapters` 里，只靠那两份签名，它们改完目录里
+     * 还是旧的。这里让 `NW.db` 的通知把一次渲染叫起来；「到底要不要写盘」由下面
+     * 那个 effect 用 `NW.db.folderMetaRevision()` 做最终判断——版本历史、回收站
+     * 这类不在快照里的桶即使响了钟，也不会真去重写快照。
+     */
+    const [dbTick, setDbTick] = useState(0);
+    useEffect(() => {
+      if (!NW.db || typeof NW.db.subscribe !== 'function') return undefined;
+      return NW.db.subscribe(() => setDbTick((tick) => tick + 1));
+    }, []);
+    /**
      * R77 (B2): 跟随系统深浅色。`prefers-color-scheme` 是唯一可靠的信号；
      * 老浏览器没有 matchMedia 时永远算「亮」，行为退回手动主题。
      */
@@ -25821,6 +30589,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      * exactly where the writer left them when they close it.
      */
     const [readOpen, setReadOpen] = useState(false);
+    // R243：方案 A 的大纲工作台（目录树 + 大纲卡）。和阅读页一样是一层覆盖，
+    // 不改路由，关掉之后写作面原样还在。
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [outlineAt, setOutlineAt] = useState(null);
+    // R246 · C2：人物档案整屏页。和阅读页 / 大纲页一样是一层覆盖，不改路由。
+    const [charactersOpen, setCharactersOpen] = useState(false);
+    const [charactersAt, setCharactersAt] = useState(null);
     // R137：从目录点进来的那一章（「读这一章」）。null = 接着编辑器当前章。
     const [readAt, setReadAt] = useState(null);
     const [readPageAt, setReadPageAt] = useState(null);
@@ -25862,6 +30637,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R227: the chapter whose last write failed, so a chapter switch can stop
     // instead of replacing a buffer that never reached IndexedDB.
     const saveErrorRef = useRef(null);
+    // G5：每章一个递增的保存序号。每次保存（含 no-op）都推进它；保存完成
+    // 时只有仍是最新的那一次才允许把结果写回 App 状态，过期完成一律丢弃。
+    const saveSeqRef = useRef({});
     // R184: native document strip. `armed` stays true while the Electron window
     // is open; `revision` is the last poll result the client has applied.
     const moyuRef = useRef({ armed: false, revision: 0, chapterId: null, novelId: null });
@@ -25952,6 +30730,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (ev.defaultPrevented) return;
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         if (document.querySelector('.nw-modal-mask')) return;
+        // 书架菜单/工具菜单开着时，Esc 先让给菜单自己的关闭监听：抽屉的
+        // window 捕获监听比菜单的 document 捕获监听先跑，这里不放手的话
+        // 菜单会被留在原地，只关了抽屉。
+        if (document.querySelector('.nw-shelf-menu, .nw-shelf-toolmenu')) return;
         const t = ev.target;
         if (t && typeof t.closest === 'function' && t.closest('.nw-shelf-menu,[role="menu"],input,textarea,[contenteditable="true"]')) {
           return;
@@ -26036,6 +30818,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // nothing unsaved in it.
     const saveStateRef = useRef('saved');
     saveStateRef.current = saveState;
+    // F3：编辑器自己报告的「有未保存输入」。状态栏的 saveState 在保存中会停在
+    // 'saving'，而用户在这期间敲的字只会体现在 Editor 的 onDirty(true) 上；
+    // 单独镜像一份，adoptRemoteChapter 在 await 之后用它判断缓冲区是否还干净。
+    const editorDirtyRef = useRef(false);
 
     // ------------------------------------------------------------- toasts ----
     /**
@@ -26250,6 +31036,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           } catch (err) {
             /* a missing settings row must never block the lock screen */
           }
+          setLockHasPassword(true);
           setLocked(true);
           setReady(true);
           return;
@@ -26476,7 +31263,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setInbox((prev) =>
           Object.assign({}, prev, {
             status: 'error',
-            error: err && err.message ? String(err.message) : '读取收件箱失败',
+            // R62: err.message here is a fetch/IMAP failure — "Failed to fetch"
+            // on a blocked host, "ECONNREFUSED" on a wrong port. Neither is a
+            // sentence, and NW.errText's model-service wording ("连不上模型服务")
+            // would point at the wrong thing. The mailbox gets its own words.
+            error: inboxErrorText(err),
             hint: '',
             at: Date.now(),
           }),
@@ -26732,6 +31523,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           marks: snapshot.marks || [],
           lore: snapshot.lore || [],
           revisions: snapshot.revisions || [],
+          // R241: 书籍大纲同理论证——它不属于任何一本书，漏了就是「目录里的备份
+          // 没有大纲」，换机器恢复时大纲整棵消失。
+          outlines: snapshot.outlines || [],
           encrypt: cfg.encrypt === true || settings.libraryEncrypt === true,
           // R78: undefined = 「整库重写」(first save of the session, encryption
           // toggled, or an old caller); an array = only these books changed.
@@ -26783,8 +31577,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       return (
         novelPart + '|' + chapterPart + '|' + submissionPart
         + '|' + String(settings.libraryEncrypt === true)
+        // R241: 大纲 / 人物日志（以及任何一次写库）都要能响钟，否则只改它们时
+        // 目录里永远是旧的那份。
+        + '|' + String(dbTick)
       );
-    }, [novels, chapters, submissions, settings.libraryEncrypt, library.dir, library.mirror]);
+    }, [novels, chapters, submissions, settings.libraryEncrypt, library.dir, library.mirror, dbTick]);
 
     useEffect(() => {
       if (!ready || locked || !autosaveSignature) return undefined;
@@ -26812,7 +31609,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           .map((row) => [row && row.id, row && (row.status || row.updatedAt || row.at)].join(':'))
           .join(',');
         const metaRef = mirrorMetaRef.current;
-        const metaChanged = metaRef.submission !== submissionSig;
+        // R241: 大纲 / 人物日志的写盘计数同理——它们变了就重写快照（`changed` 为
+        // 空数组时宿主只重写快照，不碰任何 .docx）。
+        const metaTick = NW.db && typeof NW.db.folderMetaRevision === 'function'
+          ? NW.db.folderMetaRevision()
+          : 0;
+        const metaChanged = metaRef.submission !== submissionSig || metaRef.metaTick !== metaTick;
         let changed = null;
         if (seen.size > 0 && !encryptChanged) {
           // R82: do not fall back to "rewrite every book" when the count changes.
@@ -26836,7 +31638,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             if (!ok) return;
             mirrorSeenRef.current = next;
             mirrorEncryptRef.current = encryptNow;
-            mirrorMetaRef.current = { submission: submissionSig };
+            mirrorMetaRef.current = { submission: submissionSig, metaTick: metaTick };
           });
         }
       }, 1200);
@@ -26983,6 +31785,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const targetId = chapterId != null ? chapterId : current && current.id;
         if (targetId == null) return;
         const text = content == null ? '' : String(content);
+        // G5：先发本次保存的序号。后面所有「保存完成」的采纳（清错误、刷新
+        // 最后保存时间/字数、patchChapterInList、setChapter）都先验这张票；
+        // 较旧的保存在较新的保存发起之后才回来时，不能拿旧文本盖掉新状态。
+        const seqKey = String(targetId);
+        const seq = (saveSeqRef.current[seqKey] || 0) + 1;
+        saveSeqRef.current[seqKey] = seq;
+        const isLatestSave = () => saveSeqRef.current[seqKey] === seq;
         const known =
           current && String(current.id) === String(targetId)
             ? current
@@ -27008,6 +31817,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         dirtyDuringSaveRef.current = false;
         try {
           await NW.db.saveChapterContent(targetId, text);
+          // G5：过期完成直接丢弃——不 setChapter、不 patchChapterInList、
+          // 不刷新 savedAt/saveState，也不动 saveErrorRef。
+          if (!isLatestSave()) return;
           if (saveErrorRef.current && String(saveErrorRef.current.id) === String(targetId)) {
             saveErrorRef.current = null;
           }
@@ -27057,6 +31869,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             );
           }
         } catch (err) {
+          // G5：过期失败的完成同样不能覆盖更新的保存状态（错误标记、状态栏、
+          // toast 都只属于最新那次）；但仍把失败回给调用方，让 Editor 的保存
+          // 队列知道这一趟没写成。
+          if (!isLatestSave()) throw err;
           saveErrorRef.current = { id: targetId, err: err };
           if (aliveRef.current) {
             setSaveState('error');
@@ -27085,10 +31901,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // fast 首页 → 继续写 reopened the chapter before the unmount write landed
       // and the final sentence was missing until something forced a repaint.
       const pending = pendingSaveRef.current;
+      // R247: api.flush() now resolves to true/false (G6). A bare `false` must
+      // count as a failed write even when saveErrorRef was never set.
+      let ok = true;
       try {
-        if (api && typeof api.flush === 'function') await api.flush();
+        if (api && typeof api.flush === 'function') {
+          const flushed = await api.flush();
+          if (flushed === false) ok = false;
+        }
       } catch (err) {
-        /* saveChapter already surfaced the error */
+        ok = false;
       }
       if (pending) {
         try {
@@ -27101,8 +31923,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // replace the buffer (chapter switch / new chapter / delete).
       const failed = saveErrorRef.current;
       const active = chapterRef.current;
-      if (!failed || !active) return true;
-      return String(failed.id) !== String(active.id);
+      if (!failed || !active) return ok;
+      return ok && String(failed.id) !== String(active.id);
     }, []);
 
     // R184: apply a committed draft from the native document strip. The window
@@ -27561,12 +32383,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // -------------------------------------------------- chapter selection ----
     const selectChapter = useCallback(
       async (id) => {
-        if (id == null) return;
+        // R247: callers (人物页 jumpChapter) rely on true/false to know whether
+        // the switch really happened and only close their overlay on success.
+        if (id == null) return false;
         if (activeChapterId != null && String(id) === String(activeChapterId)) {
           // B38: 点的是当前章。以前这里直接 return，于是从首页目录点回来时
           // 页面停在首页 —— 内容早就在，用户却以为按钮坏了。同章也回到写作面。
           if (view !== 'write') setView('write');
-          return;
+          return true;
         }
         // R82: two opens can be in flight (shelf search calls "select novel" and
         // "select chapter" back to back). The later request wins; an earlier one
@@ -27581,15 +32405,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (aliveRef.current) {
             pushToast('正文还没有保存成功，已留在当前章。请检查存储空间后重试。', 'error');
           }
-          return;
+          return false;
         }
         await snapshotVersion();
         try {
           const record = await NW.db.getChapter(id);
-          if (!aliveRef.current || chapterOpenSeqRef.current !== seq) return;
+          if (!aliveRef.current || chapterOpenSeqRef.current !== seq) return false;
           if (!record) {
             pushToast('章节不存在或已被删除', 'error');
-            return;
+            return false;
           }
           setActiveChapterId(record.id);
           setActiveNovelId(record.novelId == null ? null : record.novelId);
@@ -27598,8 +32422,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           setSelection(null);
           // Opening a chapter is the "continue writing" gesture: leave home.
           setView('write');
+          return true;
         } catch (err) {
           pushToast(errText(err, '打开章节失败'), 'error');
+          return false;
         }
       },
       [activeChapterId, flushEditor, snapshotVersion, pushToast, view],
@@ -27635,12 +32461,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     // 全书替换会写到别的章；只有「正好是打开着的这一章」需要把纸面同步成新
     // 文本，否则编辑器下一次自动保存会用旧缓冲把它盖回去。
-    const bookChapterRewritten = useCallback((chapterId, text) => {
+    const bookChapterRewritten = useCallback(async (chapterId, text) => {
       const current = chapterRef.current;
       if (!current || current.id == null || String(current.id) !== String(chapterId)) return;
       const api = editorRef.current;
-      if (api && typeof api.setContent === 'function') api.setContent(String(text == null ? '' : text));
-    }, []);
+      if (api && typeof api.setContent === 'function') {
+        // R247: the rewrite is already in the DB; if syncing the live editor fails
+        // say so instead of leaving the old buffer to be autosaved back.
+        const applied = await api.setContent(String(text == null ? '' : text));
+        if (applied === false) pushToast('全书替换已写入，但当前编辑器没能同步保存，请刷新后重试', 'error');
+      }
+    }, [pushToast]);
 
     // R103: "继续写" flips the pane back while the editor is still mounting.
     // Ask it to reveal the caret across the next frames — it focuses the
@@ -27881,6 +32712,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     const closeFolio = useCallback(() => setFolioOpen(false), []);
 
+    // R241 · F2：AI 打分。面板本身在 `NW.FolioScorePanel` 里；这里只管
+    // 「点版本行的『AI 打分』→ 打开预览并展开面板」。
+    const [folioScoreOpen, setFolioScoreOpen] = useState(false);
+    const openFolioScore = useCallback(
+      async (row) => {
+        if (!row || row.id == null) return;
+        try {
+          const full = await NW.db.getVersion(row.id);
+          if (!full) throw new Error('这一版已经不存在');
+          setFolioPreview(Object.assign({}, row, full));
+          setFolioOpen(false);
+          setFolioScoreOpen(true);
+        } catch (err) {
+          pushToast(errText(err, '读取完稿失败'), 'error');
+        }
+      },
+      [pushToast],
+    );
+
     /** Read one archived version in place. The body is decrypted only now. */
     const openFolioPreview = useCallback(
       async (row) => {
@@ -27925,21 +32775,37 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const restoreFolioVersion = useCallback(
       async (row) => {
         const current = chapterRef.current;
-        if (!current || current.id == null || !row || row.id == null) return;
+        const chapterId = current && current.id;
+        if (chapterId == null || !row || row.id == null) return;
+        // G3：发起时捕获章节 id，每个 await 之后都确认还停在同一章。以前只看
+        // 开头那一眼：确认框/快照/读版本期间切了章，旧完稿会被 setContent
+        // 灌进新章并被自动保存覆盖掉。
+        const stillSameChapter = () => {
+          const live = chapterRef.current;
+          return !!(live && live.id != null && String(live.id) === String(chapterId));
+        };
         try {
           const ok = await NW.ui.confirm(
             '编辑器里的当前正文会先自动留作历史版本，再把「' + (row.label || '这一稿') + '」放回正文。',
             { title: '恢复这版完稿？', okText: '恢复' },
           );
-          if (!ok) return;
+          if (!ok || !stillSameChapter()) return;
           await snapshotVersion(true);
+          if (!stillSameChapter()) return;
           // The drawer only holds metadata (`content: ''`), so always ask the
           // store for the sealed body instead of trusting the row's shape.
           const full = await NW.db.getVersion(row.id);
+          if (!stillSameChapter()) return;
           if (!full || typeof full.content !== 'string') throw new Error('这一版已经不存在');
           const api = editorRef.current;
           if (!api || typeof api.setContent !== 'function') throw new Error('编辑器还没有准备好');
-          api.setContent(full.content);
+          // R247: wait for the save and never claim success when the write failed.
+          const applied = await api.setContent(full.content);
+          if (!stillSameChapter()) return;
+          if (applied === false) {
+            pushToast('这一稿已放进编辑器，但没能保存成功，请重试', 'error');
+            return;
+          }
           setFolioPreview(null);
           setProofPair(null);
           setFolioOpen(false);
@@ -28201,6 +33067,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const adoptRemoteChapter = useCallback(async (books) => {
       const current = chapterRef.current;
       if (!current || current.id == null) return false;
+      const targetId = current.id;
       if (!Array.isArray(books) || !books.length) return false;
       const mine = books.find(
         (book) => book && book.id != null && String(book.id) === String(current.novelId),
@@ -28208,24 +33075,40 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // A deleted book is the shelf's business, not the editor's.
       if (!mine || mine.deleted === true) return false;
       if (saveStateRef.current === 'dirty' || saveStateRef.current === 'saving') return false;
+      if (editorDirtyRef.current) return false;
+      // F3：记下 await 之前编辑器里的实时文本。getChapter 期间用户只要敲了字，
+      // 返回后读到的实时文本就会和这里不同（或 onDirty 已经把它标脏）。
+      const readLive = () => {
+        try {
+          const api = editorRef.current;
+          return api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
+        } catch (err) {
+          return '';
+        }
+      };
+      const beforeText = readLive();
       let record = null;
       try {
-        record = await NW.db.getChapter(current.id);
+        record = await NW.db.getChapter(targetId);
       } catch (err) {
         return false;
       }
       if (!record || record.id == null) return false;
-      const next = typeof record.content === 'string' ? record.content : '';
-      const api = editorRef.current;
-      let shown = '';
-      try {
-        shown = api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
-      } catch (err) {
-        shown = '';
-      }
-      if (!shown) shown = String(current.content || '');
-      if (next === shown) return false;
+      // F3：getChapter 是 await——期间可能切了章、又开始了新一次保存、或者
+      // 用户只是敲了一两个字。返回后必须重新核对：还活着、仍是发起时那一章、
+      // 状态栏与 Editor 脏标记都干净、实时文本自 await 前起没有变过。任何
+      // 一项不一致都放弃这次 adopt，保留用户输入，不把旧快照灌进编辑器。
       if (!aliveRef.current) return false;
+      const live = chapterRef.current;
+      if (!live || live.id == null || String(live.id) !== String(targetId)) return false;
+      if (saveStateRef.current !== 'saved' || editorDirtyRef.current) return false;
+      const afterText = readLive();
+      if (afterText !== beforeText) return false;
+      const next = typeof record.content === 'string' ? record.content : '';
+      let shown = afterText;
+      if (!shown) shown = String(live.content || '');
+      if (next === shown) return false;
+      if (String(record.id) !== String(targetId)) return false;
       setChapter(record);
       return true;
     }, []);
@@ -28631,28 +33514,63 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // --------------------------------------------------------- settings -----
     const applySettings = useCallback(
       async (patch) => {
+        const asked = patch || {};
+        const keys = Object.keys(asked);
+        // F8：乐观更新之前先记下每个键的原值，并给每个键发一个递增序号。
+        // 失败时只回滚「本次写入、且之后没有被更新的保存接管」的键，避免
+        // 并发保存（例如主题轮换与字号滑块）互相把对方的修改回滚掉。
+        const before = {};
+        const tokens = {};
+        const prevSettings = settingsRef.current || {};
+        keys.forEach((key) => {
+          before[key] = {
+            has: Object.prototype.hasOwnProperty.call(prevSettings, key),
+            value: prevSettings[key],
+          };
+          const seq = (settingsSeqRef.current[key] || 0) + 1;
+          settingsSeqRef.current[key] = seq;
+          tokens[key] = seq;
+        });
+        const optimistic = Object.assign({}, prevSettings, asked);
+        settingsRef.current = optimistic;
+        setSettings(optimistic);
         try {
-          const asked = patch || {};
-          setSettings((prev) => Object.assign({}, prev, asked));
           const saved = await NW.db.saveSettings(asked);
           // R228: merge back only the keys this call owns. The old code replaced
           // the whole settings object with the server snapshot, so two overlapping
           // writes (e.g. a half-hour theme rotation and a font-size slider) could
           // let the slower answer rewind the other one.
           if (aliveRef.current && saved) {
-            setSettings((prev) => {
-              const next = Object.assign({}, prev);
-              Object.keys(asked).forEach((key) => {
-                if (Object.prototype.hasOwnProperty.call(saved, key)) next[key] = saved[key];
-              });
-              return next;
+            const next = Object.assign({}, settingsRef.current || optimistic);
+            Object.keys(asked).forEach((key) => {
+              // 这个键已被更晚的保存接管：旧响应不能把它倒回去。
+              if (settingsSeqRef.current[key] !== tokens[key]) return;
+              if (Object.prototype.hasOwnProperty.call(saved, key)) next[key] = saved[key];
             });
+            settingsRef.current = next;
+            setSettings(next);
           }
           // R80: keep the host copy current; a host reinstall replaces the WebView
           // profile, not DSH_HOME, so this is the copy that brings settings back.
           pushSettingsSoon();
         } catch (err) {
-          pushToast(errText(err, '保存设置失败'), 'error');
+          // F8：保存失败不能只 toast——乐观更新要按 asked 回滚到保存前的值。
+          // 序号已被更新保存接管的键不动，交给那一次保存自己收尾。
+          if (aliveRef.current) {
+            const cur = settingsRef.current || optimistic;
+            let next = cur;
+            keys.forEach((key) => {
+              if (settingsSeqRef.current[key] !== tokens[key]) return;
+              if (next === cur) next = Object.assign({}, cur);
+              if (before[key].has) next[key] = before[key].value;
+              else delete next[key];
+            });
+            if (next !== cur) {
+              settingsRef.current = next;
+              setSettings(next);
+            }
+            pushToast(errText(err, '保存设置失败'), 'error');
+          }
         }
       },
       [pushToast],
@@ -28660,6 +33578,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     // ----------------------------------------------------------- locking ----
     const doLock = useCallback(async () => {
+      // F1：先确认是否真的设置过密码，再决定要不要布防看门狗、进入哪一种
+      // 锁定态。没有任何 verifier 时 Lock 的 unlock 恒为 false、onClose 又是
+      // null，一旦被看门狗 setLocked(true) 就是永久锁死只能刷新。密码探测
+      // 本身只是本地读取，所以放在 flush/snapshot 这些可挂起的 I/O 之前。
+      let hasPassword = false;
+      try {
+        hasPassword = !!(NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword()));
+      } catch (err) {
+        hasPassword = false;
+      }
+      if (!hasPassword) {
+        setLockHasPassword(false);
+        setDialog({ kind: 'lockSetup' });
+        return;
+      }
+      setLockHasPassword(true);
       // Order matters: flush (writes plaintext), snapshot (needs plaintext),
       // encrypt every stored body while the key is still in hand, THEN drop the
       // key. Calling lock() first would leave plaintext on disk for good.
@@ -28678,6 +33612,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (done) return;
         done = true;
         clearTimeout(bail);
+        // 走到这里时上面的 hasPassword 必为真；这里再守一道，任何调用方都
+        // 不该在无密码时落进只认密码的 Lock（无密码时改为设置密码对话框）。
+        if (!hasPassword) {
+          setDialog({ kind: 'lockSetup' });
+          return;
+        }
         try {
           if (NW.crypto && NW.crypto.lock) NW.crypto.lock();
         } catch (err) {
@@ -28718,12 +33658,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       try {
         await flushEditor();
         await snapshotVersion();
-        const hasPassword = !!(NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword()));
-        if (!hasPassword) {
-          clearTimeout(bail);
-          setDialog({ kind: 'lockSetup' });
-          return;
-        }
         let sealed = 0;
         let sealFailed = 0;
         if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
@@ -28780,6 +33714,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
         setChapter(null);
         NW.crypto.lock();
+        setLockHasPassword(true);
         setLocked(true);
         setDialog(null);
         return sealed;
@@ -28849,6 +33784,32 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       },
       [loadAll, pickInitial, pushToast],
     );
+
+    // F1：无密码时的锁屏引导态用到的出口。doLock 正常情况下已经在前面
+    // 分流到「设置密码」对话框，这里兜底：返回书房（重新载入正文），或者
+    // 先离开引导态再打开设置密码对话框。
+    const leavePasswordlessLock = useCallback(async () => {
+      setLockHasPassword(true);
+      try {
+        const data = await loadAll();
+        if (data) {
+          const initial = pickInitial(data);
+          setActiveNovelId(initial.novelId == null ? null : initial.novelId);
+          setActiveChapterId(initial.chapter ? initial.chapter.id : null);
+          setChapter(initial.chapter || null);
+          setSaveState('saved');
+        }
+      } catch (err) {
+        pushToast(errText(err, '重新载入失败'), 'error');
+      }
+      setLocked(false);
+      setImmersive(false);
+    }, [loadAll, pickInitial, pushToast]);
+
+    const setupPasswordFromLock = useCallback(async () => {
+      await leavePasswordlessLock();
+      setDialog({ kind: 'lockSetup' });
+    }, [leavePasswordlessLock]);
 
     // R206: the idle scheduler reads settings through a ref and the lock routine
     // through another one, so the timer is built once per unlocked session. The
@@ -29031,7 +33992,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // Immersive has no visible chrome by design, so the way out is announced
       // once through the existing toast channel instead of a permanent bar.
       // R43 ②: name the new chord too — Esc was the only way out before.
-      pushToast('已进入沉浸模式 · Esc 或 Ctrl+Shift+F 退出', 'info');
+      pushToast('已进入沉浸模式 · Esc 或 Ctrl+Shift+M 退出', 'info');
     }, [applySettings, enterFullscreen, pushToast, settings.typewriter]);
 
     const exitImmersive = useCallback(() => {
@@ -29058,6 +34019,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      */
     const openRead = useCallback((startId, startPage) => {
       setDockOpen(false);
+      // 大纲页和阅读页互斥：两套整屏覆盖叠在一起，Esc 归属和滚动都会被抢。
+      setOutlineOpen(false);
+      setOutlineAt(null);
+      setCharactersOpen(false);
+      setCharactersAt(null);
       // R174：先把宿主顶上那一条量下来写进 CSS 变量——此刻 root 还在正常
       // 布局里，rect.top 就是宿主给面板留的位置；等类加上再量就只剩 0 了。
       const rootEl = rootRef.current;
@@ -29089,6 +34055,120 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         readImmersiveRef.current = false;
         setImmersive(false);
       }
+    }, []);
+
+    /**
+     * R243：开大纲工作台（方案 A）。
+     *
+     * `novelId` 缺省 = 当前打开的书；`chapterId` 缺省 = 不定位，给了就把那一条
+     * 大纲选中、祖先全展开——「从正文进大纲」要落在正在写的这一章上，否则
+     * 「大纲」和「正文」还是两套互不相干的目录。
+     *
+     * 和开卷一样先量宿主顶上那一条再挂类：`.nw-root` 平时是宿主塞给它的那一列，
+     * 直接 fixed inset:0 会钻到宿主菜单栏底下。
+     */
+    const openOutline = useCallback((novelId, chapterId) => {
+      setDockOpen(false);
+      setOutlineOpen(false); // 先落一次，避免同一帧里带着旧 key 重挂
+      setCharactersOpen(false);
+      setCharactersAt(null);
+      const rootEl = rootRef.current;
+      if (rootEl) {
+        try {
+          rootEl.style.setProperty('--nw-chrome-top', hostChromeTop(rootEl) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      }
+      const target = novelId == null ? activeNovelId : novelId;
+      // 大纲是「一本书的」，书都没有就没有可画的树；比起开一张空页面，
+      // 直接说清楚缺什么。
+      if (target == null) {
+        pushToast('先打开一本书，再看它的大纲', 'warn');
+        return;
+      }
+      setOutlineAt({
+        novelId: String(target),
+        chapterId: chapterId == null ? null : String(chapterId),
+      });
+      setOutlineOpen(true);
+    }, [activeNovelId, pushToast]);
+
+    const closeOutline = useCallback(() => {
+      setOutlineOpen(false);
+      setOutlineAt(null);
+    }, []);
+
+    /**
+     * R246 · C2：开人物档案整屏页。
+     *
+     * `chapterId` 是从某一章的编辑页进来时带的那一章：列表可以筛「本章出场」，
+     * 新日志默认记在这一章上。和别的整屏层互斥，理由同 openRead。
+     */
+    const openCharacters = useCallback((novelId, chapterId, novelTitle) => {
+      setDockOpen(false);
+      const target = novelId == null ? activeNovelId : novelId;
+      if (target == null) {
+        pushToast('先打开一本书，再看它的人物', 'warn');
+        return;
+      }
+      setReadOpen(false);
+      setReadAt(null);
+      setReadPageAt(null);
+      setOutlineOpen(false);
+      setOutlineAt(null);
+      // 和开大纲一样：挂 fixed 之前先量宿主顶上那一条，否则会钻到菜单栏底下。
+      const rootEl = rootRef.current;
+      if (rootEl) {
+        try {
+          rootEl.style.setProperty('--nw-chrome-top', hostChromeTop(rootEl) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      }
+      setCharactersAt({
+        novelId: String(target),
+        chapterId: chapterId == null ? null : String(chapterId),
+        title: novelTitle == null ? '' : String(novelTitle),
+      });
+      setCharactersOpen(true);
+    }, [activeNovelId, pushToast]);
+
+    const closeCharacters = useCallback(() => {
+      setCharactersOpen(false);
+      setCharactersAt(null);
+    }, []);
+
+    /**
+     * R243：把「宿主顶上那一条」常驻写进 `--nw-chrome-top`。
+     *
+     * 以前只有开卷那一刻量一次，于是任何别的整屏层（并排校样）都拿不到这个值，
+     * 只能写 inset:0，结果盖住宿主的顶栏。这里在挂载、窗口尺寸变化、以及宿主
+     * 外壳晚一帧落位之后各量一次；root 自己已经是 fixed（正在读 / 正在看大纲）
+     * 时不回写——那一刻 rect.top 就是变量本身，再量会把旧值锁死。
+     */
+    useEffect(() => {
+      const apply = () => {
+        const el = rootRef.current;
+        if (!el) return;
+        try {
+          if (getComputedStyle(el).position === 'fixed') return;
+        } catch (err) {
+          /* 读不到样式就照常量，反正 hostChromeTop 自己会兜底 */
+        }
+        try {
+          el.style.setProperty('--nw-chrome-top', hostChromeTop(el) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      };
+      apply();
+      const timer = window.setTimeout(apply, 400);
+      window.addEventListener('resize', apply);
+      return () => {
+        window.removeEventListener('resize', apply);
+        window.clearTimeout(timer);
+      };
     }, []);
 
     // Escape leaves immersive mode (and the browser's own fullscreen Esc works
@@ -29163,14 +34243,18 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     //
     // Two spellings on purpose. F11 is what every fullscreen thing uses, but a
     // browser owns that key and never lets a page cancel it, so it only works
-    // when the host swallows the press first; Ctrl/Cmd+Shift+F sits next to the
+    // when the host swallows the press first; Ctrl/Cmd+Shift+M sits next to the
     // existing Ctrl+Shift+L (lock) and Ctrl+\ (shelf) and is the one that is
-    // guaranteed to arrive. Leaving is never blocked on a chapter being open —
-    // otherwise a closed chapter would strand the user in a chrome-less room.
+    // guaranteed to arrive. G7：这里以前是 Ctrl/Cmd+Shift+F，但那是编辑器
+    // 「全书搜索」的快捷键（60-editor 的 onKeyDown）；window 捕获阶段先
+    // preventDefault+stopPropagation 会把它整个吞掉，所以沉浸模式改用 M，
+    // 把 Ctrl/Cmd+Shift+F 完整留给全书搜索。Leaving is never blocked on a
+    // chapter being open — otherwise a closed chapter would strand the user in
+    // a chrome-less room.
     useEffect(() => {
       const onKey = (ev) => {
         const chord = (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey
-          && String(ev.key || '').toLowerCase() === 'f';
+          && String(ev.key || '').toLowerCase() === 'm';
         const plain = ev.key === 'F11' && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
         if (!chord && !plain) return;
         // P2-9: 先判断能不能进 / 退，再吞键。以前先 preventDefault 再在锁屏或
@@ -29317,7 +34401,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // R99: the autosave debounce means the chapter row can lag the buffer
           // by a second; exporting without this produced files missing the last
           // sentence the author typed.
-          await flushEditor();
+          // F7：flushEditor 返回 false 表示当前章的保存失败，库里还是旧内容；
+          // 这时必须中止导出并说明原因，不能继续导出旧文再提示「导出完成」。
+          const flushed = await flushEditor();
+          if (!flushed) {
+            pushToast('正文还没有保存成功，已停止导出，请稍后重试', 'error');
+            return;
+          }
           // A2: 章节目标可能来自另一本书，而导出对话框只回传 {kind,id,title}。
           // 用它自己的行把 novelId 纠正回来，否则会拿当前书去查、查不到就报
           // 「找不到要导出的章节」。
@@ -29393,7 +34483,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // chapter here, and that is where the wait actually is.
         reportProgress('正在读取 0 / ' + books.length + ' 部', 0, books.length);
         try {
-          await flushEditor();
+          // F7：同上，当前章没保存成功时不能拿旧文导出全部作品。
+          const flushed = await flushEditor();
+          if (!flushed) {
+            pushToast('正文还没有保存成功，已停止导出，请稍后重试', 'error');
+            return;
+          }
           const payloads = [];
           for (const novel of books) {
             const rows = await NW.db.listChaptersForOutput(novel.id);
@@ -29848,9 +34943,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           'data-theme': lockNight ? 'night' : themeSettings.theme || 'claude',
         },
         h(NW.dialogs.Lock, {
-          hasPassword: true,
+          // F1：无密码时 Lock 显示「设置密码/返回书房」的引导态，而不是
+          // 一个永远解不开的密码表单。
+          hasPassword: lockHasPassword !== false,
+          onLockSetup: lockHasPassword === false ? setupPasswordFromLock : undefined,
           onUnlock: unlock,
-          onClose: null,
+          onClose: lockHasPassword === false ? leavePasswordlessLock : null,
           night: lockNight,
         }),
         h(Toasts, { toasts: toasts, onDismiss: dismissToast }),
@@ -29863,16 +34961,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R9: the status bar reports the local save folder, not a cloud account.
     // 「自动保存」 is the honest word here — every edit rewrites the encrypted
     // file in place, so there is no pending sync state to report.
-    const syncText = !library.dir
-      ? '未选保存文件夹'
-      : library.mirror !== true
-        ? '自动保存未开启'
-        : '自动保存' + (library.encrypt === true ? '（加密）' : '') + (library.lastMirrorAt ? ' · ' + NW.fmtDate(library.lastMirrorAt) : '');
+    // R251: 右侧原来挂「自动保存（加密）」和镜像时间。加密只是保存方式，不是
+    // 写作者要盯的状态；开没开镜像左边那颗点已经答了。栏位留白即可。
+    const syncText = '';
     const counterText = selection && (selection.selected || selection.selectionLength)
       ? '选中 ' + (selection.selected || selection.selectionLength) + ' 字'
-      : selection && selection.line
-        ? '第 ' + selection.line + ' 行 · 第 ' + (selection.col || 1) + ' 列'
-        : '';
+      : '';
 
     const DialogHost = NW.dialogs[cap(dialog && dialog.kind)] || null;
 
@@ -29959,7 +35053,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         className: 'nw-root'
           + (immersive ? ' nw-immersive' : '')
           // R137：开卷时整块面板提到视口上，阅读页才有整扇窗那么宽。
-          + (readOpen && activeNovelId ? ' nw-reading' : ''),
+          + (readOpen && activeNovelId ? ' nw-reading' : '')
+          // R243：大纲工作台是第二块整屏面板，理由同上。
+          + (outlineOpen && outlineAt && outlineAt.novelId ? ' nw-outlining' : '')
+          // R246：人物档案是第三块整屏面板。
+          + (charactersOpen && charactersAt && charactersAt.novelId ? ' nw-charactering' : ''),
         ref: rootRef,
         'data-immersive': immersive ? '1' : undefined,
         // The shell follows the reading theme (see 98-shell-theme.js) so the
@@ -30048,6 +35146,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 onChapterInfo: (id, title) => openDialog('chapterInfo', { chapterId: id, title: title }),
                 // R77: 设定集（人物 / 地点 / 道具 / 设定），按书打开。
                 onLore: (id) => openDialog('lore', { novelId: id }),
+                onCharacters: (id, title) => openCharacters(id, null, title),
+                // R243：书架行「书籍大纲」→ 大纲工作台（方案 A 的目录树 + 大纲卡）。
+                // 思维导图仍从这一页右上角的「导图」进。
+                onOutline: (id) => openOutline(id, null),
                 onSearch: () => {},
                 onImport: importNow,
                 onExport: exportTarget,
@@ -30205,6 +35307,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                         setView('home');
                         setShelfOpen(true);
                       },
+                      // R244: 纸面左上角那颗「大纲」——只看这一章，开的是整屏思维导图。
+                      onOutline: () => openOutline(activeNovelId, chapter.id),
+                      // R246 · C2：同一排的「人物」，开整屏人物档案，并默认筛本章。
+                      onCharacters: () => openCharacters(
+                        activeNovelId,
+                        chapter.id,
+                        activeNovel && activeNovel.title,
+                      ),
                       // R33: the 目录 toggle is gone (首页 now restores the
                       // shelf). Lock stays so the writing surface keeps its own
                       // controls even when DSH chrome is hidden.
@@ -30237,6 +35347,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       onRenameTitle: (id, next) =>
                         renameChapterTitle(id != null ? id : chapter.id, next),
                       onDirty: (dirty) => {
+                        editorDirtyRef.current = !!dirty;
                         if (dirty) dirtyDuringSaveRef.current = true;
                         setSaveState((prev) => {
                           if (prev === 'saving') return prev;
@@ -30302,10 +35413,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                           chapterTitle: chapter.title,
                           finalId: chapter.finalVersionId,
                           settings: themeSettings,
-                          onClose: () => setFolioPreview(null),
+                          onClose: () => {
+                            setFolioPreview(null);
+                            setFolioScoreOpen(false);
+                          },
                           onSetFinal: setFolioFinal,
                           onCompare: openProof,
                           onRestore: restoreFolioVersion,
+                          // R241 · F2：AI 打分
+                          onScore: () => setFolioScoreOpen((v) => !v),
+                          scoreOpen: folioScoreOpen,
+                          novelTitle: activeNovel ? activeNovel.title : '',
+                          scoreProvider: settings.submitProvider || '',
+                          scoreModel: settings.submitModel || '',
                         })
                       : null,
                   ),
@@ -30388,10 +35508,46 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 onCompare: openProof,
                 onRestore: restoreFolioVersion,
                 onDelete: deleteFolioVersion,
+                // R241 · F2：版本行「AI 打分」→ 打开预览并展开打分面板。
+                onScore: openFolioScore,
               })
             : null,
         ),
       ),
+      // R243：大纲工作台 — 方案 A。整屏覆盖，和阅读页同一层；编辑器留在下面，
+      // 关掉就回到原来的光标位置。key 用书名，换书时不会带着上一本的选中项。
+      outlineOpen && outlineAt && outlineAt.novelId
+        ? h(NW.OutlinePage, {
+            key: String(outlineAt.novelId),
+            novelId: outlineAt.novelId,
+            focusChapterId: outlineAt.chapterId,
+            chapters: chapters,
+            onClose: closeOutline,
+            onToast: pushToast,
+            onSelectChapter: selectChapter,
+            // R248：大纲页顶上的「人物」→ 同一本书、同一章的人物档案。
+            // openCharacters 自己会关掉大纲层，不需要这里先 closeOutline。
+            onOpenCharacters: () => openCharacters(outlineAt.novelId, outlineAt.chapterId),
+            onChanged: () => {
+              refreshNovels();
+              refreshChapters();
+            },
+          })
+        : null,
+      // R246 · C2：人物档案 — 整屏覆盖，三栏（列表 / 档案与关系 / 日志）。
+      // 同样不改路由；关掉回到写作，光标与未保存的缓冲都还在下面。
+      charactersOpen && charactersAt && charactersAt.novelId
+        ? h(NW.CharactersPage, {
+            key: String(charactersAt.novelId),
+            novelId: charactersAt.novelId,
+            novelTitle: String(charactersAt.title || (activeNovel && activeNovel.title) || ''),
+            focusChapterId: charactersAt.chapterId,
+            chapters: chapters,
+            onClose: closeCharacters,
+            onToast: pushToast,
+            onSelectChapter: selectChapter,
+          })
+        : null,
       // R44: 读一遍 — the book laid out as pages, covering the whole panel.
       //
       // It is an overlay, not a route: the editor stays mounted underneath, so
@@ -30481,10 +35637,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             saveText: statusText + (savedAt ? ' · ' + NW.fmtDate(savedAt) : ''),
             middle: settings.showWordCount === false ? null : h(
               'span',
-              { className: 'nw-status-mid', style: { display: 'inline-flex', gap: '14px', alignItems: 'center' } },
-              h('span', null, '本章 ' + NW.fmtWords(chapterWords) + ' 字'),
-              h('span', null, '本书 ' + NW.fmtWords(wordCounts.novel) + ' 字'),
-              h('span', null, '全部 ' + NW.fmtWords(wordCounts.book) + ' 字'),
+              { className: 'nw-status-mid' },
+              // R251: 状态栏只留此刻真要看的两件事 —— 这一章多少字、今天写了多少。
+              // 「本书」和「全部」是同一堆字的另外两种算法，读起来要换算，
+              // 已经挪到书架/目录里按书看；这里删掉，栏位重新变干净。
+              h('span', { className: 'nw-status-w' }, '本章 ' + NW.fmtWords(chapterWords) + ' 字'),
               // R77: 今日 + 连续。负数也照实说（改稿删字也是当天的账）。
               h(
                 'span',
@@ -30568,7 +35725,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               // id change, so push the restored text into the live buffer.
               const api = editorRef.current;
               if (api && typeof api.setContent === 'function' && typeof loaded.content === 'string') {
-                api.setContent(loaded.content);
+                // R247: setContent resolves true/false; say so when the restored
+                // text could not be written back.
+                const applied = await api.setContent(loaded.content);
+                if (applied === false && aliveRef.current) {
+                  pushToast('恢复的内容已经载入编辑器，但保存没有成功', 'error');
+                }
               }
             },
             onSetBusy: setBusy,
@@ -31115,6 +36277,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const req = p.req || {};
     const list = req.models || null;
     const picked = req.preferred || {};
+    // F2：换模型面板也是独立遮罩，和普通对话框共用同一套键盘规则（打开时聚焦
+    // 第一个可操作控件、Tab 锁在面板内、关闭后把焦点还给触发它的控件）。
+    const boxRef = NW.useDialogFocus();
     const options = useMemo(() => {
       const seen = new Set();
       const rows = [];
@@ -31165,7 +36330,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { className: 'nw-modal-mask', role: 'presentation' },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': NW.t('换个模型重试') },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': NW.t('换个模型重试') },
         h('div', { className: 'nw-modal-head' }, h('h2', null, NW.t('换个模型重试'))),
         h(
           'div',
@@ -31586,24 +36751,62 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     return null;
   }
 
-  function locate(quote, source) {
-    if (!source || !quote) return { start: -1, end: -1 };
-    let at = source.indexOf(quote);
-    if (at >= 0) return { start: at, end: at + quote.length };
-    // A model sometimes hard-wraps a long quote. The manuscript has no newline
-    // there, so retry with line breaks folded into spaces; if that also misses,
-    // the card stays importable with start:-1 and says it cannot locate.
-    const folded = quote.replace(/\s*\n+\s*/g, ' ');
-    if (folded !== quote) {
-      at = source.indexOf(folded);
-      if (at >= 0) return { start: at, end: at + folded.length };
+  /**
+   * G9: 把一段文字按「连续空白折成一个空格」摊平，同时记下折后每个字符来自
+   * 原文的哪一段 [start, end)。模型硬换行时的引文定位要靠它映射回原文偏移。
+   */
+  function foldWithMap(text) {
+    let out = '';
+    const starts = [];
+    const ends = [];
+    let i = 0;
+    while (i < text.length) {
+      const ch = text.charAt(i);
+      if (/\s/.test(ch)) {
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text.charAt(j))) j += 1;
+        out += ' ';
+        starts.push(i);
+        ends.push(j);
+        i = j;
+      } else {
+        out += ch;
+        starts.push(i);
+        ends.push(i + 1);
+        i += 1;
+      }
     }
-    return { start: -1, end: -1 };
+    return { text: out, starts, ends };
+  }
+
+  /**
+   * 在正文里给引文定位。先按原样找；找不到再把两边按空白折平（模型的硬换行
+   * 在正文里可能是空格，或正文自己也有换行），命中后用折字时的映射换回原文
+   * 偏移。两样都找不到返回 null，由调用方记成未定位——绝不返回对不上的区间。
+   */
+  function locate(quote, source) {
+    if (!source || !quote) return null;
+    // A model sometimes hard-wraps a long quote. An exact match wins; otherwise
+    // both sides are folded so line breaks and runs of spaces line up.
+    const at = source.indexOf(quote);
+    if (at >= 0) return { start: at, end: at + quote.length };
+    const foldedSource = foldWithMap(source);
+    const foldedQuote = foldWithMap(quote).text;
+    if (!foldedQuote) return null;
+    const hit = foldedSource.text.indexOf(foldedQuote);
+    if (hit < 0) return null;
+    const last = hit + foldedQuote.length - 1;
+    const start = foldedSource.starts[hit];
+    const end = foldedSource.ends[last];
+    if (!(start >= 0) || !(end > start) || end > source.length) return null;
+    return { start: start, end: end };
   }
 
   function normalise(entry, source) {
     if (!entry || typeof entry !== 'object') return null;
-    const quote = textOf(entry.quote).replace(/\s*\n+\s*/g, ' ');
+    // G9: 保留引文原样（含模型硬换行）。折行匹配只在 locate 里做；卡片上展示的、
+    // 去重用的仍是模型给的那段原文，不再先把它改写成另一串字。
+    const quote = textOf(entry.quote);
     if (!quote) return null;
     const issue = textOf(entry.issue);
     const why = textOf(entry.why);
@@ -31619,8 +36822,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       example,
       kind: canonicalKind(entry.kind),
       severity: canonicalSeverity(entry.severity),
-      start: span.start,
-      end: span.end,
+      start: span ? span.start : -1,
+      end: span ? span.end : -1,
     };
   }
 
@@ -31751,6 +36954,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   function errText(err, fallback) {
     const text = err && err.message ? String(err.message) : '';
     return text || fallback || '未知错误';
+  }
+
+  /**
+   * R243：AI 侧失败一律走 30-io 的统一口径——英文原文（`fetch failed`、
+   * `401`……）不该原样出现在「AI建议」这一栏里。30-io 还没加载时退回旧行为。
+   */
+  function aiError(err, fallback) {
+    if (NW.ai && typeof NW.ai.humanError === 'function') return NW.ai.humanError(err, fallback);
+    return errText(err, fallback);
   }
 
   /** Clamp a number into [lo, hi]; non-finite input falls back to `lo`. */
@@ -32776,7 +37988,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             // Half a loaf is still bread: keep what already arrived and say that
             // the rest is missing instead of throwing the cards away.
             data = { suggestions: streamed, model: '', partial: true };
-            if (streamFailure) setError('流式读到一半断了，下面是收到的部分');
+            // R247: say why (truncated / unparseable / dropped) instead of one
+            // generic sentence; the partial cards below stay.
+            if (streamFailure) setError(aiError(streamFailure, '流式读到一半断了，下面是收到的部分'));
           }
           if (!data) {
             // The unary route is the one with model failover, so a dead default
@@ -32830,7 +38044,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (err && err.code === 'aborted') return;
           const keep = imported.concat(streamed);
           setItems(keep.length ? keep : null);
-          setError(errText(err, '获取AI建议失败'));
+          setError(aiError(err, '获取AI建议失败'));
         } finally {
           if (runRef.current === token) setBusy(false);
           if (runAbortRef.current === controller) runAbortRef.current = null;
@@ -33465,7 +38679,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       h(
         'div',
         { className: 'nw-advice-notebar' },
-        h('span', { style: { flex: '1 1 auto' } }),
+        // R62: the paste entry is a quiet text action at the left of this row,
+        // not a dashed pill hanging off the right edge — a dashed border reads
+        // as a drop zone, and at the right edge it looked like the field's own
+        // corner control.
         h(
           'button',
           {
@@ -33479,6 +38696,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           },
           pasteOpen ? NW.t('收起粘贴') : NW.t('粘贴其他 AI 的建议'),
         ),
+        h('span', { style: { flex: '1 1 auto' } }),
         note
           ? NW.ui.btn({
               kind: 'ghost',
@@ -33616,7 +38834,21 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       body = h(
         'div',
         { className: 'nw-suggest-empty' },
-        NW.icon('sparkle', { size: 24 }),
+        // R62: a bare 24px sparkle over a floating button left two thirds of the
+        // column blank and said nothing about what would happen on click. The
+        // plate, a title, one line of explanation and the button read as an
+        // invitation and fill the void deliberately.
+        h('span', { className: 'nw-suggest-empty-glyph' }, NW.icon('sparkle', { size: 20 })),
+        h(
+          'span',
+          { className: 'nw-suggest-empty-title' },
+          NW.t('让 AI 读一遍这一章'),
+        ),
+        h(
+          'span',
+          { className: 'nw-suggest-empty-hint' },
+          NW.t('不选角度就通读全章；选了只看那几项。'),
+        ),
         busy
           ? h(
               'span',
@@ -34051,7 +39283,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               if (streamError && streamError.code === 'aborted') return;
               if (streamed.length) {
                 // Half a loaf is still bread: keep what already arrived.
-                setError(NW.t('流式读到一半断了，下面是收到的部分'));
+                // R247: keep the host's error code text (truncated etc.), keep cards.
+                setError(aiError(streamError, '流式读到一半断了，下面是收到的部分'));
                 result = { suggestions: [], model: '', partial: true };
               } else {
                 result = null;
@@ -34089,7 +39322,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (runRef.current !== token) return;
           if (err && err.code === 'aborted') return;
           setItems(null);
-          setError(errText(err, '获取AI建议失败'));
+          setError(aiError(err, '获取AI建议失败'));
         } finally {
           if (runRef.current === token) setBusy(false);
         }
@@ -34526,8 +39759,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
   function errText(err, fallback) {
     if (!err) return fallback || '操作失败';
-    const msg = err && err.message ? String(err.message) : String(err);
-    const base = msg || fallback || '操作失败';
+    const base = NW.errText ? NW.errText(err, fallback) : (err && err.message ? String(err.message) : String(err));
     // R34: when every model was tried, the host's message for the last one is
     // rarely the whole story — name the models so 「失败了」 becomes actionable.
     const tried = err && Array.isArray(err.tried) ? err.tried : null;
@@ -34570,6 +39802,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   function ModalShell(props) {
     const { title, children, footer, width, onClose } = props;
     NW.useModalEscape(typeof onClose === 'function', onClose);
+    // F2：所有走 modal()/ModalShell 的对话框共用同一套焦点规则——打开时把焦点
+    // 送进正文，Tab 不许跑出 .nw-modal，关闭时（仍在最上层才）把焦点还给打开它
+    // 的控件。useDialogFocus() 返回一个 ref，挂到 .nw-modal 根节点上即可。
+    const boxRef = NW.useDialogFocus();
     const onPointerDown = (ev) => {
       if (ev.target === ev.currentTarget && typeof onClose === 'function') onClose();
     };
@@ -34578,7 +39814,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { className: 'nw-modal-mask', role: 'presentation', onPointerDown: onPointerDown },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: width ? { maxWidth: width } : undefined },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: width ? { maxWidth: width } : undefined },
         h('div', { className: 'nw-modal-head' }, h('h2', null, title)),
         h('div', { className: 'nw-modal-body' }, children),
         footer ? h('div', { className: 'nw-modal-foot' }, footer) : null,
@@ -35283,6 +40519,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [busy, setBusy] = useState(false);
     const [now, setNow] = useState(() => new Date());
     const night = p.night === true;
+    // F1：App 传入 hasPassword 真相。只有明确为 false 时才切到「还没设置
+    // 密码」的引导态；未传（旧调用/单独预览）保持原来的密码表单。
+    const noPassword = p.hasPassword === false;
     const inputRef = React.useRef(null);
 
     // R202: after a refused attempt focus must come back to the password box,
@@ -35361,9 +40600,40 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         'main',
         { className: 'nw-lock-main' },
         h('div', { className: 'nw-lock-eyebrow' }, night ? 'NIGHT STUDY · ' + NW.t('私密书房') : 'PRIVATE STUDY · ' + NW.t('私密书房')),
-        h('h2', { className: 'nw-lock-title' }, NW.t('书房已上锁')),
+        h('h2', { className: 'nw-lock-title' }, noPassword ? NW.t('书房还没有设置密码') : NW.t('书房已上锁')),
         h('div', { className: 'nw-lock-rule', 'aria-hidden': 'true' }),
-        h(
+        noPassword
+          ? h(
+              'div',
+              { className: 'nw-lock-form' },
+              h(
+                'div',
+                { className: 'nw-lock-error', role: 'status' },
+                NW.t('书房还没有设置密码，输入密码无法解锁。请先设置密码，或返回书房。'),
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '12px', flexWrap: 'wrap' } },
+                typeof p.onLockSetup === 'function'
+                  ? NW.ui.btn({ kind: 'primary', disabled: busy, children: NW.t('设置密码'), onClick: async () => {
+                      if (busy) return;
+                      setBusy(true);
+                      setError('');
+                      try {
+                        await p.onLockSetup();
+                      } catch (err) {
+                        setError(errText(err, '设置密码失败'));
+                      } finally {
+                        setBusy(false);
+                      }
+                    } })
+                  : null,
+                typeof p.onClose === 'function'
+                  ? NW.ui.btn({ disabled: busy, children: NW.t('返回书房'), onClick: () => { p.onClose(); } })
+                  : null,
+              ),
+            )
+          : h(
           'div',
           { className: 'nw-lock-form' },
           h(
@@ -35401,7 +40671,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           ),
         ),
         error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
-        p.onClose
+        !noPassword && p.onClose
           ? h(
               'button',
               { type: 'button', className: 'nw-lock-cancel', onClick: p.onClose, disabled: busy },
@@ -35695,7 +40965,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     const pickCover = async () => {
       try {
-        const files = await NW.io.pickFiles('image/*');
+        // R247: only these three are sniffed by the export pipeline (JPEG/PNG/GIF).
+        const files = await NW.io.pickFiles('image/jpeg,image/png,image/gif');
         const file = files && files[0];
         if (!file) return;
         const buffer = await file.arrayBuffer();
@@ -35742,7 +41013,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           h(
             'span',
             { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } },
-            cover ? h('span', { className: 'nw-dim' }, '已选择') : h('span', { className: 'nw-dim' }, '可选'),
+            cover ? h('span', { className: 'nw-dim' }, '已选择') : h('span', { className: 'nw-dim' }, '可选 JPG / PNG / GIF'),
             NW.ui.btn({ onClick: pickCover, disabled: busy, children: '选择…' }),
             cover ? NW.ui.btn({ kind: 'ghost', onClick: () => setCover(''), children: '清除' }) : null,
           ),
@@ -35921,7 +41192,18 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setBusy(true);
       try {
         const api = p.editorApi && p.editorApi.current;
-        if (api && typeof api.setContent === 'function') api.setContent(result.text);
+        if (!api || typeof api.setContent !== 'function') {
+          if (typeof p.onToast === 'function') p.onToast('排版无法应用：编辑器尚未准备好。', 'error');
+          return;
+        }
+        // G6：setContent 的 Promise 在这份正文确认落盘时才 resolve(true)，写盘失败
+        // 会 resolve(false)。必须等它完成再刷新数据——否则 onRefreshData 读库可能
+        // 抢在写盘前，把旧文回灌进编辑器。落盘失败也绝不提示「已应用」。
+        const applied = await api.setContent(result.text);
+        if (applied === false) {
+          if (typeof p.onToast === 'function') p.onToast('排版没有保存成功，正文保持原样，请重试。', 'error');
+          return;
+        }
         if (typeof p.onRefreshData === 'function') await p.onRefreshData();
         if (typeof p.onToast === 'function') p.onToast('排版已应用到当前章节', 'ok');
         if (typeof p.onClose === 'function') p.onClose();
@@ -36029,7 +41311,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     /** Persists the folder / auto-save / encrypt trio, then mirrors once. */
     const persist = async (patch) => {
       const next = await p.onLibrary(patch);
-      if (!next) return null;
+      // F5：宿主没回配置就算失败——以前这里静默 return null，调用方的
+      // run() 当成功结束，开关停在用户拨到的位置却什么都没存。
+      if (!next) throw new Error('保存备份设置失败');
       setDir(String(next.dir || ''));
       setAuto(next.mirror === true);
       setEncrypt(next.encrypt === true);
@@ -36051,6 +41335,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const marks = countOf('marks');
       const lore = countOf('lore');
       const revisions = countOf('revisions');
+      // R241: 书籍大纲也在快照里，恢复摘要少报它，读起来就像大纲被丢了。
+      const outlines = countOf('outlines');
       // R34: statuses live on the host, so the merge result — not the snapshot —
       // is what actually happened. Report it instead of implying a full restore.
       const merged = res && res.submissions && Number(res.submissions.imported) > 0
@@ -36063,6 +41349,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         chapters + ' 章',
         marks > 0 ? marks + ' 处标注' : '',
         lore > 0 ? lore + ' 条设定' : '',
+        outlines > 0 ? outlines + ' 个大纲节点' : '',
         revisions > 0 ? revisions + ' 条已接收建议' : '',
         merged > 0 ? merged + ' 条投稿状态' : '',
       ].filter(Boolean);
@@ -36081,7 +41368,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // named instead of hidden behind 「小说与章节」.
     const confirmRestore = () =>
       NW.ui.confirm(
-        '恢复会用备份里的内容覆盖小说、章节、便签、标注、设定与已接收建议；备份里没有的部分会保留，不会清空。确定继续？',
+        '恢复会用备份里的内容覆盖小说、章节、便签、标注、设定、人物日志、大纲与已接收建议；备份里没有的部分会保留，不会清空。确定继续？',
         {
           title: '确认恢复',
           danger: true,
@@ -36179,11 +41466,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         NW.ui.toggle({
           checked: auto,
           onChange: (v) => {
-            setAuto(v);
             run('正在保存设置…', async () => {
               if (v && !String(dir || '').trim()) throw new Error('请先选择保存文件夹');
-              await persist({ dir: String(dir).trim(), mirror: v, encrypt: encrypt });
+              await persist({ dir: String(dir || '').trim(), mirror: v, encrypt: encrypt });
             });
+            // F5：不先 setAuto(v)。只有 persist 成功（宿主确实存下了新配置）后，
+            // 上面的 setAuto(next.mirror === true) 才更新控件；失败时开关保持原样，
+            // 错误由 run() 的 catch 显示出来。
           },
           label: '修改后自动保存',
         }),
@@ -36198,11 +41487,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         NW.ui.toggle({
           checked: encrypt,
           onChange: (v) => {
-            setEncrypt(v);
             run('正在保存设置…', async () => {
-              if (!String(dir || '').trim()) return;
-              await persist({ dir: String(dir).trim(), mirror: auto, encrypt: v });
+              // F5：没有目录时以前静默 return；现在明确报错，开关也不动。
+              if (!String(dir || '').trim()) throw new Error('请先选择保存文件夹');
+              await persist({ dir: String(dir || '').trim(), mirror: auto, encrypt: v });
             });
+            // F5：同上，不乐观更新 setEncrypt(v)，仅成功后由 persist 同步控件。
           },
           label: '加密保存',
         }),
@@ -36573,6 +41863,28 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      * `NW.crypto.changePassword` verifies against the stored verifier and only
      * then replaces it — the local helper here owns the DB re-sealing around it.
      */
+    // F4：改密/清密中途放弃时，刚被 decryptAllStrict 还原成明文的正文不能就
+    // 这么留在 IndexedDB 里——settings 仍显示「加密开启」，实际却是明文。
+    // 统一用当前可用的密钥（旧密码，或已在本机生效的新密码）尽力
+    // encryptAllStrict 封回去，并把结果明确告诉用户；加密本身也失败时只能
+    // 提示风险，至少不静默。
+    const resealAfterAbort = async (what) => {
+      try {
+        const report = await NW.db.encryptAllStrict();
+        const left = report && typeof report.failed === 'number' ? report.failed : 0;
+        if (left > 0) {
+          notify(what + '，但有 ' + left + ' 段正文未能重新加密，当前可能仍以明文保存，请解锁后重试', 'error');
+        } else {
+          notify(what + '，正文已恢复加密存储', 'info');
+        }
+      } catch (sealErr) {
+        notify(
+          what + '，且正文未能重新加密（' + errText(sealErr, '加密失败') + '），当前可能仍以明文保存，请解锁后重试',
+          'error',
+        );
+      }
+    };
+
     const setPassword = async () => {
       const changing = !!pwState.has;
       const nextValue = changing ? pwState.nextValue : pwState.value;
@@ -36591,6 +41903,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       }
       setBusy('设置密码…');
       let restored = 0;
+      // F4：decryptAllStrict 成功之后库里已经有明文；直到本次改密完成、
+      // 最终重新加密之前，任何中止/异常路径都必须先把它们封回去。
+      let decrypted = false;
       try {
         if (changing) {
           // Verify the old password without touching the key, then open every
@@ -36606,8 +41921,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             return;
           }
           const openedReport = await NW.db.decryptAllStrict();
+          decrypted = true;
           restored = openedReport.done;
           if (openedReport.failed > 0) {
+            // F4：解密有残留时旧密码仍然有效，先 best-effort 把已解开的正文加密
+            // 回去，再报告「已取消修改密码」——不能一走了之留下明文。
+            await resealAfterAbort('改密已取消');
             setPwState((prev) => Object.assign({}, prev, {
               error: '有 ' + openedReport.failed + ' 段正文无法解密，已取消修改密码',
             }));
@@ -36617,15 +41936,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           try {
             changed = await NW.crypto.changePassword(oldValue, nextValue);
           } catch (err) {
-            // host-mirror: the new password already took effect locally. Re-seal
-            // with it before surfacing the error, or the rows just decrypted stay
-            // plaintext while the UI still says encryption is on.
-            if (err && err.code === 'host-mirror') {
-              try { await NW.db.encryptAllStrict(); } catch (sealErr) { /* the error wins */ }
-            }
+            // F4：host-mirror 时新密码已在本机生效；其它异常时旧密钥仍可用。
+            // 无论哪一种都走下面 catch 里的统一兜底（resealAfterAbort），把刚
+            // 解开的正文重新加密后再把原错误抛给用户。
             throw err;
           }
           if (!changed) {
+            // F4：changePassword 返回 false 时本机仍是旧密码/旧密钥，同样要先把
+            // 明文加密封回去，再提示「密码错误」。
+            await resealAfterAbort('改密未生效');
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
           }
@@ -36645,6 +41964,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           notify('已加密 ' + sealed + ' 段正文', 'info');
         }
       } catch (err) {
+        // F4：任何让改密中途失败的异常（changePassword 的 host-mirror、后续
+        // 刷新/设置抛错等）都在这里统一 best-effort 重新加密，再报原错误。
+        if (changing && decrypted) await resealAfterAbort('改密失败');
         setPwState((prev) => Object.assign({}, prev, { error: errText(err, '设置密码失败') }));
       } finally {
         setBusy('');
@@ -36657,6 +41979,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         return;
       }
       setBusy('清除密码…');
+      // F4：与改密同理——decryptAllStrict 之后若中止（有残留/clearPassword
+      // 返回 false），必须先把明文封回去，settings 仍显示加密开启时尤其如此。
+      let decrypted = false;
       try {
         // Verify against the stored verifier without dropping the key yet: the
         // ciphertext must be opened up BEFORE the password (and key) go away,
@@ -36669,8 +41994,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // R239/A10: never clear the password when a row failed to open —
         // clearing drops the key and leaves that ciphertext unreadable forever.
         const openReport = await NW.db.decryptAllStrict();
+        decrypted = true;
         const restored = openReport.done;
         if (openReport.failed > 0) {
+          await resealAfterAbort('清除密码已取消');
           setPwState((prev) => Object.assign({}, prev, {
             error: '有 ' + openReport.failed + ' 段正文无法解密，已取消清除密码',
           }));
@@ -36678,6 +42005,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         }
         const ok = await NW.crypto.clearPassword(pwState.value);
         if (!ok) {
+          await resealAfterAbort('清除密码未生效');
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
           return;
         }
@@ -39932,7 +45260,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // Forced: the throttle exists for browsing, not for overwriting text.
         if (typeof p.onSnapshotVersion === 'function') await p.onSnapshotVersion(true);
         const api = p.editorApi && p.editorApi.current;
-        if (api && typeof api.setContent === 'function') api.setContent(row.content || '');
+        let applied = true;
+        if (api && typeof api.setContent === 'function') applied = await api.setContent(row.content || '');
+        if (applied === false) {
+          // R247: the version is in the editor but the write failed — keep the
+          // dialog open with the error instead of claiming success.
+          setError('这一版已经放进编辑器，但没能保存成功，请重试');
+          return;
+        }
         if (typeof p.onRefreshData === 'function') await p.onRefreshData();
         if (typeof p.onToast === 'function') p.onToast('已恢复历史版本', 'ok');
         if (typeof p.onClose === 'function') p.onClose();
@@ -40061,6 +45396,1263 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    * 它刻意不做成"知识库"：一栏、一张卡、四类，写完就关。正文永远不引用它，
    * 所以删掉也不会碰稿子。
    */
+  // ================================================== R241 · F1-a 书籍大纲 ====
+  //
+  // 思维导图画布（NW.OutlineCanvas）+ 右侧「节点详情」。数据全走 `NW.db` 的
+  // outlines 桶，坐标不落盘。契约 §3 的硬规矩在这里落地：
+  //   · 中心主题节点 = 书名，虚拟的，不落盘（U-1 / §3.3）
+  //   · 删除必须走既有 `NW.ui.confirm({ danger: true })`，文案区分有子节点 / 叶子，
+  //     取消时不得写盘、不得乐观移除（U-14 / 【裁定 Q5 / Q19】）
+  //   · 「生成章节」只把标题带进章节，**绝不**把摘要塞进正文（【裁定 Q6】）
+  //   · Esc 落在输入框里只退出编辑、不关对话框（U-2）
+  // ===========================================================================
+  NW.dialogs.Outline = function Outline(props) {
+    const p = props || {};
+    const page = p.page === true;
+    const novelId = String((p.dialog && p.dialog.novelId) || (p.novel && p.novel.id) || p.novelId || '');
+    // 「只看本章」：从某章的编辑页进来时，只画这一章挂到的那一支。
+    const focusChapterId = p.focusChapterId == null ? '' : String(p.focusChapterId);
+    const [scope, setScope] = useState(focusChapterId ? 'chapter' : 'book');
+    const [rows, setRows] = useState(null); // null = 读取中
+    const [chapters, setChapters] = useState(Array.isArray(p.chapters) ? p.chapters : []);
+    const [rootTitle, setRootTitle] = useState('');
+    const [selectedId, setSelectedId] = useState('');
+    // R245：整屏页默认只显示导图；选中节点后才浮出内容面板。
+    const [panelOpen, setPanelOpen] = useState(false);
+    // R246：内容栏开合不再重新 fit（缩放会跳），只把画布平移半个侧栏宽。
+    const [panSignal, setPanSignal] = useState({ seq: 0, dx: 0 });
+    const panelPrevRef = useRef(false);
+    const titleRef = useRef(null);
+    useEffect(() => {
+      if (panelPrevRef.current === panelOpen) return undefined;
+      const opening = panelOpen;
+      panelPrevRef.current = panelOpen;
+      setPanSignal((s) => ({ seq: s.seq + 1, dx: opening ? -176 : 176 }));
+      return undefined;
+    }, [panelOpen]);
+    // 内容栏一打开（或换了一个节点）就把光标放进标题：新建小节后可以直接命名，
+    // 不用再点一次输入框。只依赖 panelOpen / selectedId，不跟着 rows 重读抢焦点。
+    useEffect(() => {
+      if (!panelOpen || !selectedId) return;
+      const input = titleRef.current;
+      if (input && typeof input.focus === 'function') {
+        input.focus();
+        if (typeof input.select === 'function') input.select();
+      }
+    }, [panelOpen, selectedId]);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [titleDraft, setTitleDraft] = useState('');
+    const [summaryDraft, setSummaryDraft] = useState('');
+    const [pick, setPick] = useState('');
+
+    const toast = useCallback(
+      (message, kind) => {
+        if (typeof p.onToast === 'function') p.onToast(message, kind);
+      },
+      [p],
+    );
+
+    const reload = useCallback(async () => {
+      if (!novelId) {
+        setRows([]);
+        setError('这本书不存在或已被删除');
+        return;
+      }
+      try {
+        const novel = await NW.db.getNovel(novelId);
+        if (!novel) {
+          setRows([]);
+          setError('这本书不存在或已被删除');
+          return;
+        }
+        setRootTitle(String(novel.title || '未命名小说'));
+        const list = await NW.db.listOutlines(novelId, { enrich: true });
+        setRows(Array.isArray(list) ? list : []);
+        // L2：章节树要跟着大纲一起刷新——「未进大纲的章节」和章节选择器都靠它。
+        if (typeof NW.db.listChapters === 'function') {
+          const chapterRows = await NW.db.listChapters(novelId);
+          setChapters(Array.isArray(chapterRows) ? chapterRows : []);
+        }
+      } catch (err) {
+        // 读失败按契约归一为 [] + 错误行（照 NW.dialogs.Lore 的 reload）。
+        setRows([]);
+        setError(errText(err, '读取大纲失败'));
+      }
+    }, [novelId]);
+
+    useEffect(() => {
+      reload();
+    }, [reload]);
+
+    const selected = useMemo(() => {
+      if (!Array.isArray(rows) || !selectedId) return null;
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && String(rows[i].id) === selectedId) return rows[i];
+      }
+      return null;
+    }, [rows, selectedId]);
+
+    const bookChaptersAll = Array.isArray(chapters) ? chapters : [];
+    const focusChapter = focusChapterId
+      ? bookChaptersAll.find((row) => row && String(row.id) === focusChapterId) || null
+      : null;
+
+    /** 这一章挂到的那个大纲节点（一章最多一个节点绑定，DB 层保证）。 */
+    const focusNode = useMemo(() => {
+      if (!Array.isArray(rows) || !focusChapterId) return null;
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && String(rows[i].chapterId || '') === focusChapterId) return rows[i];
+      }
+      return null;
+    }, [rows, focusChapterId]);
+
+    /**
+     * 画布上真正渲染的那几行。
+     *
+     * 「只看本章」= 这一章那一支（节点自己 + 全部子孙）；分支里任何一个节点在全书
+     * 里被折叠过，这里都强制展开；就算它的上级卷被折叠，本章节点也强制可见——
+     * 这是一个只读结构的局部视图，被折叠藏起来就等于「本章没有内容」。不改盘。 
+     */
+    const viewRows = useMemo(() => {
+      if (!Array.isArray(rows)) return [];
+      if (scope !== 'chapter') return rows;
+      if (!focusNode || typeof NW.outlineLayout.subtree !== 'function') return [];
+      const baseDepth = Number(focusNode.depth) || 0;
+      return NW.outlineLayout.subtree(rows, focusNode.id).map((row) => {
+        if (!row) return row;
+        // 这一支被单独拎出来后，深度从本章节点重新起算：否则上级卷被折叠时，
+        // 本章节点会带着原来的 depth 落在很右边的空列上。
+        const patch = { depth: Math.max(0, (Number(row.depth) || 0) - baseDepth) };
+        if (row.collapsed === true || row.visible === false) {
+          patch.collapsed = false;
+          patch.visible = true;
+        }
+        return Object.assign({}, row, patch);
+      });
+    }, [rows, scope, focusNode]);
+
+    const scopeStats = useMemo(() => {
+      const list = Array.isArray(viewRows) ? viewRows : [];
+      let done = 0;
+      let writing = 0;
+      let words = 0;
+      let volumes = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const node = list[i];
+        const chapter = node && node.chapter;
+        const n = chapter ? Number(chapter.wordCount) || 0 : 0;
+        if (node && node.state === 'done') done += 1;
+        if (node && node.state === 'writing') writing += 1;
+        if (node && String(node.kind || 'chapter') === 'volume') volumes += 1;
+        words += n;
+      }
+      // R265 · 两级大纲里「卷」是上层不是一节：顶栏分开报「N 卷 · M 章」，
+      // 不再把 2 个卷 + 4 个章说成「6 节」。
+      return {
+        total: list.length,
+        done: done,
+        writing: writing,
+        words: words,
+        volumes: volumes,
+        chapters: list.length - volumes,
+      };
+    }, [viewRows]);
+
+    /**
+     * R246 · L2：章节树里存在、但还没有任何大纲节点绑定的章。
+     * 这是「大纲看不见全书」的补丁——作者可以从这里一键补进大纲。
+     */
+    const unboundChapters = useMemo(() => {
+      if (!Array.isArray(rows)) return [];
+      const bound = new Set();
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && rows[i].chapterId) bound.add(String(rows[i].chapterId));
+      }
+      return bookChaptersAll.filter((row) => row && !bound.has(String(row.id)));
+    }, [rows, bookChaptersAll]);
+
+    /** 从本章节点往上的标题链，页头用来告诉作者「现在看的是哪一支」。 */
+    const focusPath = useMemo(() => {
+      if (!focusNode || !Array.isArray(rows)) return [];
+      const byId = new Map(rows.map((row) => [String(row.id), row]));
+      const out = [];
+      let cursor = focusNode;
+      let guard = 0;
+      while (cursor && guard < 40) {
+        out.unshift(String(cursor.title || '未命名'));
+        cursor = cursor.parentId == null ? null : byId.get(String(cursor.parentId));
+        guard += 1;
+      }
+      return out;
+    }, [focusNode, rows]);
+
+    // 进「只看本章」或首次读到数据时，选中这一章那个节点：右侧详情直接是可操作的
+    // 标题 / 摘要 / 绑定 / 删除 / 加子节点，不用再找一遍。
+    useEffect(() => {
+      if (scope !== 'chapter' || !focusNode) return;
+      setSelectedId((prev) => (prev ? prev : String(focusNode.id)));
+    }, [scope, focusNode]);
+
+    useEffect(() => {
+      setTitleDraft(selected ? String(selected.title || '') : '');
+      setSummaryDraft(selected ? String(selected.summary || '') : '');
+      setPick('');
+    }, [selectedId, rows]);
+
+    /** 只改内容不动结构：布局层的结构签名不含这些字段，所以不会重排整棵树。 */
+    const patchRow = (id, patch) => {
+      setRows((prev) =>
+        Array.isArray(prev)
+          ? prev.map((row) =>
+              row && String(row.id) === String(id) ? Object.assign({}, row, patch) : row,
+            )
+          : prev,
+      );
+    };
+
+    /**
+     * R261 · 大纲只分两级：根上放「卷 / 章 / 场景 / 设定」，只有「卷」能收子节点，
+     * 并且卷下面只能放「章」；章是叶子。
+     *   parentId == null          → 在根上新建一章；
+     *   parentId → 卷             → 在卷下新建一章；
+     *   parentId → 章（afterId）  → 「下一章」：插在这一章后面（同一组兄弟里）；
+     *   parentId → 场景 / 设定    → 它们不能再挂子节点，退回到根上新建一章。
+     */
+    const createNode = async (parentId, opts) => {
+      if (!novelId || busy) return null;
+      setBusy('新建中…');
+      setError('');
+      try {
+        const all = Array.isArray(rows) ? rows : [];
+        const parent = parentId == null
+          ? null
+          : all.find((row) => String(row.id) === String(parentId)) || null;
+        const afterId = opts && opts.afterId != null ? String(opts.afterId) : '';
+        let targetParentId = null;
+        if (parent && parent.kind === 'volume') {
+          targetParentId = String(parent.id);
+        } else if (parent && parent.kind === 'chapter') {
+          // 「下一章」：跟这一章同级。父级只可能是卷或根（旧数据里可能是上级章）。
+          const grand = parent.parentId == null
+            ? null
+            : all.find((row) => String(row.id) === String(parent.parentId)) || null;
+          targetParentId = grand && grand.kind === 'volume' ? String(grand.id) : null;
+        }
+        const created = await NW.db.createOutline(novelId, {
+          parentId: targetParentId,
+          kind: 'chapter',
+          title: '未命名章节',
+          ...(afterId ? { afterId: afterId } : {}),
+        });
+        await reload();
+        if (created && created.id) {
+          setSelectedId(String(created.id));
+          return created;
+        }
+        setError('这个位置放不下新节点');
+        return null;
+      } catch (err) {
+        setError(errText(err, '新建大纲失败'));
+        return null;
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /**
+     * 「这一章还没有大纲节点」时的唯一动作：建一个以章名命名的节点并绑上。
+     * 只在页面的本章视图里出现，避免让作者去全书里自己找位置。
+     */
+    const createForFocusChapter = async () => {
+      if (!novelId || !focusChapterId || busy) return;
+      setBusy('新建中…');
+      setError('');
+      try {
+        const title = String((focusChapter && focusChapter.title) || '未命名章节');
+        const created = await NW.db.createOutline(novelId, {
+          parentId: null,
+          kind: 'chapter',
+          title: title,
+        });
+        if (!created || !created.id) throw new Error('新建大纲失败');
+        await NW.db.bindOutlineChapter(created.id, focusChapterId);
+        await reload();
+        setSelectedId(String(created.id));
+        toast('已把「' + title + '」挂进大纲', 'ok');
+      } catch (err) {
+        setError(errText(err, '新建大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const renameNode = async (id, title) => {
+      const text = String(title || '').trim();
+      if (!text) return;
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(id, { title: text });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        patchRow(id, { title: next.title, updatedAt: next.updatedAt });
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      }
+    };
+
+    const saveTitle = async () => {
+      if (!selected) return;
+      const text = String(titleDraft || '').trim();
+      if (!text) {
+        setTitleDraft(String(selected.title || ''));
+        toast('标题不能为空', 'warn');
+        return;
+      }
+      if (text === String(selected.title || '')) return;
+      await renameNode(selected.id, text);
+    };
+
+    const saveSummary = async () => {
+      if (!selected) return;
+      // 摘要不做 trim（契约 §3.8）：作者可能用缩进排版。
+      const text = String(summaryDraft == null ? '' : summaryDraft);
+      if (text === String(selected.summary || '')) return;
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(selected.id, { summary: text });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        patchRow(selected.id, { summary: next.summary, updatedAt: next.updatedAt });
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      }
+    };
+
+    const toggleCollapse = async (id, collapsed) => {
+      setError('');
+      try {
+        await NW.db.setOutlineCollapsed(id, collapsed === true);
+      } catch (err) {
+        setError(errText(err, '保存折叠状态失败'));
+      }
+      // 折叠 / 展开会改变可见子树，必须重读（visible / descendantCount 是派生值）。
+      await reload();
+    };
+
+    const expandNode = async (id) => {
+      try {
+        await NW.db.setOutlineCollapsed(id, false);
+      } catch (err) {
+        setError(errText(err, '展开失败'));
+      }
+      await reload();
+    };
+
+    /** 画布拖拽落定：只在这里写一次盘（U-4）；返回 false 时画布回弹 + toast。 */
+    const moveNode = async (id, parentId, orderIndex) => {
+      setError('');
+      try {
+        const ok = await NW.db.moveOutline(id, parentId, orderIndex);
+        await reload();
+        return ok === true;
+      } catch (err) {
+        setError(errText(err, '移动大纲失败'));
+        await reload();
+        return false;
+      }
+    };
+
+    const removeNode = async (node) => {
+      if (!node || busy) return;
+      // 【裁定 Q19 / U-14】N 必须取 enrich 派生的 descendantCount——折叠态下画布上
+      // 肉眼可见的子节点是 0，照着数会谎报「没有子节点」。
+      const count = Number(node.descendantCount) || 0;
+      const title = String(node.title || '未命名大纲');
+      const message = count > 0
+        ? '删除「' + title + '」？它下面的 ' + count + ' 个子节点会一起删除，删除后无法恢复。'
+        : '删除「' + title + '」？删除后无法恢复。';
+      const ok = await NW.ui.confirm(message, { title: '删除大纲节点', danger: true, okText: '删除' });
+      // 取消 = 不发起任何写盘，也不得先把节点从画布上拿掉（U-14 细则 5）。
+      if (!ok) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteOutline(node.id);
+        setSelectedId('');
+        setPanelOpen(false);
+        await reload();
+      } catch (err) {
+        setError(errText(err, '删除大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const generateChapter = async (node) => {
+      if (!node || busy) return;
+      setBusy('生成章节中…');
+      setError('');
+      try {
+        // 【裁定 Q6】只把标题带进章节；摘要**绝不**进正文。
+        const result = await NW.db.createChapterFromOutline(novelId, node.id);
+        await reload();
+        if (result && result.chapter && result.chapter.id) {
+          setSelectedId(String(node.id));
+        }
+        if (typeof p.onAfterReplace === 'function') await p.onAfterReplace();
+        toast(
+          result && result.created === false
+            ? '这个节点已经绑了章节'
+            : '已生成章节「' + String((result && result.chapter && result.chapter.title) || node.title || '') + '」，正文待写',
+          'ok',
+        );
+      } catch (err) {
+        setError(errText(err, '生成章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：节点的类型。卷 / 伏笔不能绑章节，改成卷时会解除绑定。 */
+    const setKind = async (node, kind) => {
+      if (!node || busy || !kind) return;
+      const nextKind = String(kind);
+      if (nextKind === String(node.kind || 'chapter')) return;
+      // R261 · 两级大纲：卷只能放最外层；卷下面只能放「章」；下面还挂着章的卷
+      // 不能改成别的类型（章是叶子）。先在这里拦下，别等写盘被拒后报「保存失败」。
+      if (nextKind !== 'volume' && node.hasChildren === true) {
+        toast('下面还挂着章节的卷不能改成别的类型', 'warn');
+        return;
+      }
+      const parentRow = node.parentId == null
+        ? null
+        : (rows || []).find((row) => String(row.id) === String(node.parentId)) || null;
+      if (parentRow && nextKind === 'volume') {
+        toast('卷只能放在最外层', 'warn');
+        return;
+      }
+      if (parentRow && parentRow.kind === 'volume' && nextKind !== 'chapter') {
+        toast('卷下面只能放「章」', 'warn');
+        return;
+      }
+      if (node.chapterId && (nextKind === 'volume' || nextKind === 'note')) {
+        const ok = await NW.ui.confirm(
+          '改成「' + (nextKind === 'volume' ? '卷' : '伏笔 / 设定') + '」会解除和「'
+            + String((node.chapter && node.chapter.title) || '当前章节') + '」的绑定。确定吗？',
+          { title: '切换节点类型', danger: true },
+        );
+        if (!ok) return;
+      }
+      setBusy('保存中…');
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(node.id, { kind: nextKind });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：手动状态。'auto' = 交回给章节字数自动判断。 */
+    const setStatus = async (node, value) => {
+      if (!node || busy) return;
+      setBusy('保存中…');
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(node.id, {
+          status: value === 'auto' ? '' : String(value),
+        });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：把章节树里漏掉的章全部补进大纲。 */
+    const importAllChapters = async () => {
+      if (busy) return;
+      setBusy('导入中…');
+      setError('');
+      try {
+        const result = await NW.db.importChaptersToOutline(novelId);
+        await reload();
+        toast(
+          result && result.created
+            ? '已把 ' + result.created + ' 章补进大纲'
+            : '没有需要补的章节',
+          'ok',
+        );
+      } catch (err) {
+        setError(errText(err, '导入章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** R261：只补某一章。大纲只分两级，一律平铺到根上建成一章。 */
+    const attachChapter = async (chapterId) => {
+      if (!novelId || !chapterId || busy) return;
+      const chapter = bookChaptersAll.find((row) => String(row.id) === String(chapterId));
+      if (!chapter) return;
+      setBusy('补进大纲中…');
+      setError('');
+      try {
+        const created = await NW.db.createOutline(novelId, {
+          parentId: null,
+          chapterId: String(chapterId),
+          kind: 'chapter',
+          title: String(chapter.title || '未命名章节'),
+        });
+        await reload();
+        if (created && created.id) setSelectedId(String(created.id));
+        toast('已把「' + String(chapter.title || '') + '」补进大纲', 'ok');
+      } catch (err) {
+        setError(errText(err, '补进大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const bindExisting = async (node, chapterId) => {
+      if (!node || !chapterId || busy) return;
+      setBusy('绑定中…');
+      setError('');
+      try {
+        const next = await NW.db.bindOutlineChapter(node.id, String(chapterId));
+        if (!next) {
+          setError('这一卷下面还有章节，不能直接把它变成「章」');
+          toast('这一卷下面还有章节，不能直接关联为章', 'warn');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '绑定章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const unbind = async (node) => {
+      if (!node || busy) return;
+      setBusy('解绑中…');
+      setError('');
+      try {
+        await NW.db.bindOutlineChapter(node.id, null);
+        await reload();
+      } catch (err) {
+        setError(errText(err, '解绑失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const jumpToChapter = (chapterId) => {
+      if (typeof p.onSelectChapter === 'function') p.onSelectChapter(chapterId);
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+
+    // 这本书的章节，给「绑定已有章节」下拉用。
+    const bookChapters = (Array.isArray(chapters) ? chapters : [])
+      .filter((row) => row && String(row.novelId) === novelId)
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(a.order) || 0) - (Number(b.order) || 0)
+          || String(a.id).localeCompare(String(b.id)),
+      );
+
+    // R265 · 面板上的小标签共用的名字表（和画布上的类型 / 状态一一对应）。
+    const KIND_NAMES = { volume: '卷', chapter: '章', scene: '场景', note: '伏笔' };
+    const STATE_NAMES = { done: '已写', writing: '在写', todo: '待写' };
+
+    const detail = (() => {
+      if (!selected) {
+        return h(
+          'div',
+          { className: 'nw-outline-detail nw-outline-detail-empty' },
+          rows == null ? NW.ui.spinner('读取…') : '点一个节点，这里显示它的详情。',
+        );
+      }
+      const chapter = selected.chapter || null;
+      const words = chapter ? Number(chapter.wordCount) || 0 : 0;
+      const state = String(selected.bindState || 'unbound');
+      const kind = String(selected.kind || 'chapter');
+      const canBind = kind === 'chapter' || kind === 'scene';
+      const statusValue = selected.stateAuto ? 'auto' : String(selected.status || 'auto');
+      const bindText = state === 'bound'
+        ? chapter
+          ? '已绑定：' + String(chapter.title || '未命名章节') + ' · ' + words + ' 字'
+            + (words === 0 ? ' · 正文待写' : '')
+          : '已绑定章节'
+        : state === 'orphan'
+          ? '章节已删除（可以解绑或重新绑定）'
+          : '未绑定章节';
+      const acts = [];
+      if (canBind && state !== 'bound') {
+        acts.push(
+          NW.ui.btn({
+            kind: 'primary',
+            disabled: !!busy,
+            onClick: () => generateChapter(selected),
+            children: '生成章节',
+          }),
+        );
+      }
+      if (state === 'bound' && chapter) {
+        acts.push(
+          NW.ui.btn({
+            disabled: !!busy,
+            onClick: () => jumpToChapter(chapter.id),
+            children: '跳到该章',
+          }),
+        );
+      }
+      if (state !== 'unbound') {
+        acts.push(
+          NW.ui.btn({
+            disabled: !!busy,
+            onClick: () => unbind(selected),
+            children: '解绑',
+          }),
+        );
+      }
+      const picker = canBind && (state === 'unbound' || state === 'orphan')
+        ? h(
+            'div',
+            { className: 'nw-outline-pick' },
+            NW.ui.select({
+              value: pick,
+              ariaLabel: '选择要绑定的章节',
+              options: [{ value: '', label: '选一章…' }].concat(
+                bookChapters.map((row, index) => ({
+                  value: String(row.id),
+                  label: NW.chapterLabel
+                    ? NW.chapterLabel(row, index + 1)
+                    : ('第 ' + (index + 1) + ' 章 · ' + String(row.title || '未命名章节')),
+                })),
+              ),
+              onChange: (value) => setPick(value),
+            }),
+            NW.ui.btn({
+              disabled: !!busy || !pick,
+              onClick: () => bindExisting(selected, pick),
+              children: state === 'orphan' ? '重新绑定' : '绑定已有章节',
+            }),
+          )
+        : null;
+      const summaryLength = String(summaryDraft || '').trim().length;
+      const titleLength = String(titleDraft || '').length;
+      // R265 · 「节点内容」不再是一摞 label + input：每一块都是一张有标题行
+      // （标签 + 计数）的小卡片，绑定关系放进独立的一张卡，长说明收进 <details>。
+      // 可访问性标签（aria-label）和按钮文字保持原样，读屏和测试照旧找得到。
+      return h(
+        'div',
+        { className: 'nw-outline-detail' },
+        h(
+          'div',
+          { className: 'nw-omp-field nw-omp-field-title' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '标题'),
+            h('span', { className: 'nw-omp-field-count' }, titleLength + ' / 80'),
+          ),
+          h('input', {
+            className: 'nw-input',
+            ref: titleRef,
+            value: titleDraft,
+            maxLength: 80,
+            spellCheck: false,
+            'aria-label': '节点标题',
+            onChange: (ev) => setTitleDraft(ev.target.value),
+            onBlur: saveTitle,
+            onKeyDown: (ev) => {
+              if (ev.key === 'Enter') {
+                ev.preventDefault();
+                if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+              }
+            },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'nw-omp-field' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '类型'),
+            h(
+              'span',
+              { className: 'nw-omp-field-count' },
+              canBind ? '可关联章节' : kind === 'volume' ? '章节的上层' : '自由节点',
+            ),
+          ),
+          NW.ui.seg({
+            value: kind,
+            ariaLabel: '大纲节点类型',
+            options: [
+              { value: 'volume', label: '卷' },
+              { value: 'chapter', label: '章' },
+              { value: 'scene', label: '场景' },
+              { value: 'note', label: '伏笔' },
+            ],
+            onChange: (value) => setKind(selected, value),
+          }),
+        ),
+        canBind
+          ? h(
+              'div',
+              { className: 'nw-omp-field' },
+              h(
+                'div',
+                { className: 'nw-omp-field-head' },
+                h('span', { className: 'nw-omp-field-label' }, '写作状态'),
+                h(
+                  'span',
+                  { className: 'nw-omp-field-count' },
+                  selected.stateAuto ? '按章节自动' : '手动指定',
+                ),
+              ),
+              NW.ui.seg({
+                value: statusValue,
+                ariaLabel: '写作状态',
+                options: [
+                  { value: 'auto', label: '自动' },
+                  { value: 'todo', label: '待写' },
+                  { value: 'writing', label: '在写' },
+                  { value: 'done', label: '已写' },
+                ],
+                onChange: (value) => setStatus(selected, value),
+              }),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'nw-omp-field nw-omp-field-summary' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '摘要'),
+            h('span', { className: 'nw-omp-field-count' }, summaryLength + ' 字'),
+          ),
+          h('textarea', {
+            className: 'nw-textarea',
+            rows: 6,
+            maxLength: 2000,
+            value: summaryDraft,
+            spellCheck: false,
+            'aria-label': '节点摘要',
+            placeholder: '这一段要发生什么？写给以后接着写的自己。',
+            onChange: (ev) => setSummaryDraft(ev.target.value),
+            onBlur: saveSummary,
+          }),
+        ),
+        h(
+          'div',
+          { className: 'nw-outline-bind', 'data-state': canBind ? state : 'note' },
+          h(
+            'div',
+            { className: 'nw-omp-bindhead' },
+            h('span', { className: 'nw-omp-field-label' }, '关联章节'),
+            canBind
+              ? h(
+                  'span',
+                  { className: 'nw-omp-bindchip', 'data-state': state },
+                  state === 'bound' ? '已绑定' : state === 'orphan' ? '章节已删除' : '未绑定',
+                )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'nw-outline-bindstate', 'data-state': canBind ? state : 'note' },
+            canBind
+              ? bindText
+              : kind === 'volume'
+                ? '卷是章节的上层，不绑定正文；在卷卡片的加号上新建一章。'
+                : '伏笔是自由节点，不绑定正文，可以先把想法记在这里。',
+          ),
+          acts.length ? h('div', { className: 'nw-outline-bindacts' }, acts) : null,
+          picker,
+        ),
+        h(
+          'div',
+          { className: 'nw-outline-acts nw-outline-acts-dup' },
+          // R261 · 只有「卷」能往下加章；「章」是叶子，只能在后面接下一章。
+          String(selected.kind || 'chapter') === 'volume'
+            ? NW.ui.btn({
+                disabled: !!busy,
+                onClick: () => createNode(selected.id),
+                children: '在卷下新建一章',
+              })
+            : selected.kind === 'chapter'
+              ? NW.ui.btn({
+                  disabled: !!busy,
+                  onClick: () => {
+                    setPanelOpen(false);
+                    createNode(selected.id, { afterId: selected.id });
+                  },
+                  children: '新建下一章',
+                })
+              : null,
+          NW.ui.btn({
+            kind: 'danger',
+            disabled: !!busy,
+            onClick: () => removeNode(selected),
+            children: '删除节点',
+          }),
+        ),
+        h(
+          'details',
+          { className: 'nw-omp-helpbox' },
+          h('summary', null, '操作提示'),
+          h(
+            'p',
+            { className: 'nw-outline-footnote' },
+            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章是叶子。选中章后用顶部的「新建下一章」在它后面接一章。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
+          ),
+        ),
+      );
+    })();
+
+    /**
+     * 【U-2】Esc 落在输入框里只 `blur()` 退出编辑，不关对话框。
+     * 走既有的 `NW.useModalEscape`（Escape 归属栈）：上面叠着确认框时，这份监听
+     * 根本不是栈顶，不会抢走那一次 Esc。
+     */
+    const onEsc = () => {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (active && active.closest && active.closest('.nw-input, .nw-textarea')) {
+        try {
+          active.blur();
+        } catch (err) {
+          /* 失焦失败也不能把对话框关掉 */
+        }
+        return;
+      }
+      // 整屏页：Esc 先收内容浮层，再按一次才回写作。
+      if (page && panelOpen) {
+        setPanelOpen(false);
+        return;
+      }
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+    NW.useModalEscape(true, onEsc);
+    const boxRef = NW.useDialogFocus();
+
+    const scopeEmpty = scope === 'chapter' && rows != null && !focusNode;
+    // R261 · 这一章只挂了一个节点：大纲只分两级，章就是叶子，不再往下拆小节。
+    // 不再画「书名 → 一张孤零零的卡」，改成一张本章工作台：看字数 / 状态 / 简介，
+    // 需要改内容就进全书画布编辑这张卡，或者直接回正文写这一章。
+    const scopeLeafEmpty = scope === 'chapter' && !!focusNode && viewRows.length === 1;
+    const focusSummaryText = String(
+      (focusNode && (focusNode.summary || (focusNode.chapter && focusNode.chapter.summary))) || '',
+    ).trim();
+    const focusWords = focusNode && focusNode.chapter ? Number(focusNode.chapter.wordCount) || 0 : 0;
+    const focusTarget = focusNode && focusNode.chapter ? Number(focusNode.chapter.targetWords) || 0 : 0;
+    const focusPct = focusTarget > 0 ? Math.min(100, Math.round((focusWords / focusTarget) * 100)) : 0;
+
+    const stage = scopeEmpty
+      ? h(
+          'div',
+          { className: 'nw-outline-stage nw-omp-stage-empty' },
+          h(
+            'div',
+            { className: 'nw-omp-empty' },
+            h('strong', null, '这一章还没有大纲'),
+            h(
+              'p',
+              null,
+              '给「' + String((focusChapter && focusChapter.title) || '当前章')
+                + '」建一个章节节点，记下这一章要写的内容。',
+            ),
+            NW.ui.btn({
+              kind: 'primary',
+              disabled: !!busy,
+              onClick: createForFocusChapter,
+              children: '建一个本章节点',
+            }),
+          ),
+        )
+      : scopeLeafEmpty
+        ? h(
+            'div',
+            { className: 'nw-outline-stage nw-omp-stage-empty', 'data-leaf': '1' },
+            h(
+              'div',
+              { className: 'nw-omp-empty nw-omp-leaf' },
+              h('div', { className: 'nw-omp-empty-kicker' }, '本章 · 骨架'),
+              h(
+                'div',
+                { className: 'nw-omp-leafgrid' },
+                h(
+                  'div',
+                  { className: 'nw-omp-leafmain' },
+                  h('strong', null, '「' + String(focusNode.title || '本章') + '」就是这一章的大纲'),
+                  h(
+                    'p',
+                    null,
+                    '这张卡已关联「'
+                      + String((focusNode.chapter && focusNode.chapter.title) || (focusChapter && focusChapter.title) || '本章')
+                      + '」。写下这一章要发生什么，正文就有骨架。',
+                  ),
+                  focusSummaryText
+                    ? h('p', { className: 'nw-omp-empty-quote' }, focusSummaryText)
+                    : h('p', { className: 'nw-omp-leafhint' }, '还没有本章简介。回正文写一句「这一章要发生什么」，这里就能看到。'),
+                ),
+                h(
+                  'div',
+                  { className: 'nw-omp-leafstats' },
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '本章字数'),
+                    h('strong', null, focusWords.toLocaleString('zh-CN')),
+                  ),
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '目标'),
+                    h('strong', null, focusTarget > 0 ? focusTarget.toLocaleString('zh-CN') : '—'),
+                  ),
+                  focusTarget > 0
+                    ? h(
+                        'div',
+                        { className: 'nw-omp-leafbar', title: focusPct + '%' },
+                        h('i', { style: { width: focusPct + '%' } }),
+                      )
+                    : null,
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '状态'),
+                    h(
+                      'strong',
+                      { 'data-state': focusNode.state || 'todo' },
+                      focusNode.state === 'done' ? '已写' : focusNode.state === 'writing' ? '在写' : '待写',
+                    ),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'nw-omp-empty-acts' },
+                NW.ui.btn({
+                  kind: 'primary',
+                  disabled: !!busy,
+                  onClick: () => {
+                    setScope('book');
+                    setSelectedId(String(focusNode.id));
+                    setPanelOpen(true);
+                  },
+                  children: '去全书画布编辑',
+                }),
+                NW.ui.btn({
+                  disabled: !!busy,
+                  onClick: () => jumpToChapter(focusChapterId),
+                  children: '回正文写这一章',
+                }),
+              ),
+            ),
+          )
+        : NW.OutlineCanvas
+        ? h(NW.OutlineCanvas, {
+            nodes: viewRows,
+            rootTitle: rootTitle,
+            ready: rows != null,
+            selectedId: selectedId,
+            currentNodeId: focusNode ? String(focusNode.id) : '',
+            busy: busy,
+            scoped: scope === 'chapter',
+            chapters: bookChapters,
+            unboundChapters: scope === 'book' ? unboundChapters : [],
+            panSignal: panSignal,
+            onSelect: (id) => {
+              setSelectedId(String(id));
+              setPanelOpen(true);
+            },
+            onRename: renameNode,
+            onToggleCollapse: toggleCollapse,
+            onExpand: expandNode,
+            onMove: moveNode,
+            onCreateRoot: () => createNode(null),
+            onAddChild: (id) => {
+              // 新节点会立刻在画布上进入「起标题」状态，内容浮层先收起，
+              // 免得同一个标题出现两个输入框。
+              setPanelOpen(false);
+              return createNode(id);
+            },
+            // R261 · 「下一章」：在这一章后面插一章，跟它同级（父级是卷或根）。
+            onAddNext: (id) => {
+              setPanelOpen(false);
+              return createNode(id, { afterId: String(id) });
+            },
+            onDelete: (node) => removeNode(node),
+            onBindChapter: (id, chapterId) => (
+              chapterId == null ? unbind({ id: id }) : bindExisting({ id: id }, chapterId)
+            ),
+            onImportChapters: importAllChapters,
+            onAttachChapter: attachChapter,
+            onToast: toast,
+          })
+        : h('div', { className: 'nw-outline-stage' }, '大纲画布组件缺失');
+
+    const body = page
+      ? h(
+          'div',
+          { className: 'nw-outline nw-outline-page' },
+          h(
+            'div',
+            { className: 'nw-omp-work' },
+            h('div', { className: 'nw-omp-stagewrap' }, stage),
+            panelOpen && selected
+              ? h(
+                  'aside',
+                  {
+                    className: 'nw-omp-inspector',
+                    'aria-label': '节点内容',
+                    'data-kind': String(selected.kind || 'chapter'),
+                    'data-state': String(selected.state || 'todo'),
+                  },
+                  h(
+                    'div',
+                    { className: 'nw-omp-inspector-head' },
+                    h(
+                      'div',
+                      { className: 'nw-omp-insp-headtext' },
+                      h('span', { className: 'nw-omp-insp-kicker' }, '节点内容'),
+                      h(
+                        'strong',
+                        { className: 'nw-omp-insp-name', title: String(selected.title || '未命名') },
+                        String(selected.title || '未命名'),
+                      ),
+                      h(
+                        'span',
+                        { className: 'nw-omp-insp-tags' },
+                        h(
+                          'span',
+                          { className: 'nw-omp-tag', 'data-kind': String(selected.kind || 'chapter') },
+                          KIND_NAMES[String(selected.kind || 'chapter')] || '章',
+                        ),
+                        h(
+                          'span',
+                          { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
+                          STATE_NAMES[String(selected.state || 'todo')] || '待写',
+                        ),
+                        selected.chapter
+                          ? h(
+                              'span',
+                              { className: 'nw-omp-tag nw-omp-tag-words' },
+                              (Number(selected.chapter.wordCount) || 0).toLocaleString('zh-CN') + ' 字',
+                            )
+                          : null,
+                      ),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'nw-omp-inspector-close',
+                        'aria-label': '收起节点内容',
+                        title: '收起',
+                        onClick: () => setPanelOpen(false),
+                      },
+                      NW.icon('x', { size: 13 }),
+                    ),
+                  ),
+                  detail,
+                )
+              : null,
+          ),
+        )
+      : h('div', { className: 'nw-outline' }, stage, detail);
+
+    if (page) {
+      const scopeSwitch = focusChapterId
+        ? h(
+            'div',
+            { className: 'nw-omp-scope', role: 'tablist', 'aria-label': '大纲范围' },
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: 'nw-omp-scopebtn',
+                'data-on': scope === 'book' ? '1' : '0',
+                'aria-selected': scope === 'book' ? 'true' : 'false',
+                onClick: () => {
+                  setScope('book');
+                  // 切到全书仍停在这一章那个节点上：作者是从正文过来的，
+                  // 不该一切视图就把选中丢了。
+                  setSelectedId(focusNode ? String(focusNode.id) : '');
+                  setPanelOpen(false);
+                },
+              },
+              '全书',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: 'nw-omp-scopebtn',
+                'data-on': scope === 'chapter' ? '1' : '0',
+                'aria-selected': scope === 'chapter' ? 'true' : 'false',
+                onClick: () => {
+                  setScope('chapter');
+                  setSelectedId(focusNode ? String(focusNode.id) : '');
+                  setPanelOpen(false);
+                },
+              },
+              '只看本章',
+            ),
+          )
+        : null;
+
+      return h(
+        'section',
+        { className: 'nw-omp', role: 'dialog', 'aria-modal': 'true', 'aria-label': '书籍大纲' },
+        h(
+          'header',
+          { className: 'nw-omp-bar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-omp-back',
+              onClick: () => {
+                if (typeof p.onClose === 'function') p.onClose();
+              },
+            },
+            NW.icon('chevleft', { size: 14 }),
+            h('span', null, '回到写作'),
+          ),
+          h(
+            'div',
+            { className: 'nw-omp-heading' },
+            h('span', null, '大纲'),
+            h('strong', { title: rootTitle }, rootTitle),
+            focusChapterId
+              ? h(
+                  'em',
+                  { title: focusPath.join(' › ') },
+                  focusPath.length ? focusPath.join(' › ') : String((focusChapter && focusChapter.title) || '当前章'),
+                )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'nw-omp-stats' },
+            scopeStats.volumes
+              ? h('span', { className: 'nw-omp-stat' }, h('b', null, scopeStats.volumes), ' 卷')
+              : null,
+            h('span', { className: 'nw-omp-stat' }, h('b', null, scopeStats.chapters), ' 章'),
+            h('span', { className: 'nw-omp-statsep', 'aria-hidden': 'true' }),
+            h('span', { className: 'nw-omp-stat' }, '已写 ', h('b', null, scopeStats.done)),
+            scopeStats.writing
+              ? h('span', { className: 'nw-omp-stat' }, '在写 ', h('b', null, scopeStats.writing))
+              : null,
+            h('span', { className: 'nw-omp-statsep', 'aria-hidden': 'true' }),
+            h('span', { className: 'nw-omp-stat' }, '共 ', h('b', null, NW.fmtWords ? NW.fmtWords(scopeStats.words) : scopeStats.words), ' 字'),
+            scope === 'chapter' && focusNode && focusNode.chapter && Number(focusNode.chapter.targetWords) > 0
+              ? h(
+                  'span',
+                  { className: 'nw-omp-target' },
+                  '本章 ' + (Number(focusNode.chapter.wordCount) || 0)
+                    + ' / ' + Number(focusNode.chapter.targetWords),
+                )
+              : null,
+          ),
+          // R248：人物档案从纸面左上角搬到这里。大纲和人物是同一件事的两面——
+          // 「这一章要发生什么」和「谁在里面」——所以在同一张桌上给个门，
+          // 而不是在正文边上再挂第二颗按钮。
+          typeof p.onCharacters === 'function'
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-omp-chars',
+                  title: '人物档案 · 本章出场与人物日志',
+                  onClick: () => {
+                    if (typeof p.onCharacters === 'function') p.onCharacters();
+                  },
+                },
+                NW.icon('person', { size: 13 }),
+                h('span', null, '人物'),
+              )
+            : null,
+          scopeSwitch,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-omp-close',
+              'aria-label': '关闭大纲',
+              title: '关闭大纲',
+              onClick: () => {
+                if (typeof p.onClose === 'function') p.onClose();
+              },
+            },
+            NW.icon('x', { size: 14 }),
+          ),
+        ),
+        error ? h('div', { className: 'nw-omp-error', role: 'alert' }, error) : null,
+        h('div', { className: 'nw-omp-body' }, body),
+      );
+    }
+
+    return h(
+      'div',
+      {
+        className: 'nw-modal-mask',
+        role: 'presentation',
+        onPointerDown: (ev) => {
+          if (ev.target === ev.currentTarget && typeof p.onClose === 'function') p.onClose();
+        },
+      },
+      h(
+        'div',
+        {
+          ref: boxRef,
+          className: 'nw-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '书籍大纲',
+          style: { maxWidth: '1120px' },
+        },
+        h(
+          'div',
+          { className: 'nw-modal-head' },
+          h('h2', null, '书籍大纲'),
+          NW.ui.iconBtn('✕', NW.t('关闭'), p.onClose),
+        ),
+        h('div', { className: 'nw-modal-body' }, body),
+        h(
+          'div',
+          { className: 'nw-modal-foot' },
+          error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
+          closeBtn(p),
+        ),
+      ),
+    );
+  };
+
   NW.dialogs.Lore = function Lore(props) {
     const p = props || {};
     const novelId = String((p.dialog && p.dialog.novelId) || (p.novel && p.novel.id) || '');
@@ -40070,6 +46662,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const [query, setQuery] = useState('');
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
+    // R241 · F1-b：人物日志。null = 还没读 / 正在读；[] = 这个人没有日志。
+    const [journals, setJournals] = useState(null);
+    const [journalBusy, setJournalBusy] = useState('');
+    const [journalError, setJournalError] = useState('');
+    // { id: ''|entryId, at, chapterId, text } —— id 为空是「新增」。
+    const [journalDraft, setJournalDraft] = useState(null);
 
     const reload = useCallback(async () => {
       if (!novelId) {
@@ -40100,16 +46698,44 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       );
     }, [rows, query]);
 
+    /**
+     * R241 · F1-b：读这个人的日志（时间倒序，DB 层已排好，UI 不得再排）。
+     * 读失败按契约归一为 [] 并在日志区显示错误行——不能因为读日志失败就把整个
+     * 设定集对话框打不开。
+     */
+    const loadJournals = useCallback(async (loreId) => {
+      if (!loreId) {
+        setJournals(null);
+        setJournalDraft(null);
+        setJournalError('');
+        return;
+      }
+      setJournals(null);
+      try {
+        const list = await NW.db.listJournals(loreId);
+        setJournals(Array.isArray(list) ? list : []);
+        setJournalError('');
+      } catch (err) {
+        setJournals([]);
+        setJournalError(errText(err, '读取日志失败'));
+      }
+    }, []);
+
     const openRow = (row) => {
       setActiveId(row.id);
       setDraft({ id: row.id, name: row.name, kind: row.kind, body: row.body || '' });
       setError('');
+      setJournalDraft(null);
+      loadJournals(row.id);
     };
 
     const startNew = () => {
       setActiveId('');
       setDraft({ id: '', name: '', kind: 'character', body: '' });
       setError('');
+      setJournals(null);
+      setJournalDraft(null);
+      setJournalError('');
     };
 
     const save = async () => {
@@ -40122,13 +46748,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       setBusy('保存中…');
       setError('');
       try {
+        let savedId = draft.id;
         if (draft.id) {
           await NW.db.updateLore(draft.id, { name: name, kind: draft.kind, body: draft.body });
         } else {
           const created = await NW.db.createLore({ novelId: novelId, name: name, kind: draft.kind, body: draft.body });
-          if (created && created.id) setActiveId(created.id);
+          if (created && created.id) {
+            setActiveId(created.id);
+            savedId = created.id;
+          }
         }
         await reload();
+        // 新卡刚建出来 / kind 刚被改过，日志区都要跟着重读一遍。
+        if (savedId) {
+          setDraft(Object.assign({}, draft, { id: savedId }));
+          await loadJournals(savedId);
+        }
         if (typeof p.onToast === 'function') p.onToast('设定已保存', 'ok');
       } catch (err) {
         setError(errText(err, '保存失败'));
@@ -40149,6 +46784,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         await NW.db.deleteLore(draft.id);
         setDraft(null);
         setActiveId('');
+        setJournals(null);
+        setJournalDraft(null);
+        setJournalError('');
         await reload();
       } catch (err) {
         setError(errText(err, '删除失败'));
@@ -40156,6 +46794,331 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     };
 
     const KIND_LABELS = { character: '人物', place: '地点', item: '道具', note: '设定' };
+
+    // ---- R241 · F1-b 人物日志 ------------------------------------------------
+    // 与 10-db.js 的 JOURNAL_LIMIT / JOURNAL_TEXT_MAX 同值：那边是写入层的硬约束
+    // （超限抛错、单条 slice），这边只负责提前拦和显示 N / 200。
+    const JOURNAL_LIMIT = 1000;
+    const JOURNAL_TEXT_MAX = 1000;
+
+    /** epoch ms → <input type="datetime-local"> 认的本地时间串。 */
+    const toLocalInput = (ms) => {
+      const d = new Date(Number(ms) || Date.now());
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return (
+        d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+      );
+    };
+    /** 本地时间串 → epoch ms；空串 / 解析失败一律回落「现在」。 */
+    const fromLocalInput = (value) => {
+      const at = Date.parse(String(value || ''));
+      return Number.isFinite(at) && at > 0 ? at : Date.now();
+    };
+    /** 日志的时间要读到「哪一天」，NW.fmtDate 同年只给月-日，这里补全。 */
+    const fmtDay = (ms) => {
+      const d = new Date(Number(ms) || 0);
+      if (!ms || Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return (
+        d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+      );
+    };
+
+    const journalCount = Array.isArray(journals) ? journals.length : 0;
+    const journalFull = journalCount >= JOURNAL_LIMIT;
+
+    // 这本书的章节（按 order 排），给「关联章节」下拉和条目标题用。
+    const bookChapters = (Array.isArray(p.chapters) ? p.chapters : [])
+      .filter((row) => row && String(row.novelId) === novelId)
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(a.order) || 0) - (Number(b.order) || 0)
+          || String(a.id).localeCompare(String(b.id)),
+      );
+    const chapterById = new Map(bookChapters.map((row) => [String(row.id), row]));
+
+    /**
+     * 【契约 §4.3】把人物改成别的东西会连日志一起删掉，必须先问；取消就停在人物。
+     * 没有日志时不弹（0 条删了也不心疼）。
+     */
+    const changeKind = async (value) => {
+      if (!draft) return;
+      if (draft.kind === 'character' && value !== 'character' && draft.id && journalCount > 0) {
+        const ok = await NW.ui.confirm(
+          '改成「' + (KIND_LABELS[value] || '设定') + '」后，这个人的 ' + journalCount + ' 条日志会一并删除。确定吗？',
+          { title: '切换类型', danger: true },
+        );
+        if (!ok) return;
+      }
+      setDraft(Object.assign({}, draft, { kind: value }));
+    };
+
+    const startJournal = () => {
+      // 【裁定 Q11】满了不许静默 disabled：按钮仍可点，点了把原因说出来。
+      if (journalFull) {
+        if (typeof p.onToast === 'function') {
+          p.onToast('日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些', 'warn');
+        }
+        return;
+      }
+      setJournalDraft({ id: '', at: toLocalInput(Date.now()), chapterId: null, text: '' });
+      setJournalError('');
+    };
+
+    const editJournal = (entry) => {
+      setJournalDraft({
+        id: entry.id,
+        at: toLocalInput(entry.at),
+        chapterId: entry.chapterId || null,
+        text: entry.text,
+      });
+      setJournalError('');
+    };
+
+    const saveJournal = async () => {
+      if (!journalDraft || !draft || !draft.id) return;
+      const text = String(journalDraft.text || '').trim();
+      if (!text) {
+        setJournalError('日志内容不能为空');
+        return;
+      }
+      setJournalBusy('保存中…');
+      setJournalError('');
+      try {
+        const at = fromLocalInput(journalDraft.at);
+        const chapterId = journalDraft.chapterId ? String(journalDraft.chapterId) : null;
+        if (journalDraft.id) {
+          await NW.db.updateJournal(draft.id, journalDraft.id, { at: at, chapterId: chapterId, text: text });
+        } else {
+          await NW.db.addJournal(draft.id, { at: at, chapterId: chapterId, text: text });
+        }
+        setJournalDraft(null);
+        await loadJournals(draft.id);
+        if (typeof p.onToast === 'function') p.onToast('日志已保存', 'ok');
+      } catch (err) {
+        // 「已满 200 条」「内容不能为空」都是 DB 层抛的错，原样显示——
+        // 静默丢最旧的一条是契约明令禁止的。
+        setJournalError(errText(err, '保存日志失败'));
+      } finally {
+        setJournalBusy('');
+      }
+    };
+
+    const removeJournal = async (entry) => {
+      if (!draft || !draft.id || !entry) return;
+      const ok = await NW.ui.confirm('删掉这条日志？', { title: '删除日志', danger: true });
+      if (!ok) return;
+      setJournalBusy('删除中…');
+      setJournalError('');
+      try {
+        await NW.db.deleteJournal(draft.id, entry.id);
+        if (journalDraft && journalDraft.id === entry.id) setJournalDraft(null);
+        await loadJournals(draft.id);
+      } catch (err) {
+        setJournalError(errText(err, '删除日志失败'));
+      } finally {
+        setJournalBusy('');
+      }
+    };
+
+    /** 日志区：只有人物渲染（其它三类整区不渲染，既有形态不动）。 */
+    const journalArea = (() => {
+      if (!draft || draft.kind !== 'character') return null;
+      const head = h(
+        'div',
+        { className: 'nw-journal-head' },
+        h('span', { className: 'nw-journal-title' }, '人物日志'),
+        h(
+          'span',
+          { className: 'nw-journal-count', 'data-full': journalFull ? '1' : '0' },
+          journalCount + ' / ' + JOURNAL_LIMIT,
+        ),
+      );
+      if (!draft.id) {
+        return h(
+          'div',
+          { className: 'nw-journal' },
+          head,
+          h('div', { className: 'nw-journal-hint' }, '先保存这张卡，再给这个人记日志。'),
+        );
+      }
+      const addBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'nw-btn',
+          'data-kind': 'primary',
+          'data-blocked': journalFull ? '1' : '0',
+          'aria-disabled': journalFull ? 'true' : 'false',
+          title: journalFull
+            ? '日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些'
+            : '记一条新的日志',
+          onClick: startJournal,
+        },
+        '记一条',
+      );
+      const entryRow = (entry) => {
+        const chapter = entry.chapterId ? chapterById.get(String(entry.chapterId)) : null;
+        const chapterState = !entry.chapterId ? 'none' : chapter ? 'bound' : 'gone';
+        const chapterLabel = !entry.chapterId
+          ? '未关联章节'
+          : chapter
+            ? String(chapter.title || '未命名章节')
+            : '章节已删除';
+        const edited = Number(entry.updatedAt) > Number(entry.createdAt);
+        return h(
+          'div',
+          {
+            key: entry.id,
+            className: 'nw-journal-item',
+            'data-editing': journalDraft && journalDraft.id === entry.id ? '1' : '0',
+          },
+          h(
+            'div',
+            { className: 'nw-journal-meta' },
+            h(
+              'span',
+              {
+                className: 'nw-journal-at',
+                title:
+                  '记于 ' + fmtDay(entry.createdAt)
+                  + (edited ? ' · 改于 ' + fmtDay(entry.updatedAt) : ''),
+              },
+              fmtDay(entry.at),
+            ),
+            h(
+              'span',
+              { className: 'nw-journal-chapter', 'data-state': chapterState },
+              chapterLabel,
+            ),
+            chapter
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-btn',
+                    'data-kind': 'ghost',
+                    onClick: () => {
+                      if (typeof p.onSelectChapter === 'function') p.onSelectChapter(entry.chapterId);
+                      if (typeof p.onClose === 'function') p.onClose();
+                    },
+                  },
+                  '跳到该章',
+                )
+              : null,
+          ),
+          h('div', { className: 'nw-journal-text' }, entry.text),
+          h(
+            'div',
+            { className: 'nw-journal-acts' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-btn',
+                'data-kind': 'ghost',
+                disabled: !!journalBusy,
+                onClick: () => editJournal(entry),
+              },
+              '编辑',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-btn',
+                'data-kind': 'danger',
+                disabled: !!journalBusy,
+                onClick: () => removeJournal(entry),
+              },
+              '删除',
+            ),
+          ),
+        );
+      };
+      const textLen = journalDraft ? String(journalDraft.text || '').length : 0;
+      const form = journalDraft
+        ? h(
+            'div',
+            { className: 'nw-journal-form' },
+            NW.ui.field({
+              label: '发生时间（可以补记过去）',
+              children: NW.ui.input({
+                type: 'datetime-local',
+                value: journalDraft.at,
+                ariaLabel: '日志发生时间',
+                onChange: (value) => setJournalDraft(Object.assign({}, journalDraft, { at: value })),
+              }),
+            }),
+            NW.ui.field({
+              label: '关联章节',
+              children: NW.ui.select({
+                value: journalDraft.chapterId ? String(journalDraft.chapterId) : '',
+                ariaLabel: '关联章节',
+                options: [{ value: '', label: '未关联章节' }].concat(
+                  bookChapters.map((row, index) => ({
+                    value: String(row.id),
+                    label: NW.chapterLabel
+                    ? NW.chapterLabel(row, index + 1)
+                    : ('第 ' + (index + 1) + ' 章 · ' + String(row.title || '未命名章节')),
+                  })),
+                ),
+                onChange: (value) =>
+                  setJournalDraft(Object.assign({}, journalDraft, { chapterId: value || null })),
+              }),
+            }),
+            NW.ui.field({
+              label: '日志内容',
+              hint: textLen + ' / ' + JOURNAL_TEXT_MAX,
+              children: h('textarea', {
+                className: 'nw-textarea',
+                rows: 4,
+                maxLength: JOURNAL_TEXT_MAX,
+                value: journalDraft.text,
+                placeholder: '这个人在这一章做了什么、发生了什么变化…',
+                'aria-label': '日志内容',
+                spellCheck: false,
+                onChange: (ev) =>
+                  setJournalDraft(Object.assign({}, journalDraft, { text: ev.target.value })),
+              }),
+            }),
+            h(
+              'div',
+              { className: 'nw-journal-formacts' },
+              NW.ui.btn({
+                kind: 'primary',
+                onClick: saveJournal,
+                disabled: !!journalBusy,
+                children: journalBusy || '保存日志',
+              }),
+              NW.ui.btn({
+                onClick: () => {
+                  setJournalDraft(null);
+                  setJournalError('');
+                },
+                disabled: !!journalBusy,
+                children: '取消',
+              }),
+            ),
+          )
+        : null;
+      return h(
+        'div',
+        { className: 'nw-journal' },
+        h('div', { className: 'nw-journal-head' }, head, addBtn),
+        journalError ? h('div', { className: 'nw-lock-error', role: 'alert' }, journalError) : null,
+        journals == null
+          ? NW.ui.spinner('读取…')
+          : journals.length === 0
+            ? h('div', { className: 'nw-journal-hint' }, '还没有日志。记下这个人在第几章做了什么。')
+            : h('div', { className: 'nw-journal-items', role: 'list' }, journals.map(entryRow)),
+        form,
+      );
+    })();
 
     const list = h(
       'div',
@@ -40219,7 +47182,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 { value: 'item', label: '道具' },
                 { value: 'note', label: '设定' },
               ],
-              onChange: (value) => setDraft(Object.assign({}, draft, { kind: value })),
+              onChange: changeKind,
             }),
           }),
           NW.ui.field({
@@ -40232,6 +47195,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               onChange: (value) => setDraft(Object.assign({}, draft, { body: value })),
             }),
           }),
+          // R241 · F1-b：日志区插在「记下要知道的事」之后、错误行之前（契约 §4.4）。
+          journalArea,
           error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
           h(
             'div',
@@ -41269,6 +48234,1569 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   };
 })();
 
+/* ==== 96-characters-page.js ==== */
+;(() => {
+  'use strict';
+
+  const { useState, useEffect, useMemo, useCallback, useRef } = React;
+  const { h } = NW;
+
+  // 整屏层：与大纲页同一套「贴在宿主标题栏下面」的铺满方式。
+  NW.CSS_PARTS = NW.CSS_PARTS || [];
+  NW.CSS_PARTS.push(`
+.nw-root.nw-charactering{position:fixed;
+  inset:max(var(--nw-chrome-top,0px),var(--dsh-frame-top-clearance,0px),var(--dsh-windows-titlebar-height,0px),var(--dsh-frame-chrome-top,0px)) 0 0 0;
+  z-index:900;height:auto;}
+`);
+
+  const KIND_LABEL = {
+    event: '事件',
+    psych: '心理',
+    relation: '关系',
+    foreshadow: '伏笔',
+    item: '道具',
+    injury: '伤病',
+    other: '其它',
+  };
+  const KIND_ORDER = ['event', 'psych', 'relation', 'foreshadow', 'item', 'injury', 'other'];
+  const LOG_LIMIT = 1000;
+
+  function textOf(value) {
+    return String(value == null ? '' : value).trim();
+  }
+
+  // ---- R266：列表筛选的三个纯函数 --------------------------------------------
+  // 之前这段判定只写在组件里的 `filtered` memo 里，别处（切筛选、重载、新建）
+  // 想「选中的人必须留在可见列表里」时没法复用，于是出现了两处不一致：
+  //   · 本章筛选为空时左栏写「还没有人物」；
+  //   · 右栏却还摊着一个不在本章出场、已被筛掉的选中人物。
+  // 抽成纯函数后，列表渲染和「选谁」用同一份判定。
+  function chapterHit(row, chapterId) {
+    if (!chapterId || !row) return false;
+    if (row.profile && String(row.profile.firstChapterId || '') === String(chapterId)) return true;
+    if (Array.isArray(row.journal)) {
+      return row.journal.some((entry) => String(entry.chapterId || '') === String(chapterId));
+    }
+    return false;
+  }
+
+  function filterHit(row, filter, chapterId) {
+    if (!row) return false;
+    if (filter === 'scene') return chapterHit(row, chapterId);
+    if (filter === 'logged') return Array.isArray(row.journal) && row.journal.length > 0;
+    if (filter === 'related') return Array.isArray(row.relations) && row.relations.length > 0;
+    return true;
+  }
+
+  function rowHay(row) {
+    const profile = (row && row.profile) || {};
+    return [
+      row && row.name,
+      row && row.body,
+      profile.role,
+      profile.faction,
+      (profile.aliases || []).join(' '),
+      (profile.tags || []).join(' '),
+    ].join(' ').toLowerCase();
+  }
+
+  function filterRows(rows, filter, query, chapterId) {
+    const needle = textOf(query).toLowerCase();
+    return (rows || []).filter((row) => {
+      if (!filterHit(row, filter, chapterId)) return false;
+      return !needle || rowHay(row).indexOf(needle) >= 0;
+    });
+  }
+
+  /** 左栏「一个人都没有」时那句话：按筛选说清楚是「还没有」还是「这一栏空着」。 */
+  function emptyListText(filter, query) {
+    if (textOf(query)) return '没有匹配的人物';
+    if (filter === 'scene') return '本章还没有出场人物。把档案里的「首次出场」设成本章，或给他记一条本章日志。';
+    if (filter === 'logged') return '还没有人物记过日志。';
+    if (filter === 'related') return '还没有人物记过关系。';
+    return '还没有人物。点右上角「新建人物」。';
+  }
+
+  /** 右栏空状态：筛选把整张列表筛空了，不是「还没选人」，得说为什么空。 */
+  function emptyMainText(filter) {
+    if (filter === 'scene') {
+      return {
+        title: '这一章还没有出场人物',
+        body: '左栏切到「全部」可以看到书里所有人物；给谁记一条本章日志，或在档案里把「首次出场」设成本章，他就会出现在这里。',
+      };
+    }
+    if (filter === 'logged') {
+      return {
+        title: '还没有人物记过日志',
+        body: '左栏切到「全部」，选中一个人物，在「人物日志」里点「＋ 记一条」。',
+      };
+    }
+    if (filter === 'related') {
+      return {
+        title: '还没有人物记过关系',
+        body: '左栏切到「全部」，选中一个人物，在「人物关系」里点「＋ 记一条关系」。',
+      };
+    }
+    return {
+      title: '选一个人物',
+      body: '左边是这本书里所有人物。选中后，档案、关系和日志都在这一页。',
+    };
+  }
+
+  function splitList(value) {
+    return textOf(value)
+      .split(/[、,，;；\s]+/)
+      .map((one) => one.trim())
+      .filter(Boolean);
+  }
+
+  function msgOf(err, fallback) {
+    if (NW.errText) return NW.errText(err, fallback);
+    const raw = err && err.message ? String(err.message) : String(err || '');
+    return raw || fallback || '操作失败';
+  }
+
+  /** 章节名统一出口：标题自带「第N章」时不再叠一层。 */
+  function chapName(row) {
+    if (!row) return '章节已删除';
+    if (NW.chapterLabel) return NW.chapterLabel(row, Number(row.index) || 0);
+    return '第' + (Number(row.index) || 0) + '章 · ' + String(row.title || '');
+  }
+
+  /** 头像底色固定下来，同一个人翻页、重开都不会换色。 */
+  function toneOf(name) {
+    const s = textOf(name);
+    let sum = 0;
+    for (let i = 0; i < s.length; i += 1) sum = (sum * 31 + s.charCodeAt(i)) % 997;
+    return String(sum % 6);
+  }
+
+  /** 档案表单是否动过：用来挡「改了一半直接切人」。 */
+  function profileEqual(editing, row) {
+    if (!editing || !row) return true;
+    const profile = row.profile || {};
+    const norm = (value) => textOf(value);
+    return norm(editing.name) === norm(row.name)
+      && norm(editing.body) === norm(row.body)
+      && norm(editing.role) === norm(profile.role)
+      && norm(editing.faction) === norm(profile.faction)
+      && norm(editing.aliases).replace(/[、,，;；\s]+/g, '') === (profile.aliases || []).join('').replace(/[、,，;；\s]+/g, '')
+      && norm(editing.tags).replace(/[、,，;；\s]+/g, '') === (profile.tags || []).join('').replace(/[、,，;；\s]+/g, '')
+      && String(editing.firstChapterId || '') === String(profile.firstChapterId || '');
+  }
+
+  function fmtDay(at) {
+    const n = Number(at);
+    if (!Number.isFinite(n) || n <= 0) return '未记时间';
+    const d = new Date(n);
+    const now = new Date();
+    const sameYear = d.getFullYear() === now.getFullYear();
+    return (sameYear ? '' : d.getFullYear() + '年')
+      + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  function fmtClock(at) {
+    const n = Number(at);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
+    const pad = (v) => (v < 10 ? '0' + v : String(v));
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function toLocalInput(ms) {
+    const n = Number(ms);
+    const d = new Date(Number.isFinite(n) && n > 0 ? n : Date.now());
+    const pad = (v) => (v < 10 ? '0' + v : String(v));
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function fromLocalInput(value) {
+    const t = Date.parse(String(value || ''));
+    return Number.isFinite(t) ? t : Date.now();
+  }
+
+  function initials(name) {
+    const s = textOf(name);
+    return s ? s.slice(0, 1) : '人';
+  }
+
+  /**
+   * C2 · 人物档案整屏页。
+   *
+   * 三栏：人物列表 / 档案与关系 / 日志时间轴。数据仍然全部走 lore 行
+   * （profile / relations / journal），页面只读写既有的 DB API，不另造存储。
+   *
+   * `focusChapterId` 是从某一章编辑页进来时带的那一章：列表可以一键筛
+   * 「本章出场」，新日志默认就记在这一章上。
+   */
+  NW.CharactersPage = function CharactersPage(props) {
+    const p = props || {};
+    const novelId = String(p.novelId || (p.dialog && p.dialog.novelId) || '');
+    const focusChapterId = p.focusChapterId == null ? '' : String(p.focusChapterId);
+
+    const [rows, setRows] = useState(null); // null = 读取中
+    const [chapters, setChapters] = useState(Array.isArray(p.chapters) ? p.chapters : []);
+    const [selectedId, setSelectedId] = useState('');
+    // G8: 异步操作把它发起时的选中记下来；响应回来先核对，旧人物的一律丢弃。
+    // selectSeq 让「A → B → 又回到 A」时，第一次 A 的迟到响应也不会被当成当前。
+    const selectedIdRef = useRef('');
+    const selectSeqRef = useRef(0);
+    const selectPerson = useCallback((next) => {
+      const id = next == null ? '' : String(next);
+      if (selectedIdRef.current !== id) selectSeqRef.current += 1;
+      selectedIdRef.current = id;
+      setSelectedId(id);
+    }, []);
+    const isCurrentSelection = useCallback((id, seq) => (
+      selectedIdRef.current === String(id) && selectSeqRef.current === seq
+    ), []);
+    const [journals, setJournals] = useState(null);
+    const [outlines, setOutlines] = useState([]);
+    const [query, setQuery] = useState('');
+    const [filter, setFilter] = useState(focusChapterId ? 'scene' : 'all');
+    const [kindFilter, setKindFilter] = useState('all');
+    const [chapterFilter, setChapterFilter] = useState('all');
+    const [editing, setEditing] = useState(null);
+    const [relDraft, setRelDraft] = useState(null);
+    const [logDraft, setLogDraft] = useState(null);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [freshLogId, setFreshLogId] = useState('');
+
+    const chapterById = useMemo(() => {
+      const map = new Map();
+      chapters.forEach((row, index) => {
+        if (row && row.id != null) map.set(String(row.id), Object.assign({}, row, { index: index + 1 }));
+      });
+      return map;
+    }, [chapters]);
+
+    const selected = useMemo(
+      () => (rows || []).filter((row) => String(row.id) === String(selectedId))[0] || null,
+      [rows, selectedId],
+    );
+    const dirty = !!editing && !!selected && !profileEqual(editing, selected);
+
+    const confirmDiscard = useCallback(async () => {
+      if (!dirty) return true;
+      return NW.ui.confirm('档案改过还没保存，离开就会丢掉这些修改。', {
+        title: '放弃未保存的修改？',
+        danger: true,
+        okText: '放弃修改',
+      });
+    }, [dirty]);
+
+    const toast = useCallback((message, tone) => {
+      setNotice(message || '');
+      if (typeof p.onToast === 'function') p.onToast(message, tone || 'ok');
+    }, [p.onToast]);
+
+    const loadRows = useCallback(async (keepId, override) => {
+      const [lore, chs, outlineRows] = await Promise.all([
+        NW.db.listLore(novelId),
+        NW.db.listChapters(novelId).catch(() => []),
+        NW.db.listOutlines
+          ? NW.db.listOutlines(novelId, { enrich: true }).catch(() => [])
+          : [],
+      ]);
+      const people = (lore || []).filter((row) => row && row.kind === 'character');
+      setRows(people);
+      setChapters(Array.isArray(chs) ? chs : []);
+      setOutlines(Array.isArray(outlineRows) ? outlineRows : []);
+      // R266：选中的人必须留在「当前筛选看得到的列表」里。保留不住 keepId 时落到
+      // 这份列表的第一个（从某章进来时，本章筛选下第一个就是本章出场的人）；
+      // 一个都没有就交回空串——右栏回到空状态，不再指着被筛掉的人。
+      const f = override && override.filter != null ? override.filter : filter;
+      const q = override && override.query != null ? override.query : query;
+      const shown = filterRows(people, f, q, focusChapterId);
+      const want = keepId == null ? selectedId : String(keepId);
+      const hit = want ? shown.filter((row) => String(row.id) === want)[0] : null;
+      if (hit) return String(hit.id);
+      return shown.length ? String(shown[0].id) : '';
+    }, [novelId, selectedId, focusChapterId, filter, query]);
+
+    useEffect(() => {
+      let alive = true;
+      (async () => {
+        try {
+          const id = await loadRows('');
+          if (!alive) return;
+          selectPerson(id);
+        } catch (err) {
+          if (alive) {
+            setRows([]);
+            setError(msgOf(err, '读取人物档案失败'));
+          }
+        }
+      })();
+      return () => { alive = false; };
+      // 只跟书走：换书才重读；selectedId 的变化不该触发整表重载。
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [novelId]);
+
+    useEffect(() => {
+      let alive = true;
+      if (!selectedId) {
+        setJournals([]);
+        return () => { alive = false; };
+      }
+      setJournals(null);
+      NW.db.listJournals(selectedId)
+        .then((list) => { if (alive) setJournals(Array.isArray(list) ? list : []); })
+        .catch((err) => {
+          if (!alive) return;
+          setJournals([]);
+          setError(msgOf(err, '读取人物日志失败'));
+        });
+      return () => { alive = false; };
+    }, [selectedId]);
+
+    useEffect(() => {
+      const onKey = (ev) => {
+        if (!ev || ev.key !== 'Escape') return;
+        // G8: 保存/删除还在飞的时候不许用 Esc 切走档案或丢掉编辑态。
+        if (busy) return;
+        const tag = String((ev.target && ev.target.tagName) || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (logDraft) { setLogDraft(null); return; }
+        if (relDraft) { setRelDraft(null); return; }
+        if (editing) {
+          if (!dirty) { setEditing(null); return; }
+          confirmDiscard().then((ok) => { if (ok) setEditing(null); });
+          return;
+        }
+        if (typeof p.onClose === 'function') p.onClose();
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }, [logDraft, relDraft, editing, dirty, confirmDiscard, p.onClose, busy]);
+
+    useEffect(() => {
+      if (!freshLogId) return undefined;
+      const timer = setTimeout(() => {
+        const nodes = document.querySelectorAll('.nw-chr-log');
+        for (let i = 0; i < nodes.length; i += 1) {
+          if (String(nodes[i].getAttribute('data-log-id') || '') === String(freshLogId)) {
+            try { nodes[i].scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* 老内核忽略平滑 */ }
+            break;
+          }
+        }
+        setFreshLogId('');
+      }, 60);
+      return () => clearTimeout(timer);
+    }, [freshLogId, journals]);
+
+    const localChapterOptions = [{ value: '', label: '未关联章节' }].concat(
+      chapters
+        .slice()
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+        .map((row) => ({
+          value: String(row.id),
+          label: chapName(chapterById.get(String(row.id)) || row),
+        })),
+    );
+    const outlineOptions = [{ value: '', label: '不关联大纲' }].concat(
+      (outlines || []).map((row) => ({ value: String(row.id), label: String(row.title || '未命名节点') })),
+    );
+    const outlineById = useMemo(() => {
+      const map = new Map();
+      (outlines || []).forEach((row) => map.set(String(row.id), row));
+      return map;
+    }, [outlines]);
+
+    const inChapter = useCallback((row) => chapterHit(row, focusChapterId), [focusChapterId]);
+
+    const filtered = useMemo(
+      () => filterRows(rows, filter, query, focusChapterId),
+      [rows, filter, query, focusChapterId],
+    );
+
+    const logCount = useCallback((row) => (
+      row && Array.isArray(row.journal) ? row.journal.length : 0
+    ), []);
+
+    const openRow = async (row) => {
+      if (!row) return;
+      // G8: busy 期间不许切人——否则旧人物的保存响应会落到新人物身上。
+      if (busy) return;
+      if (editing && !(await confirmDiscard())) return;
+      selectPerson(String(row.id));
+      setEditing(null);
+      setRelDraft(null);
+      setLogDraft(null);
+      setError('');
+    };
+
+    const closePage = async () => {
+      if (editing && !(await confirmDiscard())) return;
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+
+    /**
+     * R266：切筛选（全部 / 本章 / 有日志 / 有关系）时，把选中一起带走。
+     * 右栏显示的人必须在左栏列表里：新筛选下还看得见他就留着他，看不见就落到
+     * 新列表第一个；新列表为空就清空选中，右栏给出对应的空状态说明。
+     * 档案改到一半（dirty）先问一句；正在写的日志 / 关系草稿随之收起。
+     */
+    const applyFilter = async (nextFilter) => {
+      if (busy || nextFilter === filter) return;
+      if (editing && dirty) {
+        const ok = await confirmDiscard();
+        if (!ok) return;
+      }
+      setError('');
+      if (editing) setEditing(null);
+      if (relDraft) setRelDraft(null);
+      if (logDraft) setLogDraft(null);
+      setFilter(nextFilter);
+      const nextList = filterRows(rows, nextFilter, query, focusChapterId);
+      const keep = nextList.some((row) => String(row.id) === String(selectedId));
+      selectPerson(keep ? selectedId : (nextList.length ? String(nextList[0].id) : ''));
+    };
+
+    /**
+     * R266：搜索词把选中的人筛出可见列表时，也把选中带走（含清空搜索）。
+     * 切筛选走 applyFilter（会先问一句未保存的档案）；搜索是逐字触发的，这里不弹框：
+     * 正在改档案 / 正在写日志、关系草稿时不动选中（免得打字把草稿顶掉），
+     * 其余情况一律「右栏的人必须在左栏看得见」：有匹配就选第一个，没匹配就清空。
+     */
+    useEffect(() => {
+      if (rows == null) return;
+      if (editing && dirty) return;
+      if (logDraft || relDraft) return;
+      if (selectedId && filtered.some((row) => String(row.id) === String(selectedId))) return;
+      const next = filtered.length ? String(filtered[0].id) : '';
+      if (next === String(selectedId)) return;
+      if (editing) setEditing(null);
+      selectPerson(next);
+    }, [filtered, rows, selectedId, editing, dirty, logDraft, relDraft, selectPerson]);
+
+    const jumpLogs = () => {
+      const el = document.querySelector('.nw-chr-logs');
+      if (el && el.scrollIntoView) {
+        try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { /* 忽略 */ }
+      }
+    };
+
+    const startNew = async () => {
+      if (busy) return;
+      if (editing && !(await confirmDiscard())) return;
+      setBusy('新建中…');
+      setError('');
+      try {
+        // R266：新人物默认就落在当前这一章（档案里预填了「首次出场」= 本章），
+        // 落盘时也一并写进去——否则「本章」筛选下新建的人不进列表，右栏却要他。
+        const row = await NW.db.createLore({
+          novelId: novelId,
+          name: '新人物',
+          kind: 'character',
+          body: '',
+          profile: focusChapterId ? { firstChapterId: focusChapterId } : undefined,
+        });
+        if (!row) throw new Error('没能新建人物');
+        // 当前筛选 / 搜索把新人物挡住时（比如停在「有日志」「有关系」上），退回
+        // 「全部」并清空搜索，保证这张新档案看得见、选得中。
+        const needle = textOf(query).toLowerCase();
+        const visibleNow = filterHit(row, filter, focusChapterId)
+          && (!needle || rowHay(row).indexOf(needle) >= 0);
+        if (!visibleNow) {
+          setFilter('all');
+          setQuery('');
+        }
+        const id = await loadRows(row.id, visibleNow ? null : { filter: 'all', query: '' });
+        selectPerson(id || String(row.id));
+        setEditing({
+          name: '新人物',
+          body: '',
+          role: '',
+          faction: '',
+          aliases: '',
+          tags: '',
+          firstChapterId: focusChapterId || '',
+        });
+        toast('已新建人物，填好档案后保存');
+      } catch (err) {
+        setError(msgOf(err, '新建人物失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const startEdit = () => {
+      if (!selected) return;
+      const profile = selected.profile || {};
+      setEditing({
+        name: String(selected.name || ''),
+        body: String(selected.body || ''),
+        role: String(profile.role || ''),
+        faction: String(profile.faction || ''),
+        aliases: (profile.aliases || []).join('、'),
+        tags: (profile.tags || []).join('、'),
+        firstChapterId: profile.firstChapterId ? String(profile.firstChapterId) : '',
+      });
+      setError('');
+    };
+
+    const saveEdit = async () => {
+      if (!selected || !editing || busy) return;
+      const name = textOf(editing.name);
+      if (!name) {
+        setError('人物名字不能为空');
+        return;
+      }
+      setBusy('保存中…');
+      setError('');
+      try {
+        const profile = {
+          role: textOf(editing.role),
+          faction: textOf(editing.faction),
+          aliases: splitList(editing.aliases),
+          tags: splitList(editing.tags),
+          firstChapterId: editing.firstChapterId ? String(editing.firstChapterId) : null,
+        };
+        await NW.db.updateLore(selected.id, {
+          name: name,
+          body: String(editing.body || ''),
+          kind: 'character',
+          profile: profile,
+        });
+        await loadRows(selected.id);
+        setEditing(null);
+        toast('档案已保存');
+      } catch (err) {
+        setError(msgOf(err, '保存人物档案失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const removeCharacter = async () => {
+      if (!selected || busy) return;
+      const ok = await NW.ui.confirm(
+        '删除「' + String(selected.name || '') + '」？他/她的档案、关系和 '
+          + logCount(selected) + ' 条日志都会一起删掉，无法恢复。',
+        { title: '删除人物', danger: true },
+      );
+      if (!ok) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteLore(selected.id);
+        const id = await loadRows('');
+        selectPerson(id);
+        setEditing(null);
+        toast('人物已删除');
+      } catch (err) {
+        setError(msgOf(err, '删除人物失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const startLog = (entry) => {
+      if (!selected) return;
+      if (!entry && Array.isArray(journals) && journals.length >= LOG_LIMIT) {
+        setError('日志已满 ' + LOG_LIMIT + ' 条，请先删掉一些');
+        return;
+      }
+      setError('');
+      setLogDraft(entry
+        ? {
+            id: entry.id,
+            at: Number(entry.at) > 0 ? toLocalInput(entry.at) : '',
+            chapterId: entry.chapterId ? String(entry.chapterId) : '',
+            outlineId: entry.outlineId ? String(entry.outlineId) : '',
+            kind: entry.kind || 'event',
+            people: (entry.people || []).join('、'),
+            tags: (entry.tags || []).join('、'),
+            text: String(entry.text || ''),
+          }
+        : {
+            id: '',
+            at: '',
+            chapterId: focusChapterId || '',
+            outlineId: '',
+            kind: 'event',
+            people: String(selected.name || ''),
+            tags: '',
+            text: '',
+          });
+    };
+
+    const saveLog = async () => {
+      if (!selected || !logDraft || busy) return;
+      const text = textOf(logDraft.text);
+      if (!text) {
+        setError('日志内容不能为空');
+        return;
+      }
+      // G8: 发起前记下「写的是谁、哪一次选中」。await 回来若已换人（或换走又选回
+      // 同一个人），旧请求带回来的列表/编辑态一律丢弃，不能盖到当前人物上。
+      const ownerId = String(selected.id);
+      const seq = selectSeqRef.current;
+      const draft = logDraft;
+      setBusy('保存中…');
+      setError('');
+      try {
+        const atText = textOf(logDraft.at);
+        const payload = {
+          // 空 = 不记故事内时间（0），而不是偷偷写成「现在」。
+          at: atText ? fromLocalInput(atText) : 0,
+          chapterId: logDraft.chapterId ? String(logDraft.chapterId) : null,
+          outlineId: logDraft.outlineId ? String(logDraft.outlineId) : null,
+          kind: logDraft.kind || 'event',
+          people: splitList(logDraft.people),
+          tags: splitList(logDraft.tags),
+          text: text,
+        };
+        let savedId = logDraft.id;
+        if (logDraft.id) await NW.db.updateJournal(selected.id, logDraft.id, payload);
+        else {
+          const added = await NW.db.addJournal(selected.id, payload);
+          savedId = added && added.id ? added.id : '';
+        }
+        if (!isCurrentSelection(ownerId, seq)) return;
+        // 只收起刚保存的那一份草稿；期间若又起了新草稿，不去动它。
+        setLogDraft((prev) => (prev === draft ? null : prev));
+        const list = await NW.db.listJournals(ownerId);
+        if (!isCurrentSelection(ownerId, seq)) return;
+        setJournals(Array.isArray(list) ? list : []);
+        if (savedId) setFreshLogId(String(savedId));
+        await loadRows(ownerId);
+        if (!isCurrentSelection(ownerId, seq)) return;
+        toast('日志已保存');
+      } catch (err) {
+        if (isCurrentSelection(ownerId, seq)) setError(msgOf(err, '保存人物日志失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const removeLog = async (entry) => {
+      if (!selected || !entry || busy) return;
+      const ok = await NW.ui.confirm('删掉这条日志？', { title: '删除日志', danger: true });
+      if (!ok) return;
+      // G8: 同上，旧人物/上一次选中的删除响应不许改当前人物的列表。
+      const ownerId = String(selected.id);
+      const seq = selectSeqRef.current;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteJournal(ownerId, entry.id);
+        if (!isCurrentSelection(ownerId, seq)) return;
+        const list = await NW.db.listJournals(ownerId);
+        if (!isCurrentSelection(ownerId, seq)) return;
+        setJournals(Array.isArray(list) ? list : []);
+        await loadRows(ownerId);
+      } catch (err) {
+        if (isCurrentSelection(ownerId, seq)) setError(msgOf(err, '删除日志失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const addRelation = async () => {
+      if (!selected || !relDraft || busy) return;
+      if (!relDraft.targetId) {
+        setError('先选一个要关联的人物');
+        return;
+      }
+      setBusy('保存中…');
+      setError('');
+      try {
+        await NW.db.addCharacterRelation(selected.id, {
+          targetId: relDraft.targetId,
+          label: textOf(relDraft.label) || '关系',
+          note: textOf(relDraft.note),
+          sinceChapterId: relDraft.sinceChapterId ? String(relDraft.sinceChapterId) : null,
+        });
+        await loadRows(selected.id);
+        setRelDraft(null);
+        toast('关系已记录');
+      } catch (err) {
+        setError(msgOf(err, '保存人物关系失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const removeRelation = async (relation) => {
+      if (!selected || !relation || busy) return;
+      const target = (rows || []).filter((row) => String(row.id) === String(relation.targetId))[0];
+      const ok = await NW.ui.confirm(
+        '删掉与「' + String((target && target.name) || '未知人物') + '」的这条关系？',
+        { title: '删除关系', danger: true },
+      );
+      if (!ok) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteCharacterRelation(selected.id, relation.id);
+        await loadRows(selected.id);
+      } catch (err) {
+        setError(msgOf(err, '删除人物关系失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const jumpChapter = async (chapterId) => {
+      if (!chapterId || typeof p.onSelectChapter !== 'function') return;
+      if (busy) {
+        toast('还在保存，请稍候再跳转', 'warn');
+        return;
+      }
+      // G4: 离开档案页前先过 confirmDiscard；用户点取消就原地不动。
+      if (!(await confirmDiscard())) return;
+      // 日志里存的是字符串 id；IndexedDB 的章节键可能是数字，必须换回原始键。
+      const row = chapterById.get(String(chapterId));
+      // G4: onSelectChapter 可能是异步的（先 flush 当前章），等它真正完成再关页；
+      // 返回 false 或抛错说明没切成，留在档案页，不能把没保存的修改带走。
+      let ok = true;
+      try {
+        const res = await p.onSelectChapter(row ? row.id : chapterId);
+        if (res === false) ok = false;
+      } catch (err) {
+        ok = false;
+        toast(msgOf(err, '打开章节失败'), 'warn');
+      }
+      if (!ok) return;
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+
+    const jumpOutline = async (outlineId) => {
+      if (busy) {
+        toast('还在保存，请稍候再跳转', 'warn');
+        return;
+      }
+      const node = outlineById.get(String(outlineId));
+      if (!node) {
+        toast('这个大纲节点已被删除', 'warn');
+        return;
+      }
+      if (node.chapterId) {
+        await jumpChapter(node.chapterId);
+        return;
+      }
+      toast('「' + String(node.title || '这个节点') + '」还没绑定章节', 'warn');
+    };
+
+    const selectOptions = [{ value: '', label: '未指定' }].concat(
+      chapters
+        .slice()
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+        .map((row, index) => ({
+          value: String(row.id),
+          label: chapName(Object.assign({}, row, { index: index + 1 })),
+        })),
+    );
+
+    const targetOptions = [{ value: '', label: '选一个人物…' }].concat(
+      (rows || [])
+        .filter((row) => !selected || String(row.id) !== String(selected.id))
+        .map((row) => ({ value: String(row.id), label: String(row.name || '') })),
+    );
+
+    const currentChapter = chapterById.get(focusChapterId) || null;
+    const totalLogs = (journals || []).length;
+    const appearances = (() => {
+      if (!selected) return [];
+      const seen = new Map();
+      const note = (chapterId, delta) => {
+        if (!chapterId) return;
+        const key = String(chapterId);
+        seen.set(key, (seen.get(key) || 0) + delta);
+      };
+      const profile = selected.profile || {};
+      if (profile.firstChapterId) note(profile.firstChapterId, 0);
+      (selected.journal || []).forEach((entry) => note(entry.chapterId, 1));
+      return Array.from(seen.entries())
+        .map((pair) => ({ chapter: chapterById.get(pair[0]), count: pair[1] }))
+        .filter((row) => row.chapter)
+        .sort((a, b) => a.chapter.index - b.chapter.index);
+    })();
+    const incoming = selected
+      ? (rows || []).reduce((out, row) => {
+          if (String(row.id) === String(selected.id)) return out;
+          (row.relations || []).forEach((rel) => {
+            if (String(rel.targetId) === String(selected.id)) out.push({ from: row, rel: rel });
+          });
+          return out;
+        }, [])
+      : [];
+
+    const filterCounts = {
+      all: (rows || []).length,
+      scene: (rows || []).filter((row) => inChapter(row)).length,
+      logged: (rows || []).filter((row) => Array.isArray(row.journal) && row.journal.length > 0).length,
+      related: (rows || []).filter((row) => Array.isArray(row.relations) && row.relations.length > 0).length,
+    };
+
+    // ---------------------------------------------------------------- 左栏 ---
+    const rail = h(
+      'aside',
+      { className: 'nw-chr-rail' },
+      h(
+        'div',
+        { className: 'nw-chr-railhead' },
+        h('div', { className: 'nw-chr-eyebrow' }, '人物'),
+        h(
+          'span',
+          { className: 'nw-chr-count' },
+          rows != null && filtered.length !== rows.length
+            ? filtered.length + ' / ' + rows.length
+            : String((rows || []).length),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'nw-chr-search' },
+        NW.icon('search', { size: 14 }),
+        h('input', {
+          className: 'nw-chr-input nw-chr-searchinput',
+          value: query,
+          placeholder: '搜名字、身份、别名…',
+          'aria-label': '搜索人物',
+          spellCheck: false,
+          onChange: (ev) => setQuery(ev.target.value),
+        }),
+      ),
+      h(
+        'div',
+        { className: 'nw-chr-filters', role: 'tablist' },
+        [
+          { value: 'all', label: '全部' },
+          { value: 'scene', label: '本章' },
+          { value: 'logged', label: '有日志' },
+          { value: 'related', label: '有关系' },
+        ].map((opt) => h(
+          'button',
+          {
+            key: opt.value,
+            type: 'button',
+            role: 'tab',
+            className: 'nw-chr-filter',
+            'data-on': filter === opt.value ? '1' : '0',
+            'aria-selected': filter === opt.value ? 'true' : 'false',
+            onClick: () => { applyFilter(opt.value); },
+          },
+          opt.label,
+          h('span', { className: 'nw-chr-filternum' }, filterCounts[opt.value]),
+        )),
+      ),
+      h(
+        'div',
+        { className: 'nw-chr-list', role: 'list' },
+        rows == null
+          ? h('div', { className: 'nw-chr-dim' }, '读取中…')
+          : filtered.length === 0
+            ? h('div', { className: 'nw-chr-dim' }, emptyListText(filter, query))
+            : filtered.map((row) => {
+                const profile = row.profile || {};
+                const scene = inChapter(row);
+                return h(
+                  'button',
+                  {
+                    key: row.id,
+                    type: 'button',
+                    role: 'listitem',
+                    className: 'nw-chr-item',
+                    'data-on': String(row.id) === String(selectedId) ? '1' : '0',
+                    onClick: () => openRow(row),
+                  },
+                  h('span', { className: 'nw-chr-avatar', 'data-size': 'sm', 'data-tone': toneOf(row.name) }, initials(row.name)),
+                  h(
+                    'span',
+                    { className: 'nw-chr-itemmain' },
+                    h('span', { className: 'nw-chr-itemname' }, String(row.name || '')),
+                    h(
+                      'span',
+                      { className: 'nw-chr-itemmeta' },
+                      [textOf(profile.role), textOf(profile.faction)].filter(Boolean).join(' · ') || '未填身份',
+                    ),
+                  ),
+                  h(
+                    'span',
+                    { className: 'nw-chr-itembadges' },
+                    scene ? h('span', { className: 'nw-chr-pill', 'data-tone': 'scene' }, '本章') : null,
+                    logCount(row) ? h('span', { className: 'nw-chr-pill' }, logCount(row) + ' 条') : null,
+                  ),
+                );
+              }),
+      ),
+    );
+
+    // ---------------------------------------------------------------- 中栏 ---
+    let main = null;
+    if (!selected) {
+      // R266：左栏被筛选筛空时，右栏不再是泛泛的「选一个人物」——说清楚是哪一栏
+      // 空着、怎么让人物进来（与左栏那句提示同一套口径）。
+      const noMatch = rows != null && filtered.length === 0 && !!textOf(query);
+      const blank = noMatch
+        ? { title: '没有匹配的人物', body: '换个关键词试试；清空搜索框就能看到全部人物。' }
+        : ((rows != null && filtered.length === 0) ? emptyMainText(filter) : emptyMainText('all'));
+      main = h(
+        'section',
+        { className: 'nw-chr-main nw-chr-blank' },
+        h('div', { className: 'nw-chr-blankicon' }, NW.icon('person', { size: 30 })),
+        h('h2', null, blank.title),
+        h('p', null, blank.body),
+      );
+    } else if (editing) {
+      main = h(
+        'section',
+        { className: 'nw-chr-main', 'data-editing': '1' },
+        h(
+          'div',
+          { className: 'nw-chr-edithead' },
+          h('div', { className: 'nw-chr-avatar', 'data-size': 'lg', 'data-tone': toneOf(editing.name) }, initials(editing.name)),
+          h('div', { className: 'nw-chr-editkicker' }, '编辑人物档案'),
+          dirty ? h('span', { className: 'nw-chr-dirty' }, '未保存') : null,
+        ),
+        h(
+          'div',
+          { className: 'nw-chr-formgrid' },
+          h('div', { className: 'nw-chr-formgroup' }, '基本信息'),
+          NW.ui.field({
+            label: '姓名',
+            children: NW.ui.input({
+              value: editing.name,
+              placeholder: '例如：沈砚秋',
+              onChange: (value) => setEditing(Object.assign({}, editing, { name: value })),
+            }),
+          }),
+          NW.ui.field({
+            label: '身份',
+            children: NW.ui.input({
+              value: editing.role,
+              placeholder: '例如：主角 / 师姐 / 掌柜',
+              onChange: (value) => setEditing(Object.assign({}, editing, { role: value })),
+            }),
+          }),
+          NW.ui.field({
+            label: '阵营 / 归属',
+            children: NW.ui.input({
+              value: editing.faction,
+              placeholder: '例如：青云宗',
+              onChange: (value) => setEditing(Object.assign({}, editing, { faction: value })),
+            }),
+          }),
+          NW.ui.field({
+            label: '首次出场',
+            children: NW.ui.select({
+              value: editing.firstChapterId,
+              options: selectOptions,
+              onChange: (value) => setEditing(Object.assign({}, editing, { firstChapterId: value })),
+            }),
+          }),
+          h('div', { className: 'nw-chr-formgroup' }, '出场与标签 · 顿号分开'),
+          NW.ui.field({
+            label: '别名',
+            hint: '',
+            children: NW.ui.input({
+              value: editing.aliases,
+              placeholder: '阿秋、沈师姐',
+              onChange: (value) => setEditing(Object.assign({}, editing, { aliases: value })),
+            }),
+          }),
+          NW.ui.field({
+            label: '标签',
+            hint: '',
+            children: NW.ui.input({
+              value: editing.tags,
+              placeholder: '寡言、护短、怕水',
+              onChange: (value) => setEditing(Object.assign({}, editing, { tags: value })),
+            }),
+          }),
+        ),
+        NW.ui.field({
+          label: '小传',
+          children: h('textarea', {
+            className: 'nw-chr-textarea',
+            rows: 8,
+            value: editing.body,
+            placeholder: '出身、说话方式、和谁有旧账、不能碰的底线…',
+            onChange: (ev) => setEditing(Object.assign({}, editing, { body: ev.target.value })),
+          }),
+        }),
+        h(
+          'div',
+          { className: 'nw-chr-formacts' },
+          NW.ui.btn({ kind: 'primary', disabled: !!busy, onClick: saveEdit, children: busy || '保存档案' }),
+          NW.ui.btn({ disabled: !!busy, onClick: () => setEditing(null), children: '取消' }),
+        ),
+      );
+    } else {
+      const profile = selected.profile || {};
+      const relations = Array.isArray(selected.relations) ? selected.relations : [];
+      const aliases = Array.isArray(profile.aliases) ? profile.aliases : [];
+      const tags = Array.isArray(profile.tags) ? profile.tags : [];
+      main = h(
+        'section',
+        { className: 'nw-chr-main' },
+        h(
+          'header',
+          { className: 'nw-chr-profile' },
+          h('div', { className: 'nw-chr-avatar', 'data-size': 'lg', 'data-tone': toneOf(selected.name) }, initials(selected.name)),
+          h(
+            'div',
+            { className: 'nw-chr-profilemain' },
+            h(
+              'div',
+              { className: 'nw-chr-nameline' },
+              h('h1', null, String(selected.name || '')),
+              inChapter(selected)
+                ? h('span', { className: 'nw-chr-pill', 'data-tone': 'scene' }, '本章出场')
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'nw-chr-subline' },
+              [textOf(profile.role), textOf(profile.faction)].filter(Boolean).join(' · ') || '还没有填身份',
+            ),
+            aliases.length
+              ? h('div', { className: 'nw-chr-chips' }, aliases.map((one, i) => h('span', { key: i, className: 'nw-chr-chip' }, one)))
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'nw-chr-profileacts' },
+            NW.ui.btn({ onClick: jumpLogs, disabled: !!busy, children: '日志 ' + logCount(selected) }),
+            NW.ui.btn({ onClick: startEdit, disabled: !!busy, children: '编辑档案' }),
+            NW.ui.btn({ kind: 'danger', onClick: removeCharacter, disabled: !!busy, children: '删除' }),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'nw-chr-facts' },
+          [
+            ['身份', textOf(profile.role) || '—'],
+            ['阵营', textOf(profile.faction) || '—'],
+          ].map((pair) => h(
+            'div',
+            { key: pair[0], className: 'nw-chr-fact' },
+            h('span', null, pair[0]),
+            h('strong', null, pair[1]),
+          )),
+        ),
+        tags.length
+          ? h('div', { className: 'nw-chr-tags' }, tags.map((one, i) => h('span', { key: i, className: 'nw-chr-tag' }, '#' + one)))
+          : null,
+        appearances.length
+          ? h(
+              'div',
+              { className: 'nw-chr-appears' },
+              h('span', { className: 'nw-chr-appearslabel' }, '出场'),
+              appearances.map((row) => h(
+                'button',
+                {
+                  key: row.chapter.id,
+                  type: 'button',
+                  className: 'nw-chr-appear',
+                  title: '跳到' + chapName(row.chapter),
+                  onClick: () => jumpChapter(row.chapter.id),
+                },
+                '第' + row.chapter.index + '章',
+                row.count ? h('em', null, row.count + ' 条') : null,
+              )),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'nw-chr-section' },
+          h('div', { className: 'nw-chr-sectionhead' }, h('h3', null, '小传')),
+          textOf(selected.body)
+            ? h('div', { className: 'nw-chr-body' }, String(selected.body).split(/\n{2,}/).map((para, i) => h('p', { key: i }, para)))
+            : h('div', { className: 'nw-chr-emptyline' }, '还没有小传。点「编辑档案」写下这个人的底色。'),
+        ),
+        h(
+          'div',
+          { className: 'nw-chr-section' },
+          h(
+            'div',
+            { className: 'nw-chr-sectionhead' },
+            h('h3', null, '人物关系'),
+            h('span', { className: 'nw-chr-secnum' }, relations.length + ' 条'),
+            relDraft
+              ? null
+              : h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-chr-textbtn',
+                    onClick: () => {
+                      setRelDraft({ targetId: '', label: '', note: '', sinceChapterId: focusChapterId || '' });
+                      setError('');
+                    },
+                  },
+                  '+ 记一条关系',
+                ),
+          ),
+          relations.length === 0 && !relDraft
+            ? h('div', { className: 'nw-chr-emptyline' }, '还没有关系。记下「谁和谁是什么」，写到对手戏时不用翻前文。')
+            : h(
+                'div',
+                { className: 'nw-chr-relations' },
+                relations.map((rel) => {
+                  const target = (rows || []).filter((row) => String(row.id) === String(rel.targetId))[0];
+                  const since = rel.sinceChapterId ? chapterById.get(String(rel.sinceChapterId)) : null;
+                  return h(
+                    'div',
+                    { key: rel.id, className: 'nw-chr-rel' },
+                    h('span', { className: 'nw-chr-relavatar' }, initials(target && target.name)),
+                    h(
+                      'div',
+                      { className: 'nw-chr-relmain' },
+                      h(
+                        'div',
+                        { className: 'nw-chr-relline' },
+                        h('span', { className: 'nw-chr-relfrom' }, String(selected.name || '')),
+                        h('span', { className: 'nw-chr-relarrow', 'aria-hidden': 'true' }, '→'),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'nw-chr-linkbtn',
+                            disabled: !target,
+                            onClick: () => target && openRow(target),
+                          },
+                          target ? String(target.name || '') : '人物已删除',
+                        ),
+                        h('span', { className: 'nw-chr-rello' }, '：' + String(rel.label || '关系')),
+                      ),
+                      since ? h('div', { className: 'nw-chr-since' }, '始于 ' + chapName(since)) : null,
+                      textOf(rel.note) ? h('p', null, rel.note) : null,
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'nw-chr-iconbtn',
+                        title: '删除这条关系',
+                        'aria-label': '删除这条关系',
+                        onClick: () => removeRelation(rel),
+                      },
+                      NW.icon('x', { size: 12 }),
+                    ),
+                  );
+                }),
+              ),
+          relDraft
+            ? h(
+                'div',
+                { className: 'nw-chr-relform' },
+                h(
+                  'div',
+                  { className: 'nw-chr-relformgrid' },
+                  NW.ui.select({
+                    value: relDraft.targetId,
+                    options: targetOptions,
+                    ariaLabel: '关联人物',
+                    onChange: (value) => setRelDraft(Object.assign({}, relDraft, { targetId: value })),
+                  }),
+                  NW.ui.input({
+                    value: relDraft.label,
+                    placeholder: '关系：师父 / 宿敌 / 债主',
+                    ariaLabel: '关系',
+                    onChange: (value) => setRelDraft(Object.assign({}, relDraft, { label: value })),
+                  }),
+                  NW.ui.select({
+                    value: relDraft.sinceChapterId,
+                    options: selectOptions,
+                    ariaLabel: '从哪一章开始',
+                    onChange: (value) => setRelDraft(Object.assign({}, relDraft, { sinceChapterId: value })),
+                  }),
+                  NW.ui.input({
+                    value: relDraft.note,
+                    placeholder: '备注（可不填）',
+                    ariaLabel: '关系备注',
+                    onChange: (value) => setRelDraft(Object.assign({}, relDraft, { note: value })),
+                  }),
+                ),
+                h(
+                  'div',
+                  { className: 'nw-chr-relpresets' },
+                  ['师父', '宿敌', '债主', '亲属', '旧识'].map((word) => h(
+                    'button',
+                    {
+                      key: word,
+                      type: 'button',
+                      className: 'nw-chr-chipbtn',
+                      'data-on': textOf(relDraft.label) === word ? '1' : '0',
+                      onClick: () => setRelDraft(Object.assign({}, relDraft, { label: word })),
+                    },
+                    word,
+                  )),
+                ),
+                h(
+                  'div',
+                  { className: 'nw-chr-formacts' },
+                  NW.ui.btn({ kind: 'primary', disabled: !!busy || !relDraft.targetId, onClick: addRelation, children: busy || '保存关系' }),
+                  NW.ui.btn({ disabled: !!busy, onClick: () => setRelDraft(null), children: '取消' }),
+                ),
+              )
+            : null,
+        ),
+        incoming.length
+          ? h(
+              'div',
+              { className: 'nw-chr-section' },
+              h(
+                'div',
+                { className: 'nw-chr-sectionhead' },
+                h('h3', null, '别人对他的关系'),
+                h('span', { className: 'nw-chr-secnum' }, incoming.length + ' 条'),
+              ),
+              h(
+                'div',
+                { className: 'nw-chr-incoming' },
+                incoming.map((row) => h(
+                  'button',
+                  {
+                    key: row.from.id + ':' + row.rel.id,
+                    type: 'button',
+                    className: 'nw-chr-incomingrow',
+                    title: '打开' + String(row.from.name || ''),
+                    onClick: () => openRow(row.from),
+                  },
+                  h('strong', null, String(row.from.name || '')),
+                  h('span', { className: 'nw-chr-relarrow', 'aria-hidden': 'true' }, '→'),
+                  h('strong', null, String(selected.name || '')),
+                  h('span', { className: 'nw-chr-rello' }, '：' + String(row.rel.label || '关系')),
+                  row.rel.sinceChapterId && chapterById.get(String(row.rel.sinceChapterId))
+                    ? h('em', null, '始于 ' + chapName(chapterById.get(String(row.rel.sinceChapterId))))
+                    : null,
+                )),
+              ),
+            )
+          : null,
+      );
+    }
+
+    // ---------------------------------------------------------------- 右栏 ---
+    // C5：按章节顺序讲这个人的经历，而不是按「什么时候记的笔记」。
+    const sortedJournals = useMemo(() => {
+      const rank = (entry) => {
+        const chapter = entry && entry.chapterId ? chapterById.get(String(entry.chapterId)) : null;
+        return chapter ? Number(chapter.index) || 0 : 999999;
+      };
+      const time = (entry) => {
+        const n = Number(entry && entry.at);
+        return Number.isFinite(n) && n > 0 ? n : Number.POSITIVE_INFINITY;
+      };
+      return (journals || []).slice().sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (ra === 999999) {
+          // 都没挂章节：最近记的排前面，仍然能当流水账看。
+          return (Number(b.at) || 0) - (Number(a.at) || 0);
+        }
+        const ta = time(a);
+        const tb = time(b);
+        if (ta === tb) return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+        return ta < tb ? -1 : 1;
+      });
+    }, [journals, chapterById]);
+
+    const filteredLogs = sortedJournals.filter((entry) => {
+      if (kindFilter !== 'all' && String(entry.kind || 'event') !== kindFilter) return false;
+      if (chapterFilter === 'current' && String(entry.chapterId || '') !== focusChapterId) return false;
+      if (chapterFilter === 'none' && entry.chapterId) return false;
+      if (chapterFilter !== 'all' && chapterFilter !== 'current' && chapterFilter !== 'none' && String(entry.chapterId || '') !== chapterFilter) return false;
+      return true;
+    });
+
+    const logPanel = h(
+      'aside',
+      { className: 'nw-chr-logs', 'data-form': logDraft ? '1' : '0', 'data-empty': selected ? '0' : '1' },
+      h(
+        'div',
+        { className: 'nw-chr-logshead' },
+        h(
+          'div',
+          { className: 'nw-chr-logstitle' },
+          h('h2', null, '人物日志'),
+          h('span', { className: 'nw-chr-count', title: '单人物上限 ' + LOG_LIMIT + ' 条' }, '本人物 ' + totalLogs + ' 条'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'nw-chr-addlog',
+            disabled: !selected || !!busy,
+            onClick: () => startLog(null),
+          },
+          '+ 记一条',
+        ),
+      ),
+      h(
+        'div',
+        { className: 'nw-chr-logfilters' },
+        NW.ui.select({
+          value: kindFilter,
+          ariaLabel: '日志类型',
+          options: [{ value: 'all', label: '所有类型' }].concat(
+            KIND_ORDER.map((key) => ({ value: key, label: KIND_LABEL[key] })),
+          ),
+          onChange: (value) => setKindFilter(value),
+        }),
+        NW.ui.select({
+          value: chapterFilter,
+          ariaLabel: '按章节筛选',
+          options: [{ value: 'all', label: '全书' }, { value: 'current', label: '本章' }, { value: 'none', label: '未关联章节' }].concat(
+            chapters
+              .slice()
+              .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+              .map((row) => ({ value: String(row.id), label: chapName(chapterById.get(String(row.id)) || row) })),
+          ),
+          onChange: (value) => setChapterFilter(value),
+        }),
+      ),
+      currentChapter
+        ? h('div', { className: 'nw-chr-logcurrent' }, '正在写：' + String(currentChapter.title || '当前章'))
+        : null,
+      !selected
+        ? h('div', { className: 'nw-chr-dim', style: { padding: '18px 2px' } }, '先选一个人物。')
+        : journals == null
+          ? h('div', { className: 'nw-chr-dim', style: { padding: '18px 2px' } }, '读取日志…')
+          : h(
+              'div',
+              { className: 'nw-chr-timeline', role: 'list' },
+              filteredLogs.length === 0
+                ? h(
+                    'div',
+                    { className: 'nw-chr-emptyline', style: { padding: '6px 0 0 18px' } },
+                    totalLogs ? '这个筛选下没有日志' : '还没有日志。记下这个人在这一章做了什么。',
+                  )
+                : filteredLogs.map((entry) => {
+                    const chapter = entry.chapterId ? chapterById.get(String(entry.chapterId)) : null;
+                    const linked = entry.outlineId ? outlineById.get(String(entry.outlineId)) : null;
+                    const kind = String(entry.kind || 'event');
+                    return h(
+                      'article',
+                      { key: entry.id, className: 'nw-chr-log', 'data-kind': kind, 'data-log-id': String(entry.id), role: 'listitem' },
+                      h('span', { className: 'nw-chr-logdot', 'aria-hidden': 'true' }),
+                      h(
+                        'div',
+                        { className: 'nw-chr-loghead' },
+                        h('span', { className: 'nw-chr-logkind' }, KIND_LABEL[kind] || '事件'),
+                        h('span', { className: 'nw-chr-logdate' }, fmtDay(entry.at) + ' ' + fmtClock(entry.at)),
+                        chapter
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'nw-chr-logchap',
+                                onClick: () => jumpChapter(entry.chapterId),
+                              },
+                              chapName(chapter),
+                            )
+                          : h('span', { className: 'nw-chr-logchap', 'data-state': 'none' }, entry.chapterId ? '章节已删' : '未关联章节'),
+                        linked
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'nw-chr-logoutline',
+                                title: '大纲节点：' + String(linked.title || ''),
+                                onClick: () => jumpOutline(entry.outlineId),
+                              },
+                              NW.icon('list', { size: 10 }),
+                              String(linked.title || '大纲节点'),
+                            )
+                          : null,
+                      ),
+                      h('p', { className: 'nw-chr-logtext' }, String(entry.text || '')),
+                      (entry.people && entry.people.length) || (entry.tags && entry.tags.length)
+                        ? h(
+                            'div',
+                            { className: 'nw-chr-logtags' },
+                            (entry.people || []).filter((one) => one && one !== String(selected.name || '')).map((one, i) => h('span', { key: 'p' + i, className: 'nw-chr-logperson' }, one)),
+                            (entry.tags || []).map((one, i) => h('span', { key: 't' + i, className: 'nw-chr-logtag' }, '#' + one)),
+                          )
+                        : null,
+                      h(
+                        'div',
+                        { className: 'nw-chr-logacts' },
+                        h('button', { type: 'button', className: 'nw-chr-textbtn', disabled: !!busy, onClick: () => startLog(entry) }, '编辑'),
+                        h('button', { type: 'button', className: 'nw-chr-textbtn', 'data-tone': 'danger', disabled: !!busy, onClick: () => removeLog(entry) }, '删除'),
+                      ),
+                    );
+                  }),
+            ),
+      logDraft
+        ? h(
+            'div',
+            { className: 'nw-chr-logform' },
+            h(
+              'div',
+              { className: 'nw-chr-logformhead' },
+              h('strong', null, logDraft.id ? '编辑日志' : '新日志'),
+              h(
+                'button',
+                { type: 'button', className: 'nw-chr-iconbtn', 'aria-label': '关闭日志表单', onClick: () => setLogDraft(null) },
+                NW.icon('x', { size: 12 }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'nw-chr-logformrow' },
+              NW.ui.select({
+                value: logDraft.kind,
+                ariaLabel: '日志类型',
+                options: KIND_ORDER.map((key) => ({ value: key, label: KIND_LABEL[key] })),
+                onChange: (value) => setLogDraft(Object.assign({}, logDraft, { kind: value })),
+              }),
+              NW.ui.select({
+                value: logDraft.chapterId,
+                ariaLabel: '关联章节',
+                options: localChapterOptions,
+                onChange: (value) => setLogDraft(Object.assign({}, logDraft, { chapterId: value })),
+              }),
+            ),
+            h(
+              'div',
+              { className: 'nw-chr-logformrow', 'data-single': '1' },
+              h(
+                'label',
+                { className: 'nw-chr-minifield' },
+                h('span', null, '故事内时间（可留空）'),
+                NW.ui.input({
+                  type: 'datetime-local',
+                  value: logDraft.at,
+                  ariaLabel: '故事内时间',
+                  onChange: (value) => setLogDraft(Object.assign({}, logDraft, { at: value })),
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'nw-chr-logformrow', 'data-single': '1' },
+              h(
+                'label',
+                { className: 'nw-chr-minifield' },
+                h('span', null, '关联大纲节点'),
+                NW.ui.select({
+                  value: logDraft.outlineId,
+                  ariaLabel: '关联大纲节点',
+                  options: outlineOptions,
+                  onChange: (value) => setLogDraft(Object.assign({}, logDraft, { outlineId: value })),
+                }),
+              ),
+            ),
+            h('textarea', {
+              className: 'nw-chr-textarea',
+              rows: 5,
+              maxLength: 1000,
+              value: logDraft.text,
+              placeholder: '这一章他做了什么、态度怎么变了…',
+              'aria-label': '日志内容',
+              onChange: (ev) => setLogDraft(Object.assign({}, logDraft, { text: ev.target.value })),
+            }),
+            h(
+              'label',
+              { className: 'nw-chr-minifield' },
+              h('span', null, '同场人物'),
+              NW.ui.input({
+                value: logDraft.people,
+                placeholder: '用顿号分开',
+                ariaLabel: '同场人物',
+                onChange: (value) => setLogDraft(Object.assign({}, logDraft, { people: value })),
+              }),
+            ),
+            h(
+              'label',
+              { className: 'nw-chr-minifield' },
+              h('span', null, '标签'),
+              NW.ui.input({
+                value: logDraft.tags,
+                placeholder: '伏笔、承诺、受伤…',
+                ariaLabel: '日志标签',
+                onChange: (value) => setLogDraft(Object.assign({}, logDraft, { tags: value })),
+              }),
+            ),
+            h(
+              'div',
+              { className: 'nw-chr-formacts' },
+              NW.ui.btn({ kind: 'primary', disabled: !!busy, onClick: saveLog, children: busy || '保存日志' }),
+              NW.ui.btn({ disabled: !!busy, onClick: () => setLogDraft(null), children: '取消' }),
+            ),
+          )
+        : null,
+    );
+
+    return h(
+      'div',
+      { className: 'nw-chr', 'data-focus': focusChapterId ? '1' : '0' },
+      h(
+        'header',
+        { className: 'nw-chr-top' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'nw-chr-back',
+            onClick: closePage,
+          },
+          NW.icon('chevleft', { size: 14 }),
+          '回到写作',
+        ),
+        h(
+          'div',
+          { className: 'nw-chr-brand' },
+          h('span', { className: 'nw-chr-book' }, String(p.novelTitle || '')),
+          h('span', { className: 'nw-chr-slash' }, '/'),
+          h('strong', null, '人物档案'),
+          currentChapter
+            ? h('em', null, String(currentChapter.title || '当前章'))
+            : null,
+        ),
+        h(
+          'div',
+          { className: 'nw-chr-topacts' },
+          h('span', { className: 'nw-chr-topcount' }, (rows || []).length + ' 人'),
+          NW.ui.btn({ kind: 'primary', disabled: !!busy || !novelId, onClick: startNew, children: '新建人物' }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-chr-close',
+              title: '关闭',
+              'aria-label': '关闭人物档案',
+              onClick: closePage,
+            },
+            NW.icon('x', { size: 14 }),
+          ),
+        ),
+      ),
+      notice
+        ? h('div', { className: 'nw-chr-notice', role: 'status' }, notice, h(
+            'button',
+            { type: 'button', className: 'nw-chr-iconbtn', 'aria-label': '关闭提示', onClick: () => setNotice('') },
+            NW.icon('x', { size: 11 }),
+          ))
+        : null,
+      error
+        ? h(
+            'div',
+            { className: 'nw-chr-error', role: 'alert' },
+            NW.icon('warn', { size: 14 }),
+            h('span', null, error),
+            h(
+              'button',
+              { type: 'button', className: 'nw-chr-iconbtn', 'aria-label': '关闭错误提示', onClick: () => setError('') },
+              NW.icon('x', { size: 11 }),
+            ),
+          )
+        : null,
+      h('div', { className: 'nw-chr-cols' }, rail, main, logPanel),
+    );
+  };
+})();
+
 /* ==== 96-motion.js ==== */
 ;(() => {
   'use strict';
@@ -41368,6 +49896,1412 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   }
 }
 `);
+})();
+
+/* ==== 96-outline-canvas.js ==== */
+;(() => {
+  'use strict';
+
+  // ========================================================= 大纲思维导图画布 ====
+  //
+  // R241 · F1-a（契约 §3）。只管「画」和「拖」：
+  //   · 布局、贝塞尔连线、命中测试全部来自 47-outline-layout.js（自研，零第三方库）
+  //   · 缩放 / 平移是纯 React state，**不落盘**（§3.11）
+  //   · 拖拽期间**不写盘**（U-4）：只有 pointerup 才让上层调一次 `moveOutline`
+  //   · 只渲染 `visible === true` 的节点（U-8）——布局层已经把它们筛掉了
+  //
+  // 坐标约定：`layout` 给的是「画布坐标」，原点是中心主题节点的左上角。
+  // 屏幕坐标 = 画布坐标 × zoom + 平移。拖拽命中的点必须先反算回画布坐标，
+  // 否则缩放之后落点判定会整体偏掉。
+  // ===========================================================================
+
+  const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+  const ZOOM_MIN = 0.4;
+  const ZOOM_MAX = 2.4;
+  const ZOOM_STEP = 1.2;
+  const FIT_PAD = 40;
+  // 顶部工具条浮在画布上，底部不再压一条工具条。
+  const FIT_PAD_TOP = 70;
+  const FIT_PAD_BOTTOM = 24;
+  /** 小于这个位移（屏幕像素，曼哈顿距离）算点击，不算拖拽 —— 否则点选节点会误触发移动。 */
+  const DRAG_THRESHOLD = 8;
+
+  /** 拖拽时指针旁边那行字：让人在松手前就知道会发生什么。 */
+  function dropLabel(hit, nodeById) {
+    if (!hit) return '';
+    if (hit.parentId === '__self__') return '不能放进自己的分支';
+    if (hit.parentId === '__keep__') return '松手取消';
+    const target = hit.parentId && hit.parentId !== '__sibling__'
+      ? nodeById.get(String(hit.parentId))
+      : null;
+    if (target) return '成为「' + String(target.title || '') + '」的子节点';
+    if (hit.parentId === '__sibling__') {
+      const sibling = nodeById.get(String(hit.siblingId));
+      if (sibling) return '插到「' + String(sibling.title || '') + '」' + (hit.after ? '后面' : '前面');
+    }
+    return '松手不动';
+  }
+
+  function clampZoom(value) {
+    const z = Number(value);
+    if (!Number.isFinite(z)) return 1;
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+  }
+
+  /** 全部后代 id（不含自己），给 hitTest 判「拖进自己的子树」用。 */
+  function descendantIds(nodes, id) {
+    const byParent = new Map();
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node || node.parentId == null) continue;
+      const key = String(node.parentId);
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key).push(String(node.id));
+    }
+    const out = [];
+    const seen = new Set();
+    const stack = (byParent.get(String(id)) || []).slice();
+    while (stack.length) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      out.push(cur);
+      const kids = byParent.get(cur) || [];
+      for (let i = 0; i < kids.length; i += 1) stack.push(kids[i]);
+    }
+    return out;
+  }
+
+  /**
+   * R261 · 大纲只分两级：只有「卷」能收子节点（章是叶子，场景 / 设定也不能再挂）。
+   * 只算当前视图里看得到的卷；旧数据的 kind 由 enrich 补好，没有就按章处理。
+   */
+  function childHostIds(nodes) {
+    const hosts = new Set();
+    for (let i = 0; i < (nodes || []).length; i += 1) {
+      const node = nodes[i];
+      if (node && String(node.kind || '') === 'volume') hosts.add(String(node.id));
+    }
+    return hosts;
+  }
+
+  NW.OutlineCanvas = function OutlineCanvas(props) {
+    const p = props || {};
+    const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+
+    const nodeById = useMemo(() => {
+      const map = new Map();
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (node && node.id != null) map.set(String(node.id), node);
+      }
+      return map;
+    }, [nodes]);
+
+    /**
+     * 布局只在**结构**变化时重算（§3.9 第 3 条）。
+     *
+     * 摘要、绑定状态、字数这些内容变化不进这个 key，所以改它们不会让整棵树重新
+     * 布局——250 个节点时这是「点一下详情面板」和「卡一下」的区别。
+     */
+    const structureKey = useMemo(() => {
+      let key = '';
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (!node) continue;
+        key +=
+          [
+            node.id, node.parentId, node.order, node.collapsed ? 1 : 0, node.title,
+            node.kind || '', node.displaySummary || '',
+          ].join('\u0001')
+          + '\u0002';
+      }
+      return key;
+    }, [nodes]);
+
+    const stageRef = useRef(null);
+    // R266：舞台宽。窄舞台（<520px，手机 / 极窄面板）走竖排树 —— 布局几何跟宽度
+    // 走，所以宽度得先量出来再算布局；ResizeObserver 只在宽真的变了才更新 state。
+    const [stageW, setStageW] = useState(0);
+    useEffect(() => {
+      const el = stageRef.current;
+      if (!el) return undefined;
+      const read = () => {
+        const w = Math.round(el.clientWidth || 0);
+        setStageW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
+      };
+      read();
+      let ro = null;
+      if (typeof ResizeObserver === 'function') {
+        ro = new ResizeObserver(read);
+        ro.observe(el);
+      }
+      window.addEventListener('resize', read);
+      return () => {
+        if (ro) ro.disconnect();
+        window.removeEventListener('resize', read);
+      };
+    }, []);
+    const narrow = stageW > 0 && stageW < 520;
+
+    const layout = useMemo(
+      () => NW.outlineLayout.layoutTree(nodes, p.rootTitle, {
+        rootless: p.scoped === true,
+        vertical: narrow,
+        width: stageW,
+      }),
+      // 故意只认结构签名：内容 patch 不该重排整棵树。
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [structureKey, p.rootTitle, p.scoped, narrow, stageW],
+    );
+
+    const layoutRef = useRef(layout);
+    layoutRef.current = layout;
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+    const nodeByIdRef = useRef(nodeById);
+    nodeByIdRef.current = nodeById;
+
+    // ---- 视口（缩放 + 平移）：纯 state，不落盘，notify() 重读也不会重置（U-9）----
+    const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
+    const viewRef = useRef(view);
+    viewRef.current = view;
+    const fittedRef = useRef(0);
+
+    /**
+     * 把视口摆回「整棵树」或「树放不下时最该看见的那张卡」。
+     *
+     * mode:
+     *   · 'current'  —— 初次打开 / 切范围 / 点「适应」：树放不下时滚到「当前这一章」。
+     *   · 'selected' —— 内容栏开合后的重新适配：滚到刚点的那张卡，别把它挤出屏幕。
+     *   · 其它       —— 贴左上（树的起点）。
+     * 桌面放得下时三种 mode 结果相同（都是整棵树居中），只有手机上才分叉。
+     */
+    const fitView = useCallback((mode) => {
+      const el = stageRef.current;
+      if (!el) return false;
+      const w = el.clientWidth || 0;
+      const hgt = el.clientHeight || 0;
+      if (!w || !hgt) return false;
+      const lay = layoutRef.current;
+      const b = lay.bounds;
+      // R266 · 竖排树（窄舞台）：每行占满舞台宽、只往下排，不需要横向适配 ——
+      // 缩放恒为 1（除非手动放大过），横向居中；顶部贴齐。比舞台高时整页顶端
+      // 对齐，只把「当前这一章 / 刚点的卡」滚到画面四成高处，不居中（居中会把
+      // 上面几行推到看不见的地方）。
+      if (lay.vertical) {
+        const availH0 = Math.max(1, hgt - FIT_PAD_TOP - FIT_PAD_BOTTOM);
+        const zoom0 = clampZoom(Math.min(1, w / Math.max(1, b.w)));
+        const x0 = Math.round((w - b.w * zoom0) / 2 - b.x * zoom0);
+        const topY = FIT_PAD_TOP - b.y * zoom0;
+        const lowY = FIT_PAD_TOP + availH0 - (b.y + b.h) * zoom0;
+        let y0 = topY;
+        if (b.h * zoom0 > availH0) {
+          const wantV = String(
+            mode === 'selected' ? (p.selectedId || '')
+              : mode === 'current' ? (p.currentNodeId || '') : '',
+          );
+          let focusV = null;
+          if (wantV) {
+            const rowsV = nodesRef.current;
+            for (let i = 0; i < rowsV.length; i += 1) {
+              const row = rowsV[i];
+              if (!row) continue;
+              if (String(row.id) === wantV || (row.chapter && String(row.chapter.id) === wantV)) {
+                focusV = lay.boxes.get(String(row.id)) || null;
+                if (focusV) break;
+              }
+            }
+          }
+          if (focusV && (focusV.y + focusV.h) * zoom0 > availH0 - 4) {
+            // 只在这张卡本来就露不出来时才滚：它已经在首屏里（比如当前章就在最上面
+            // 几行）就保持顶端对齐，免得把全书卡和卷卡顶到浮动工具条底下去。
+            const yc = FIT_PAD_TOP + availH0 * 0.4 - (focusV.y + focusV.h / 2) * zoom0;
+            y0 = Math.min(topY, Math.max(lowY, yc));
+          }
+        }
+        setView({ zoom: zoom0, x: x0, y: Math.round(y0) });
+        return true;
+      }
+      const zx = (w - FIT_PAD * 2) / Math.max(1, b.w);
+      const availH = Math.max(1, hgt - FIT_PAD_TOP - FIT_PAD_BOTTOM);
+      const zy = availH / Math.max(1, b.h);
+      // 只看本章：内容少，允许放到 2.1，不然一小簇卡片漂在大画布中间；
+      // 全书仍然克制，避免整张图看起来像放大镜。
+      const want = Math.min(p.scoped ? 2.1 : 1.35, zx, zy);
+      // R251：窄舞台（手机）上「适应」会把整棵树压到 40%——节点卡只剩 19px 高、
+      // 按钮 9px，等于不可用。窄舞台给一个可读下限 0.8：树比屏幕宽就靠拖拽平移
+      // 看剩下的（画布本来就支持平移）；手动「缩小」仍然能到 40%。
+      const isNarrow = w < 520;
+      const zoom = isNarrow ? Math.max(0.8, Math.min(want, ZOOM_MAX)) : clampZoom(want);
+      const fitsX = b.w * zoom <= w - FIT_PAD * 2;
+      const fitsY = b.h * zoom <= availH;
+      // 树放不下时不能居中——居中会把根节点推到屏幕外。
+      const minX = FIT_PAD - b.x * zoom;
+      const maxX = w - FIT_PAD - (b.x + b.w) * zoom;
+      const minY = FIT_PAD_TOP - b.y * zoom;
+      const maxY = FIT_PAD_TOP + availH - (b.y + b.h) * zoom;
+      // 放不下时 minX > maxX，合法区间是 [maxX, minX]（右对齐 … 左对齐）。
+      const loX = Math.min(minX, maxX);
+      const hiX = Math.max(minX, maxX);
+      const loY = Math.min(minY, maxY);
+      const hiY = Math.max(minY, maxY);
+      let x = fitsX ? (w - b.w * zoom) / 2 - b.x * zoom : minX;
+      let y = fitsY ? FIT_PAD_TOP + (availH - b.h * zoom) / 2 - b.y * zoom : minY;
+      if (!fitsX || !fitsY) {
+        const wantId = String(
+          mode === 'selected' ? (p.selectedId || '')
+            : mode === 'current' ? (p.currentNodeId || '')
+              : '',
+        );
+        let focus = null;
+        if (wantId) {
+          const rows = nodesRef.current;
+          for (let i = 0; i < rows.length; i += 1) {
+            const row = rows[i];
+            if (!row) continue;
+            if (String(row.id) === wantId || (row.chapter && String(row.chapter.id) === wantId)) {
+              focus = layoutRef.current.boxes.get(String(row.id)) || null;
+              if (focus) break;
+            }
+          }
+        }
+        if (focus) {
+          if (!fitsX) {
+            x = Math.min(hiX, Math.max(loX, w * 0.5 - (focus.x + focus.w / 2) * zoom));
+          }
+          if (!fitsY) {
+            y = Math.min(hiY, Math.max(loY, FIT_PAD_TOP + availH * 0.4 - (focus.y + focus.h / 2) * zoom));
+          }
+        }
+      }
+      setView({ zoom: zoom, x: Math.round(x), y: Math.round(y) });
+      return true;
+    }, [p.scoped, p.selectedId, p.currentNodeId]);
+
+    /** 搜索命中后把某个节点移到画布中央，缩放保持不变。 */
+    const centerOn = useCallback((id) => {
+      const el = stageRef.current;
+      const box = layoutRef.current.boxes.get(String(id));
+      if (!el || !box) return;
+      const w = el.clientWidth || 0;
+      const hgt = el.clientHeight || 0;
+      const zoom = viewRef.current.zoom;
+      setSmooth(true);
+      setView({
+        zoom: zoom,
+        x: Math.round(w / 2 - (box.x + box.w / 2) * zoom),
+        y: Math.round(hgt / 2 - (box.y + box.h / 2) * zoom),
+      });
+      window.setTimeout(() => setSmooth(false), 280);
+    }, []);
+
+    /** 方向键在树里移动：→ 子、← 父、↑↓ 兄弟，Enter 改名，Delete 删除。 */
+    const onCanvasKeyDown = (ev) => {
+      const tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      const id = String(p.selectedId || '');
+      const node = id ? nodeByIdRef.current.get(id) : null;
+      if (ev.key === 'Escape') {
+        if (typeof p.onSelect === 'function') p.onSelect('');
+        return;
+      }
+      if (!node) return;
+      const siblings = nodesRef.current.filter(
+        (row) => row && String(row.parentId == null ? '' : row.parentId) === String(node.parentId == null ? '' : node.parentId),
+      );
+      const at = siblings.findIndex((row) => String(row.id) === String(node.id));
+      if (ev.key === 'ArrowRight' && node.children && node.children.length) {
+        ev.preventDefault();
+        p.onSelect(String(node.children[0].id));
+      } else if (ev.key === 'ArrowLeft' && node.parentId != null) {
+        ev.preventDefault();
+        p.onSelect(String(node.parentId));
+      } else if (ev.key === 'ArrowUp' && at > 0) {
+        ev.preventDefault();
+        p.onSelect(String(siblings[at - 1].id));
+      } else if (ev.key === 'ArrowDown' && at >= 0 && at < siblings.length - 1) {
+        ev.preventDefault();
+        p.onSelect(String(siblings[at + 1].id));
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        beginEdit(node);
+      } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+        ev.preventDefault();
+        if (typeof p.onDelete === 'function') p.onDelete(node);
+      }
+    };
+
+    // 数据到位后做一次「初始自适应居中」；之后结构怎么变都不再自动重排视口（U-9）。
+    // R266：等舞台宽量出来再 fit —— 竖排布局的几何依赖舞台宽，首帧 stageW=0 时
+    // 算出来的还是横向布局。横竖排切换（窄舞台进 / 出）时再 fit 一次；其它尺寸
+    // 变化（桌面拖宿主面板）不打扰用户已经摆好的视口。
+    const fittedModeRef = useRef('');
+    useEffect(() => {
+      if (!p.ready) return undefined;
+      const sig = (p.scoped ? 'c' : 'b') + (narrow ? 'v' : 'h');
+      if (fittedModeRef.current === sig && fittedRef.current >= 3) return undefined;
+      if (!stageW) {
+        if (fittedRef.current >= 3) return undefined;
+        const wait = setTimeout(() => {
+          const el = stageRef.current;
+          const w2 = el ? Math.round(el.clientWidth || 0) : 0;
+          fittedRef.current += 1;
+          if (w2 > 0) setStageW(w2);
+        }, 80);
+        return () => clearTimeout(wait);
+      }
+      if (fitView('current')) {
+        fittedRef.current = 3;
+        fittedModeRef.current = sig;
+        return undefined;
+      }
+      // 对话框刚弹出来时容器可能还没有尺寸，隔一帧再试（最多 3 次）。
+      const timer = setTimeout(() => {
+        fittedRef.current += 1;
+        if (fitView('current')) fittedModeRef.current = sig;
+      }, 60);
+      return () => clearTimeout(timer);
+    }, [p.ready, fitView, layout, stageW, narrow]);
+
+    // 内容栏展开/收起会改变画布可用宽度。R246：不做「硬平移」——那会把根节点
+    // 推出左边，或者让右侧节点钻到面板底下。改为带过渡的重新适配：缩放平滑变化，
+    // 整张图始终完整落在剩下的画布里。
+    const [smooth, setSmooth] = useState(false);
+    const panSeqRef = useRef(0);
+    useEffect(() => {
+      if (!p.ready || !p.panSignal) return undefined;
+      const seq = Number(p.panSignal.seq) || 0;
+      if (!seq || seq === panSeqRef.current) return undefined;
+      panSeqRef.current = seq;
+      setSmooth(true);
+      const timer = setTimeout(() => fitView('selected'), 24);
+      const clear = setTimeout(() => setSmooth(false), 280);
+      return () => {
+        clearTimeout(timer);
+        clearTimeout(clear);
+      };
+    }, [p.panSignal, p.ready, fitView]);
+
+    // 全书 ↔ 只看本章 切换后，上一视图的缩放/平移不再适用：重新居中一次。
+    // R262：首次挂载 / 首帧就绪时上面那支「初始自适应」已经居中过，这里不再排一次
+    // 30ms 的重复自适应 —— 否则它在慢机上可能恰好落在一次拖拽的 pointerdown 与
+    // pointerup 之间，悄悄改掉视口，落点判定跟着漂移（verify-r241-outline 的 U-5
+    // 因此偶发失败过）。
+    const lastScopedRef = useRef(p.scoped === true);
+    useEffect(() => {
+      if (!p.ready) return undefined;
+      const nextScoped = p.scoped === true;
+      if (nextScoped === lastScopedRef.current) return undefined;
+      lastScopedRef.current = nextScoped;
+      const timer = setTimeout(() => fitView('current'), 30);
+      return () => clearTimeout(timer);
+    }, [p.scoped, p.ready, fitView]);
+
+    const zoomBy = useCallback((factor) => {
+      const el = stageRef.current;
+      const w = el ? el.clientWidth || 0 : 0;
+      const hgt = el ? el.clientHeight || 0 : 0;
+      setView((prev) => {
+        const zoom = clampZoom(prev.zoom * factor);
+        const k = zoom / prev.zoom;
+        const cx = w / 2;
+        const cy = hgt / 2;
+        return { zoom: zoom, x: cx - (cx - prev.x) * k, y: cy - (cy - prev.y) * k };
+      });
+    }, []);
+
+    // 滚轮缩放：必须用非 passive 的原生监听，否则 preventDefault 会被浏览器忽略，
+    // 鼠标停在画布上滚一下会把整个对话框滚走。
+    useEffect(() => {
+      const el = stageRef.current;
+      if (!el || typeof el.addEventListener !== 'function') return undefined;
+      const onWheel = (ev) => {
+        ev.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const px = ev.clientX - rect.left;
+        const py = ev.clientY - rect.top;
+        const factor = Math.exp(-Number(ev.deltaY || 0) * 0.0015);
+        setView((prev) => {
+          const zoom = clampZoom(prev.zoom * factor);
+          const k = zoom / prev.zoom;
+          // 缩放时指针下面那个点保持不动。
+          return { zoom: zoom, x: px - (px - prev.x) * k, y: py - (py - prev.y) * k };
+        });
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onWheel);
+    }, []);
+
+    // ---- 拖拽 ------------------------------------------------------------------
+    const dragRef = useRef(null);
+    const [drag, setDrag] = useState(null);
+    // 拖完松手后浏览器还会补一次 click；这次 click 只用来选中，不能再当成点击操作。
+    const suppressClickRef = useRef(false);
+
+    const toCanvasPoint = (clientX, clientY) => {
+      const el = stageRef.current;
+      const rect = el ? el.getBoundingClientRect() : { left: 0, top: 0 };
+      const v = viewRef.current;
+      return { x: (clientX - rect.left - v.x) / v.zoom, y: (clientY - rect.top - v.y) / v.zoom };
+    };
+
+    const startPan = (ev) => {
+      const el = stageRef.current;
+      if (!el) return;
+      try {
+        el.setPointerCapture(ev.pointerId);
+      } catch (err) {
+        /* 合成事件没有活动指针，捕获失败不影响本次拖拽 */
+      }
+      dragRef.current = {
+        kind: 'pan',
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        origin: Object.assign({}, viewRef.current),
+      };
+    };
+
+    const startNodeDrag = (ev, node) => {
+      // 「只看本章」是一张只读结构的局部图：结构属于全书，在这里拖动会把章节从
+      // 原来的分支里拽出来。这个视图只负责看和改内容，结构回全书拖。
+      if (p.scoped) return;
+      // 只有左键移动节点；中键留给平移（契约 L3-A7）。
+      if (ev.button !== 0) return;
+      const el = stageRef.current;
+      if (!el) return;
+      suppressClickRef.current = false;
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      try {
+        el.setPointerCapture(ev.pointerId);
+      } catch (err) {
+        /* 同上 */
+      }
+      dragRef.current = {
+        kind: 'node',
+        pointerId: ev.pointerId,
+        id: String(node.id),
+        title: String(node.title || ''),
+        startX: ev.clientX,
+        startY: ev.clientY,
+        moved: false,
+        descendants: descendantIds(nodesRef.current, String(node.id)),
+      };
+    };
+
+    const onPointerMove = (ev) => {
+      const st = dragRef.current;
+      if (!st || st.pointerId !== ev.pointerId) return;
+      if (st.kind === 'pan') {
+        setView({
+          zoom: st.origin.zoom,
+          x: st.origin.x + (ev.clientX - st.startX),
+          y: st.origin.y + (ev.clientY - st.startY),
+        });
+        return;
+      }
+      if (!st.moved) {
+        const dist = Math.abs(ev.clientX - st.startX) + Math.abs(ev.clientY - st.startY);
+        if (dist < DRAG_THRESHOLD) return;
+        st.moved = true;
+      }
+      const point = toCanvasPoint(ev.clientX, ev.clientY);
+      const hit = NW.outlineLayout.hitTest(layoutRef.current, point, st.id, st.descendants, childHostIds(nodesRef.current));
+      // 拖拽期间只改本地 state，不写盘（U-4）。
+      setDrag({
+        id: st.id,
+        x: point.x,
+        y: point.y,
+        hit: hit,
+        title: st.title,
+        label: dropLabel(hit, nodeByIdRef.current),
+      });
+    };
+
+    /**
+     * 收尾。`pointerup` / `pointercancel` / `lostpointercapture` 三个事件都要走这里
+     * （U-3），否则拖到画布外松手会留下一个「卡住的拖拽态」——下一次点空白处会意外
+     * 把节点甩过去。
+     */
+    const finishDrag = useCallback(
+      async (ev, cancelled) => {
+        const st = dragRef.current;
+        if (!st) return;
+        dragRef.current = null;
+        const el = stageRef.current;
+        try {
+          if (el && el.releasePointerCapture) el.releasePointerCapture(st.pointerId);
+        } catch (err) {
+          /* 已经放掉了 */
+        }
+        if (st.kind === 'pan') return;
+        const wasMoved = st.moved;
+        setDrag(null);
+        if (wasMoved) {
+          suppressClickRef.current = true;
+          // 浏览器补的 click 紧跟在 pointerup 后面；下一轮事件循环就恢复，
+          // 免得拖完之后第一次正常点击被吞掉。
+          setTimeout(() => { suppressClickRef.current = false; }, 0);
+        }
+        if (!wasMoved) {
+          // 没移动过 = 点击 = 选中节点，不是移动。
+          if (!cancelled && typeof p.onSelect === 'function') p.onSelect(st.id);
+          return;
+        }
+        if (cancelled) return;
+        // 松手位置在画布外 = 取消，不写盘（节点留在原处）。
+        const rect = el ? el.getBoundingClientRect() : null;
+        if (
+          rect
+          && (ev.clientX < rect.left
+            || ev.clientX > rect.right
+            || ev.clientY < rect.top
+            || ev.clientY > rect.bottom)
+        ) {
+          return;
+        }
+        const point = toCanvasPoint(ev.clientX, ev.clientY);
+        const hit = NW.outlineLayout.hitTest(layoutRef.current, point, st.id, st.descendants, childHostIds(nodesRef.current));
+        // 没对准明确的落点：松手 = 取消，结构保持原样。这是 R245 之前
+        // 「轻轻一拖就整棵树重排」的修复点。
+        if (!hit || hit.parentId === '__keep__') return;
+        if (hit.parentId === '__self__') {
+          if (typeof p.onToast === 'function') {
+            p.onToast('不能把节点拖进它自己的分支里', 'warn');
+          }
+          return;
+        }
+        let parentId = hit.parentId;
+        let orderIndex = hit.orderIndex;
+        if (parentId === '__sibling__') {
+          const insert = NW.outlineLayout.siblingInsert(
+            nodesRef.current,
+            hit.siblingId,
+            hit.after,
+          );
+          parentId = insert.parentId;
+          orderIndex = insert.orderIndex;
+        }
+        // R261：只有「卷」能收子节点，并且卷下面只能放「章」。提前拦下，
+        // 别等写完盘被 db 拒绝才回弹。
+        if (parentId != null) {
+          const parentNode = nodeByIdRef.current.get(String(parentId));
+          const movingNode = nodeByIdRef.current.get(st.id);
+          const parentKind = parentNode ? String(parentNode.kind || '') : '';
+          const movingKind = movingNode ? String(movingNode.kind || '') : '';
+          if (parentKind !== 'volume' || movingKind !== 'chapter') {
+            if (typeof p.onToast === 'function') {
+              p.onToast('这个位置放不下，节点已回到原处', 'warn');
+            }
+            return;
+          }
+        }
+        try {
+          // 拖入折叠节点前先展开（U-6）——否则节点落进去就看不见了。
+          if (hit.expandId) {
+            const target = nodeByIdRef.current.get(String(hit.expandId));
+            if (target && target.collapsed === true && typeof p.onExpand === 'function') {
+              await p.onExpand(String(hit.expandId));
+            }
+          }
+          if (typeof p.onMove !== 'function') return;
+          const ok = await p.onMove(st.id, parentId, orderIndex);
+          if (ok === false) {
+            const intoSelf = parentId != null && st.descendants.indexOf(String(parentId)) >= 0;
+            if (typeof p.onToast === 'function') {
+              p.onToast(
+                intoSelf ? '不能把节点拖进它自己的分支里' : '这个位置放不下，节点已回到原处',
+                'warn',
+              );
+            }
+          }
+        } catch (err) {
+          if (typeof p.onToast === 'function') p.onToast('移动大纲失败', 'error');
+        }
+      },
+      [p],
+    );
+
+    const onStagePointerDown = (ev) => {
+      const target = ev.target;
+      if (
+        target
+        && target.closest
+        && target.closest(
+          '.nw-outline-node, .nw-outline-root, .nw-outline-tools, button, input, textarea, select, a',
+        )
+      ) {
+        return;
+      }
+      // 左键拖空白 / 中键都是平移（L3-A7）；中键默认会开自动滚动，拦掉。
+      if (ev.button === 0 || ev.button === 1) {
+        ev.preventDefault();
+        startPan(ev);
+      }
+    };
+
+    const onStageDoubleClick = (ev) => {
+      if (p.scoped) return;
+      const target = ev.target;
+      if (
+        target
+        && target.closest
+        && target.closest(
+          '.nw-outline-node, .nw-outline-root, .nw-outline-links, .nw-outline-tools, button, input, textarea, select',
+        )
+      ) {
+        return;
+      }
+      if (typeof p.onCreateRoot === 'function') p.onCreateRoot();
+    };
+
+    // ---- 节点标题双击编辑 ------------------------------------------------------
+    const [editingId, setEditingId] = useState('');
+    const [editText, setEditText] = useState('');
+    // R255：哪张卡的操作条刚被点过（点完就收，指针离开这张卡才复位）。
+    const [actsHiddenFor, setActsHiddenFor] = useState('');
+    // R247：搜索 / 状态图例 / 键盘导航。搜索只做「定位并压暗其它卡」，不改结构。
+    const [query, setQuery] = useState('');
+    const [legendState, setLegendState] = useState('');
+    const currentId = String(p.currentNodeId || '');
+    const queryNorm = String(query || '').trim().toLowerCase();
+    const matchIds = useMemo(() => {
+      if (!queryNorm) return null;
+      const set = new Set();
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (!node) continue;
+        const hay = (String(node.title || '') + ' ' + String(node.displaySummary || '')).toLowerCase();
+        if (hay.indexOf(queryNorm) >= 0) set.add(String(node.id));
+      }
+      return set;
+    }, [nodes, queryNorm]);
+    const searchHit = matchIds ? matchIds.size : 0;
+
+    const beginEdit = (node) => {
+      setEditingId(String(node.id));
+      setEditText(String(node.title || ''));
+    };
+
+    const commitEdit = () => {
+      const id = editingId;
+      if (!id) return;
+      const text = String(editText || '').trim();
+      setEditingId('');
+      const node = nodeByIdRef.current.get(id);
+      if (!node) return;
+      if (!text) {
+        if (typeof p.onToast === 'function') p.onToast('标题不能为空', 'warn');
+        return;
+      }
+      if (text === String(node.title || '')) return;
+      if (typeof p.onRename === 'function') p.onRename(id, text);
+    };
+
+    // ---- 渲染 ------------------------------------------------------------------
+    const chapterOptions = (Array.isArray(p.chapters) ? p.chapters : [])
+      .slice()
+      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+        || String(a.id).localeCompare(String(b.id)));
+    const cards = [];
+    layout.boxes.forEach((box, id) => {
+      const key = String(id);
+      const node = nodeById.get(key);
+      if (!node) return;
+      const isEditing = editingId === key;
+      let dropKind = '';
+      if (drag && drag.hit) {
+        if (drag.hit.parentId === key) dropKind = 'child';
+        else if (drag.hit.siblingId === key) dropKind = drag.hit.after ? 'after' : 'before';
+      }
+      const chapter = node.chapter || null;
+      const words = chapter ? Number(chapter.wordCount) || 0 : 0;
+      const kind = String(node.kind || 'chapter');
+      const canBind = kind === 'chapter' || kind === 'scene';
+      const state = String(node.state || (words > 0 ? 'writing' : 'todo'));
+      const stateText = state === 'done' ? '已写' : (state === 'writing' ? '在写' : '待写');
+      const matched = !matchIds || matchIds.has(key);
+      const legendMatched = !legendState || legendState === state;
+      const chapterIndex = chapter
+        ? chapterOptions.findIndex((row) => String(row.id) === String(chapter.id)) + 1
+        : 0;
+      const shortWords = words >= 10000
+        ? (words / 10000).toFixed(1) + '万'
+        : String(words);
+      let metaText = '';
+      if (kind === 'volume') {
+        const ids = new Set([key].concat(descendantIds(nodes, key)));
+        let sum = 0;
+        nodes.forEach((row) => {
+          if (!row || !row.chapter || !ids.has(String(row.id))) return;
+          sum += Number(row.chapter.wordCount) || 0;
+        });
+        metaText = '卷 · ' + (Number(node.descendantCount) || 0) + ' 章'
+          + (sum > 0 ? ' · ' + (NW.fmtWords ? NW.fmtWords(sum) : sum) + '字' : '');
+      } else if (kind === 'note') {
+        metaText = '设定';
+      } else if (node.bindState === 'bound' && chapter) {
+        metaText = (chapterIndex > 0 ? '第' + chapterIndex + '章 · ' : '')
+          + (words > 0 ? shortWords + '字' : '正文待写');
+      } else if (node.bindState === 'orphan') {
+        metaText = '章节已删';
+      } else if (kind === 'scene') {
+        metaText = '场景 · 未绑定';
+      } else {
+        metaText = '未绑定';
+      }
+      const summaryText = String(node.displaySummary || '').trim()
+        || (kind === 'volume'
+          ? (Number(node.descendantCount) || 0) + ' 章'
+          : node.bindState === 'orphan'
+            ? '章节已删除'
+            : node.bindState === 'bound'
+              ? '章节还没有简介'
+              : kind === 'note'
+                ? '伏笔 / 设定，不绑章节'
+                : '点开写摘要');
+      cards.push(
+        h(
+          'div',
+          {
+            key: key,
+            className: 'nw-outline-node',
+            'data-depth': String(box.depth),
+            'data-selected': p.selectedId === key ? '1' : '0',
+            'data-bind': String(node.bindState || 'unbound'),
+            'data-kind': kind,
+            'data-state': state,
+            'data-written': chapter ? (words > 0 ? '1' : '0') : '',
+            'data-current': currentId && (String(node.id) === currentId || (chapter && String(chapter.id) === currentId)) ? '1' : '0',
+            'data-match': matched ? '1' : '0',
+            'data-emph': legendMatched ? '1' : '0',
+            'data-drop': dropKind,
+            'data-dragging': drag && drag.id === key ? '1' : '0',
+            // R266：竖排树里所有操作条一律挂在卡片下方——挂在上方会撞上「全书卡」自己那条
+        // 常显的操作条（它就在下一行的行距里），两条叠在同一块右对齐区域里分不清。
+        'data-acts': (layout.vertical || (view.y + box.y * view.zoom) < 64) ? 'below' : 'above',
+            // R255：三颗按钮点完就收。指针常常还停在条子上，光靠 :hover 会让它
+            // 一直挂着，所以点完给这颗节点挂个标记，指针离开这张卡再撤销。
+            'data-acts-hidden': actsHiddenFor === key ? '1' : '0',
+            style: {
+              left: box.x + 'px',
+              top: box.y + 'px',
+              width: box.w + 'px',
+              height: box.h + 'px',
+            },
+            onClick: () => {
+              // 拖完松手后浏览器补的那一次 click 只清标记，不再触发一次选中。
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
+              }
+              if (typeof p.onSelect === 'function') p.onSelect(key);
+            },
+            onDoubleClick: (ev) => {
+              ev.stopPropagation();
+              beginEdit(node);
+            },
+            // R255: 复位的时机是「指针重新进到某张卡里」，不是「离开」——
+            // 点完按钮那一刻布局常常会动（新节点插进来），指针可能被判成先
+            // 离开再回来，条子就反弹。用 enter 复位，点完这一下一定收得掉，
+            // 下次再移进来才重新展开。
+            onPointerEnter: () => {
+              if (actsHiddenFor) setActsHiddenFor('');
+            },
+          },
+          h(
+            'div',
+            { className: 'nw-outline-row' },
+            h('span', { className: 'nw-outline-dot', 'data-state': state, 'aria-hidden': 'true' }),
+            currentId && (String(node.id) === currentId || (chapter && String(chapter.id) === currentId))
+              ? h('span', { className: 'nw-outline-current' }, '当前')
+              : null,
+            isEditing
+              ? h('input', {
+                  className: 'nw-input nw-outline-edit',
+                  value: editText,
+                  maxLength: 80,
+                  autoFocus: true,
+                  spellCheck: false,
+                  'aria-label': '节点标题',
+                  onChange: (ev) => setEditText(ev.target.value),
+                  onBlur: commitEdit,
+                  onPointerDown: (ev) => ev.stopPropagation(),
+                  onDoubleClick: (ev) => ev.stopPropagation(),
+                  onKeyDown: (ev) => {
+                    if (ev.key === 'Enter') {
+                      ev.preventDefault();
+                      commitEdit();
+                    } else if (ev.key === 'Escape') {
+                      ev.preventDefault();
+                      if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+                    }
+                  },
+                })
+              : h(
+                  'span',
+                  { className: 'nw-outline-title', title: String(node.title || '') },
+                  String(node.title || ''),
+                ),
+            h(
+              'span',
+              {
+                className: 'nw-outline-meta nw-outline-badge',
+                'data-kind': kind,
+                title: metaText,
+              },
+              metaText,
+            ),
+          ),
+          h(
+            'div',
+            { className: 'nw-outline-sub' },
+            h('span', { className: 'nw-outline-state', 'data-state': state }, stateText),
+            h(
+              'span',
+              {
+                className: 'nw-outline-summary',
+                'data-empty': String(node.displaySummary || '').trim() ? '0' : '1',
+                title: summaryText,
+              },
+              summaryText,
+            ),
+          ),
+          // 【U-7】折叠按钮按 hasChildren 渲染，不看 collapsed —— 叶子节点上留一个
+          // 点不动的「展开」是纯噪音。
+          node.hasChildren === true && !p.scoped
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-outline-fold',
+                  'data-collapsed': node.collapsed === true ? '1' : '0',
+                  title: node.collapsed === true ? '展开这一支' : '折叠这一支',
+                  'aria-label': node.collapsed === true ? '展开这一支' : '折叠这一支',
+                  onPointerDown: (ev) => ev.stopPropagation(),
+                  onClick: (ev) => {
+                    ev.stopPropagation();
+                    if (typeof p.onToggleCollapse === 'function') {
+                      p.onToggleCollapse(key, node.collapsed !== true);
+                    }
+                  },
+                },
+                node.collapsed === true
+                  ? '+' + (Number(node.descendantCount) || 0)
+                  : '−',
+              )
+            : null,
+          // 拖动把手：只有它能把节点拖去改层级。整张卡片按下只负责选中，
+          // 避免「想点一下却把节点甩到别处」。
+          p.scoped
+            ? null
+            : h(
+                'span',
+                {
+                  className: 'nw-outline-grip',
+                  role: 'button',
+                  tabIndex: 0,
+                  title: '拖动改层级',
+                  'aria-label': '拖动改层级',
+                  onPointerDown: (ev) => startNodeDrag(ev, node),
+                  onClick: (ev) => ev.stopPropagation(),
+                  onDoubleClick: (ev) => ev.stopPropagation(),
+                },
+                '⠿',
+              ),
+          h(
+            'div',
+            {
+              className: 'nw-outline-actions',
+              onPointerDown: (ev) => ev.stopPropagation(),
+              onClick: (ev) => ev.stopPropagation(),
+            },
+            // R263 · 卡片上的加号只表示「加子节点」：只有能收子节点的「卷」才给加号
+            // （点了在卷下新建一章）。「章」是叶子，不再挂加号；「在它后面接下一章」
+            // 是同级的另一回事，走顶部工具条的「新建下一章」按钮。
+            kind === 'volume'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-outline-act',
+                    'data-act': 'add',
+                    title: '在卷下新建一章',
+                    'aria-label': '在卷下新建一章',
+                    onClick: async (ev) => {
+                      if (ev && ev.stopPropagation) ev.stopPropagation();
+                      setActsHiddenFor(key);
+                      if (p.busy || typeof p.onAddChild !== 'function') return;
+                      const created = await p.onAddChild(key);
+                      if (created && created.id != null) {
+                        setEditingId(String(created.id));
+                        setEditText(String(created.title || ''));
+                      }
+                    },
+                  },
+                  NW.icon('plus', { size: 14 }),
+                  h('span', null, '加章'),
+                )
+              : null,
+            h(
+              'label',
+              {
+                className: 'nw-outline-act nw-outline-act-bind',
+                title: canBind ? '关联章节' : '关联章节（会把这个节点改成「章」）',
+                onPointerDown: (ev) => ev.stopPropagation(),
+                onClick: (ev) => ev.stopPropagation(),
+              },
+              NW.icon('book', { size: 14 }),
+              h('span', null, '关联'),
+              h(
+                'select',
+                {
+                  className: 'nw-outline-bindselect',
+                  'aria-label': '关联章节',
+                  value: chapter ? String(chapter.id) : '',
+                  disabled: !!p.busy,
+                  onChange: (ev) => {
+                    ev.stopPropagation();
+                    setActsHiddenFor(key);
+                    if (typeof p.onBindChapter === 'function') {
+                      p.onBindChapter(key, ev.target.value === '' ? null : ev.target.value);
+                    }
+                  },
+                  onClick: (ev) => ev.stopPropagation(),
+                },
+                h('option', { value: '' }, '不关联章节'),
+                chapterOptions.map((row, index) =>
+                  h(
+                    'option',
+                    { key: String(row.id), value: String(row.id) },
+                    NW.chapterLabel
+                      ? NW.chapterLabel(row, index + 1)
+                      : '第 ' + (index + 1) + ' 章 · ' + String(row.title || '未命名章节'),
+                  ),
+                ),
+              ),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-outline-act',
+                'data-act': 'delete',
+                title: '删除节点',
+                'aria-label': '删除节点',
+                onClick: (ev) => {
+                  if (ev && ev.stopPropagation) ev.stopPropagation();
+                  setActsHiddenFor(key);
+                  if (typeof p.onDelete === 'function') p.onDelete(node);
+                },
+              },
+              NW.icon('trash', { size: 14 }),
+              h('span', null, '删除'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    const linkPaths = layout.links.map((link) =>
+      h('path', {
+        key: String(link.id),
+        className: 'nw-outline-link',
+        // 竖排树的连线是「竖轨」：路径在布局层就算好了（分段绘制，不叠色）。
+        d: link.d || NW.outlineLayout.bezierPath(link.from, link.to),
+      }),
+    );
+
+    const rootStats = useMemo(() => {
+      const seen = new Set();
+      let words = 0;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const row = nodes[i];
+        if (!row || !row.chapter) continue;
+        const key = String(row.chapter.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        words += Number(row.chapter.wordCount) || 0;
+      }
+      return { chapters: seen.size, words: words };
+    }, [nodes]);
+
+    const plane = h(
+      'div',
+      {
+        className: 'nw-outline-plane' + (smooth ? ' is-animating' : ''),
+        style: {
+          transform:
+            'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.zoom + ')',
+        },
+      },
+      h(
+        'svg',
+        {
+          className: 'nw-outline-links',
+          width: Math.max(1, layout.width),
+          height: Math.max(1, layout.height),
+          viewBox: '0 0 ' + Math.max(1, layout.width) + ' ' + Math.max(1, layout.height),
+        },
+        linkPaths,
+      ),
+      layout.root
+        ? h(
+            'div',
+            {
+              className: 'nw-outline-root',
+              style: {
+                left: layout.root.x + 'px',
+                top: layout.root.y + 'px',
+                width: layout.root.w + 'px',
+                height: layout.root.h + 'px',
+              },
+              title: layout.root.title,
+              'data-meta': rootStats.chapters + ' 章 · ' + (NW.fmtWords ? NW.fmtWords(rootStats.words) : rootStats.words) + '字',
+              // R266：竖排树里全书卡在最上面一行，操作条挂在它下方（上方是工具条）。
+              'data-acts': layout.vertical ? 'below' : '',
+              'data-acts-hidden': actsHiddenFor === '__root__' ? '1' : '0',
+              onPointerEnter: () => {
+                if (actsHiddenFor) setActsHiddenFor('');
+              },
+            },
+            h('span', { className: 'nw-outline-roottitle' }, layout.root.title),
+            // R264 · 卷不是必须的：全书卡自己也是「父节点」，悬停露出加号，
+            // 点了直接在根上新建一章（顶层章）；全书下可以同时有卷和章。
+            p.scoped
+              ? null
+              : h(
+                  'div',
+                  {
+                    className: 'nw-outline-actions nw-outline-root-actions',
+                    onPointerDown: (ev) => ev.stopPropagation(),
+                    onClick: (ev) => ev.stopPropagation(),
+                  },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-outline-act',
+                      'data-act': 'add-root',
+                      title: '在全书下新建一章',
+                      'aria-label': '在全书下新建一章',
+                      onClick: async (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        setActsHiddenFor('__root__');
+                        if (p.busy || typeof p.onCreateRoot !== 'function') return;
+                        const created = await p.onCreateRoot();
+                        if (created && created.id != null) {
+                          setEditingId(String(created.id));
+                          setEditText(String(created.title || ''));
+                        }
+                      },
+                    },
+                    NW.icon('plus', { size: 14 }),
+                    h('span', null, '加章'),
+                  ),
+                ),
+          )
+        : null,
+      cards,
+      drag
+        ? h(
+            'div',
+            {
+              className: 'nw-outline-ghost',
+              style: { left: Math.round(drag.x) + 'px', top: Math.round(drag.y - 17) + 'px' },
+            },
+            drag.title,
+          )
+        : null,
+      drag && drag.label
+        ? h(
+            'div',
+            {
+              className: 'nw-outline-drop',
+              'data-keep': drag.hit && drag.hit.parentId === '__keep__' ? '1' : '0',
+              style: { left: Math.round(drag.x) + 14 + 'px', top: Math.round(drag.y) + 12 + 'px' },
+            },
+            drag.label,
+          )
+        : null,
+    );
+
+    const [unboundOpen, setUnboundOpen] = useState(false);
+    const unboundChapters = Array.isArray(p.unboundChapters) ? p.unboundChapters : [];
+
+    const selectedNode = p.selectedId ? nodeById.get(String(p.selectedId)) : null;
+    const tools = h(
+      'div',
+      { className: 'nw-outline-tools' },
+      p.scoped
+        ? null
+        : (() => {
+            // R261 · 两级大纲：选中卷 → 在卷下新建章；选中章 → 在它后面接下一章；
+            // 选中场景 / 设定（旧数据）或没选中 → 新建顶层节点。
+            const selKind = selectedNode ? String(selectedNode.kind || 'chapter') : '';
+            const underVolume = selKind === 'volume' && typeof p.onAddChild === 'function';
+            const nextChapter = selKind === 'chapter' && typeof p.onAddNext === 'function';
+            return NW.ui.btn({
+              kind: 'primary',
+              className: 'nw-omp-primary',
+              disabled: !!p.busy,
+              title: underVolume
+                ? '在「' + String(selectedNode.title || '未命名') + '」下新建一章'
+                : nextChapter
+                  ? '在选中的章后面接一章（同级）'
+                  : '新建一部顶层章（不用先建卷）',
+              onClick: () => {
+                if (underVolume) {
+                  p.onAddChild(String(selectedNode.id));
+                  return;
+                }
+                if (nextChapter) {
+                  p.onAddNext(String(selectedNode.id));
+                  return;
+                }
+                if (typeof p.onCreateRoot === 'function') p.onCreateRoot();
+              },
+              children: [
+                NW.icon('plus', { size: 13 }),
+                h('span', null, underVolume ? '在卷下加章' : nextChapter ? '新建下一章' : '新建顶层章'),
+              ],
+            });
+          })(),
+      p.scoped ? null : h('span', { className: 'nw-outline-toolsep' }),
+      h('input', {
+        className: 'nw-input nw-outline-search',
+        value: query,
+        placeholder: '搜索标题 / 摘要',
+        'aria-label': '搜索大纲节点',
+        spellCheck: false,
+        onChange: (ev) => setQuery(ev.target.value),
+        onKeyDown: (ev) => {
+          if (ev.key !== 'Enter') return;
+          ev.preventDefault();
+          if (!matchIds || !matchIds.size) return;
+          const first = Array.from(matchIds)[0];
+          if (typeof p.onSelect === 'function') p.onSelect(first);
+          // 选中会打开内容栏并触发一次重新适配；等它落定后再居中，避免被覆盖。
+          setTimeout(() => centerOn(first), 80);
+        },
+      }),
+      queryNorm
+        ? h('span', { className: 'nw-outline-searchhit', 'data-empty': searchHit ? '0' : '1' }, searchHit ? searchHit + ' 个' : '无匹配')
+        : null,
+      h('span', { className: 'nw-outline-toolsep' }),
+      NW.ui.btn({ onClick: () => zoomBy(1 / ZOOM_STEP), title: '缩小', children: '−' }),
+      h('span', { className: 'nw-outline-zoom' }, Math.round(view.zoom * 100) + '%'),
+      NW.ui.btn({ onClick: () => zoomBy(ZOOM_STEP), title: '放大', children: '+' }),
+      NW.ui.btn({ onClick: () => fitView('current'), title: '让整棵树回到窗口里', children: '适应' }),
+      h(
+        'span',
+        {
+          className: 'nw-outline-help',
+          role: 'img',
+          'aria-label': '操作提示',
+          title: p.scoped
+            ? '点节点看内容 · 方向键换节点 · 拖空白平移 · 滚轮缩放'
+            : '拖卡片左侧把手改层级 · 点节点打开内容 · 方向键换节点 · 拖空白平移 · 滚轮缩放',
+        },
+        '?',
+      ),
+    );
+
+    // R265 · 图例从工具条里搬出来，单独停在画布左下角：工具条只留「新建 / 搜索 / 缩放」，
+    // 三种状态点更像一张放在桌角的色标，不再和主按钮抢宽度。
+    const legend = h(
+      'div',
+      { className: 'nw-outline-legend', role: 'group', 'aria-label': '按写作状态筛选' },
+      h('span', { className: 'nw-outline-legendcap', 'aria-hidden': 'true' }, '状态'),
+      [
+        ['done', '已写'],
+        ['writing', '在写'],
+        ['todo', '待写'],
+      ].map((pair) => h(
+        'button',
+        {
+          key: pair[0],
+          type: 'button',
+          className: 'nw-outline-legenditem',
+          'data-state': pair[0],
+          'data-on': legendState === pair[0] ? '1' : '0',
+          title: '只看' + pair[1] + '（再点一次取消）',
+          onClick: () => setLegendState((prev) => (prev === pair[0] ? '' : pair[0])),
+        },
+        h('span', { className: 'nw-outline-dot', 'data-state': pair[0], 'aria-hidden': 'true' }),
+        pair[1],
+      )),
+    );
+
+    const unboundChip = unboundChapters.length
+      ? h(
+          'div',
+          { className: 'nw-outline-unbound' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-outline-unboundbtn',
+              'data-open': unboundOpen ? '1' : '0',
+              onClick: (ev) => {
+                ev.stopPropagation();
+                setUnboundOpen((v) => !v);
+              },
+            },
+            NW.icon('book', { size: 13 }),
+            h('span', null, unboundChapters.length + ' 章未进大纲'),
+            NW.icon('chevdown', { size: 12 }),
+          ),
+          unboundOpen
+            ? h(
+                'div',
+                {
+                  className: 'nw-outline-unboundpop',
+                  onPointerDown: (ev) => ev.stopPropagation(),
+                  onClick: (ev) => ev.stopPropagation(),
+                },
+                h(
+                  'div',
+                  { className: 'nw-outline-unboundhead' },
+                  h('strong', null, '还没进大纲的章节'),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-outline-unboundall',
+                      disabled: !!p.busy,
+                      onClick: async () => {
+                        if (typeof p.onImportChapters === 'function') await p.onImportChapters();
+                        setUnboundOpen(false);
+                      },
+                    },
+                    '全部导入',
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'nw-outline-unboundlist' },
+                  unboundChapters.slice(0, 30).map((row) =>
+                    h(
+                      'button',
+                      {
+                        key: String(row.id),
+                        type: 'button',
+                        className: 'nw-outline-unboundrow',
+                        disabled: !!p.busy,
+                        onClick: async () => {
+                          if (typeof p.onAttachChapter === 'function') await p.onAttachChapter(String(row.id));
+                          setUnboundOpen(false);
+                        },
+                      },
+                      h('span', null, String(row.title || '未命名章节')),
+                      h('em', null, '补进'),
+                    ),
+                  ),
+                ),
+                unboundChapters.length > 30
+                  ? h('div', { className: 'nw-outline-unboundmore' }, '还有 ' + (unboundChapters.length - 30) + ' 章，点「全部导入」')
+                  : null,
+              )
+            : null,
+        )
+      : null;
+
+    return h(
+      'div',
+      {
+        ref: stageRef,
+        className: 'nw-outline-stage',
+        // R266：竖排树（窄舞台）标记，CSS 用它把拖拽落点的「前/后」指示线
+        // 从竖条改成横线（竖排里「前一行 / 后一行」是上下关系）。
+        'data-vertical': layout.vertical ? '1' : '0',
+        tabIndex: 0,
+        onKeyDown: onCanvasKeyDown,
+        onPointerDown: onStagePointerDown,
+        onPointerMove: onPointerMove,
+        onPointerUp: (ev) => {
+          finishDrag(ev, false);
+        },
+        onPointerCancel: (ev) => {
+          finishDrag(ev, true);
+        },
+        onLostPointerCapture: (ev) => {
+          finishDrag(ev, true);
+        },
+        onDoubleClick: onStageDoubleClick,
+      },
+      plane,
+      !p.ready
+        ? h('div', { className: 'nw-outline-loading' }, NW.ui.spinner('读取…'))
+        : nodes.length === 0
+          ? h(
+              'div',
+              { className: 'nw-outline-empty' },
+              h(
+                'div',
+                { className: 'nw-emptycard' },
+                h('strong', null, '还没有分支'),
+                h('p', null, '双击空白处，或点顶部「新建顶层章」、全书卡上的「＋」开始搭这本书的骨架。'),
+              ),
+            )
+          : null,
+      tools,
+      legend,
+      unboundChip,
+    );
+  };
+})();
+
+/* ==== 96-outline-page.js ==== */
+;(() => {
+  'use strict';
+
+  const { h } = NW;
+
+  // 整屏层：root 平时是宿主给的那一列，挂上这个类才铺满面板；
+  // 顶边从宿主自己的标题栏/菜单条下沿起算（--nw-chrome-top 由 90-app.js 写入）。
+  NW.CSS_PARTS = NW.CSS_PARTS || [];
+  NW.CSS_PARTS.push(`
+.nw-root.nw-outlining{position:fixed;
+  inset:max(var(--nw-chrome-top,0px),var(--dsh-frame-top-clearance,0px),var(--dsh-windows-titlebar-height,0px),var(--dsh-frame-chrome-top,0px)) 0 0 0;
+  z-index:900;height:auto;}
+`);
+
+  /**
+   * 大纲 = 一张铺满面板的思维导图（R244）。
+   *
+   * 工作台本体在 `NW.dialogs.Outline` 里——它保留对话框形态，也能用 `page`
+   * 模式渲染成这一整页；这里只负责把页面铺满宿主工作区，不复制数据逻辑。
+   * `page:true` 时只换外壳：没有遮罩、没有小窗，画布直接吃满面板，顶上一条
+   * 「回到写作 / 书名 / 全书·只看本章 / 关闭」的栏。
+   *
+   * 所有数据读写（outlines 桶、章节绑定、拖拽改结构）都还在那个组件里，
+   * 这里刻意不复制一份，避免两套状态各写各的盘。
+   */
+  NW.OutlinePage = function OutlinePage(props) {
+    const p = props || {};
+    if (!NW.dialogs || typeof NW.dialogs.Outline !== 'function') {
+      return h('div', { className: 'nw-omp' }, '大纲组件没有加载');
+    }
+    return h(NW.dialogs.Outline, {
+      page: true,
+      novelId: p.novelId,
+      // 从某一章的编辑页进来：默认「只看本章」，并选中这一章那个节点。
+      focusChapterId: p.focusChapterId == null ? '' : String(p.focusChapterId),
+      chapters: Array.isArray(p.chapters) ? p.chapters : [],
+      onClose: p.onClose,
+      onToast: p.onToast,
+      onSelectChapter: p.onSelectChapter,
+      // R248：大纲顶上那条「人物」——由 app 决定人物页开哪本书、筛哪一章。
+      onCharacters: p.onOpenCharacters,
+      // 生成章节 / 绑定会改章节表，通知外面刷新书架与当前章。
+      onAfterReplace: p.onChanged,
+      onChanged: p.onChanged,
+    });
+  };
 })();
 
 /* ==== 97-theme.js ==== */
@@ -42351,7 +52285,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 }
 
 /* A section head in this product is a *kicker*: small, spaced, quiet, with a
-   short brand rule in front of it. Applied to the heads that already exist. */
+   short rule in front of it. Applied to the heads that already exist.
+   R62: four of these stacked on the home screen in brand terracotta made the
+   page look like it was covered in red ink underlines. The rule stays as a
+   gesture, in hairline ink — the cards' own titles carry the hierarchy. */
 .nw-welcome-cardtitle{
   color:var(--nw-ink-faint);
   font-family:var(--nw-ui-font);
@@ -42360,8 +52297,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 }
 .nw-welcome-cardtitle::before{
   content:'';display:inline-block;vertical-align:middle;
-  width:18px;height:2px;margin-right:10px;border-radius:1px;
-  background:var(--nw-accent);
+  width:12px;height:1px;margin-right:8px;
+  background:color-mix(in srgb, var(--nw-fg) 28%, transparent);
 }
 .nw-welcome-title{
   font-family:var(--nw-reading-font);
@@ -42441,12 +52378,21 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
 /* Today's goal: the arc finally turns green when it is done, and the whole cell
    answers on hover, because this is the one number meant to pull you back. */
-/* The stats card is a grey tray; its four cells are paper slips sitting in
-   it, which gives the numbers a surface to sit on instead of floating. */
+/* R62: the stats card used to hold four white paper slips with their own
+   rounded corners and inset hairlines — boxes inside a box inside a page. A
+   ledger reads better: the four numbers are one table, divided by hairlines
+   that run the full height of the cell, and the card's own surface shows
+   through. */
 .nw-welcome-stat{
-  background:var(--nw-bg);
-  box-shadow:inset 0 0 0 1px var(--nw-hair);
+  background:none;
+  box-shadow:none;
+  border-radius:0;
+  padding:9px 0 10px;
+  border-top:1px solid var(--nw-hair);
 }
+.nw-welcome-stats > .nw-welcome-stat:nth-child(odd){padding-right:14px;border-right:1px solid var(--nw-hair);}
+.nw-welcome-stats > .nw-welcome-stat:nth-child(even){padding-left:14px;}
+.nw-welcome-stats.is-goalonly > .nw-welcome-stat{padding-left:0;padding-right:0;border-right:0;}
 .nw-welcome-stat dt{
   font-size:var(--nw-fs-micro);letter-spacing:.09em;text-transform:uppercase;
   color:var(--nw-ink-faint);
@@ -42615,12 +52561,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 }
 
 /* Desk and sheet. The palette paints both white, so a page on it has no edge
-   at all; a 3% ink wash on the pane is enough to make the paper a sheet again,
-   and it costs nothing in the dark themes because the wash follows --nw-fg.
-   The grain follows the paper, not the desk — noise under a sheet is just dirt. */
+   at all; an ink wash on the pane makes the paper a sheet again, and it costs
+   nothing in the dark themes because the wash follows --nw-fg.
+   95% was too timid: measured #FAF4E9 paper on #EFEAE0 desk is a 1.09:1
+   luminance step, which reads as one flat field with a smudge under it. 88%
+   puts the desk a clear step below the paper (>=1.18:1) while staying paper,
+   not grey. The grain follows the paper, not the desk — noise under a sheet is
+   just dirt. */
 .nw-surface:not(.nw-read){
   background-image:none;
-  background-color:color-mix(in srgb, var(--nw-bg) 95%, var(--nw-fg));
+  background-color:color-mix(in srgb, var(--nw-bg) 88%, var(--nw-fg));
 }
 .nw-page{background-image:var(--nw-texture,none);}
 /* On a dark palette the desk must sit *below* the sheet, not above it: mixing
@@ -42713,13 +52663,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   box-shadow:var(--nw-rise-2);
 }
 
-/* The acts capsule in the corner of the sheet (immersive hides it to 28%). */
+/* The acts capsule in the corner of the sheet (immersive hides it to 28%).
+   R252: square and flat, but it keeps the sheet's own hairline — a paper-coloured
+   block with no edge at all just floats over the desk. No shadow, no blur. */
 .nw-surface-acts{
-  border-radius:var(--nw-r-pill);
-  border:1px solid var(--nw-hair);
-  background:color-mix(in srgb, var(--nw-surface-overlay) 88%, transparent);
-  box-shadow:var(--nw-rise-2);
-  backdrop-filter:blur(6px);
+  border-radius:0;
+  border:1px solid var(--nw-line);
+  background:var(--nw-panel);
+  box-shadow:none;
+  backdrop-filter:none;
 }
 .nw-actbtn,.nw-homebtn{color:var(--nw-ink-quiet);}
 .nw-actbtn:hover,.nw-homebtn:hover{color:var(--nw-accent);}
@@ -42791,12 +52743,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   border:1px solid var(--nw-hair);
   box-shadow:var(--nw-rise-3), var(--nw-lit-edge);
 }
-/* The headband becomes one short editorial tick sitting inside the corner,
-   instead of a 2px colour bar stretching across the whole dialog. */
+/* One short editorial tick inside the corner rather than a 2px colour bar
+   across the dialog. R62: it was drawn in --nw-accent — a third accent colour
+   next to the brand and the red used for errors, sitting right above the
+   title. The gesture (a rule that opens the sheet) is worth keeping; the
+   colour is not, so it is the same ink as a hairline. */
 .nw-modal::before{
-  left:22px;right:auto;width:34px;
-  background:var(--nw-accent);
-  opacity:.85;
+  left:22px;right:auto;width:28px;height:1px;
+  background:color-mix(in srgb, var(--nw-fg) 26%, transparent);
+  opacity:1;
 }
 .nw-modal-head h2{
   font-family:var(--nw-reading-font);
@@ -42891,14 +52846,18 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    across the section, like a magazine standfirst. */
 .nw-settings-section > h3{position:relative;}
 .nw-settings-section > h3::before{display:none;}
+/* R62: the 30px brand-red head on this rule was the third place a terracotta
+   dash appeared (dialog corner, panel head, section head). A section head does
+   not need to shout in the brand colour — the hairline alone carries it, and
+   the brand is left to mean "this is clickable / this is yours". */
 .nw-settings-section > h3::after,
 .nw-root[data-theme="magazine"] .nw-settings-section > h3::after{
   content:'';
   position:absolute;left:0;right:0;bottom:-7px;
   width:auto;height:1px;border-radius:0;
   background:linear-gradient(90deg,
-    var(--nw-accent) 0 30px,
-    var(--nw-hair) 30px 100%);
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 0 24px,
+    var(--nw-hair) 24px 100%);
 }
 .nw-settings-pane h4{color:var(--nw-ink-quiet);letter-spacing:.02em;}
 .nw-row{border-bottom-color:var(--nw-hair);}
@@ -42943,9 +52902,12 @@ aside.nw-suggest:hover{box-shadow:none;}
   font-family:var(--nw-reading-font);
   font-size:calc(var(--nw-fs-base) + 1px);font-weight:600;letter-spacing:-.004em;
 }
+/* Same reasoning as the dialog tick above: the panel head keeps its opening
+   rule, but in hairline ink instead of the red accent. */
 .nw-suggest-title::before{
   content:'';display:inline-block;vertical-align:middle;
-  width:18px;height:2px;margin-right:10px;border-radius:1px;background:var(--nw-accent);
+  width:14px;height:1px;margin-right:8px;
+  background:color-mix(in srgb, var(--nw-fg) 30%, transparent);
 }
 .nw-suggest-count{
   color:var(--nw-ink-faint);
@@ -43113,6 +53075,1182 @@ aside.nw-suggest:hover{box-shadow:none;}
 .nw-lock-input:focus{box-shadow:0 1px 0 var(--nw-accent);}
 .nw-lock-go:not([disabled]){
   box-shadow:0 8px 20px -10px color-mix(in srgb, var(--nw-accent) 70%, transparent);
+}
+`);
+})();
+
+/* ==== 98d-finish.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98d-finish.js — R257 「晨光校样」final surface retouch.
+  //
+  // 98c laid down the material (paper, lamp, hairlines). This pass only polishes
+  // the first impression and the small moments of contact, in four gestures:
+  //
+  //   1. Home gets its lamp back. .nw-welcome paints a flat --nw-bg over the
+  //      desk, so the light the rest of the shell sits under stopped at the
+  //      rail. One background-image hands it back; nothing moves.
+  //   2. A colophon seal. The title 「精神空间」 signs itself with a small 稿
+  //      stamp in the accent colour — a manuscript is signed, not just titled.
+  //      Drawn by ::after, so the heading text stays exactly 「精神空间」.
+  //   3. Cards lift. A card answers the pointer with 2px of travel and a lit
+  //      edge on top of its shadow. No mount animation: the home subtree is
+  //      re-rendered by the refresh poll and a re-mounted node would replay
+  //      the entrance over and over.
+  //   4. Contact detail: a primary button with a lit face, an input with a
+  //      sunken edge, a modal with a wash at its crown, a chapter rule that
+  //      fades at both ends instead of stopping dead.
+  //
+  // No markup, no class names, no geometry of anything measured by a verify
+  // script. Colour lives in the 05-css / 98c tokens; the only literals are
+  // white alphas (a highlight has no token peer). Motion is shorthand-only and
+  // is switched off by the reduced-motion kill in 96-motion.js.
+  // ===========================================================================
+
+  // ------------------------------------------------------------- hero, home --
+  NW.CSS_PARTS.push(`
+/* ============================================================== stage ==== */
+/* The desk under the home screen. Same light, same source as .nw-root. */
+.nw-welcome{
+  background-color:var(--nw-bg);
+  background-image:var(--nw-lamp);
+}
+
+/* R257: no mount animation here. The welcome subtree re-renders on the home
+   refresh, and a CSS animation restarts whenever a node is replaced — the
+   cards would blink in again on every poll. Motion stays on hover, where the
+   writer is the one causing it. */
+
+/* The colophon seal: a square stamp with a double frame, tinted with the
+   palette's own accent. In night it is brass, in magazine it is the red of an
+   editor's chop — the same rule, no theme-specific drawing. The stamp keeps its
+   square corners in newspaper because the wrapper radius collapses there. */
+.nw-welcome-title::after{
+  content:'稿';
+  display:inline-block;
+  width:1.62em;height:1.62em;margin-left:.5em;
+  vertical-align:.1em;
+  font-size:.44em;line-height:1.56em;font-weight:700;
+  font-style:normal;text-align:center;letter-spacing:0;
+  color:var(--nw-accent);
+  background:var(--nw-accent-wash);
+  border:1px solid var(--nw-accent-line);
+  border-radius:calc(var(--nw-r-control) * .3);
+  box-shadow:
+    inset 0 0 0 2px var(--nw-bg),
+    inset 0 0 0 3px var(--nw-accent-line);
+  transform:rotate(-4deg);
+}
+.nw-welcome-lead{letter-spacing:.012em;}
+
+/* Section kickers: the hairline dash becomes a small ink dot with an accent
+   ring — colour enough to lead the eye, quiet enough to repeat four times. */
+.nw-root .nw-welcome-cardtitle::before,
+.nw-root[data-theme="newspaper"] .nw-welcome-cardtitle::before{
+  width:5px;height:5px;border-radius:50%;
+  margin-right:9px;vertical-align:.12em;
+  background:var(--nw-accent);
+  opacity:.82;
+  box-shadow:0 0 0 3px var(--nw-accent-wash);
+}
+
+/* Cards: a lit top edge joins the shadow, and the hover now travels. */
+.nw-welcome-card{
+  box-shadow:var(--nw-rise-1), var(--nw-lit-edge);
+  transition:box-shadow var(--nw-t-base) var(--nw-e-out),
+    border-color var(--nw-t-base) var(--nw-e-out),
+    transform var(--nw-t-base) var(--nw-e-out);
+}
+.nw-welcome-inner > .nw-welcome-cols > .nw-welcome-col > .nw-welcome-card:hover{
+  transform:translateY(-2px);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+}
+`);
+
+  // --------------------------------------------------------------- rail -----
+  NW.CSS_PARTS.push(`
+/* =============================================================== rail ==== */
+/* The open book and the open chapter are two shades of the same wash: the book
+   is a panel (top-lit gradient), the chapter is a row (flat tint). Two flat
+   blocks stacked in a rail read as a duplicate selection; one lit and one flat
+   reads as "this book → this chapter". */
+.nw-shelf-novel.is-active{
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--nw-accent) 7%, transparent), transparent 70%),
+    var(--nw-accent-wash);
+}
+.nw-shelf-row.is-active,
+.nw-shelf-row[aria-selected="true"]{
+  background:linear-gradient(90deg, var(--nw-accent-wash) 0%, color-mix(in srgb, var(--nw-accent) 3%, transparent) 78%, transparent 100%);
+}
+.nw-shelf-row:hover{box-shadow:inset 3px 0 0 color-mix(in srgb, var(--nw-accent) 26%, transparent);}
+.nw-shelf-row.is-active:hover,
+.nw-shelf-row[aria-selected="true"]:hover{box-shadow:inset 3px 0 0 var(--nw-accent);}
+.nw-shelf-library:hover .nw-shelf-library-label{color:var(--nw-ink);}
+.nw-shelf-library:hover .nw-shelf-library-count{color:var(--nw-accent);}
+`);
+
+  // --------------------------------------------------------------- paper ----
+  NW.CSS_PARTS.push(`
+/* =============================================================== paper ==== */
+/* The chapter rule fades out at both ends — a pen stroke, not a border. Width
+   grows by 12px inside the same centred strip; it is absolutely positioned and
+   outside chapterTitleH(), so nothing measured changes. */
+.nw-chaptertitle::after{
+  width:44px;
+  background:linear-gradient(90deg, transparent, var(--nw-accent) 22%, var(--nw-accent) 78%, transparent);
+  opacity:.8;
+}
+.nw-surface-acts .nw-actbtn:hover,
+.nw-surface-acts .nw-homebtn:hover{
+  background:var(--nw-accent-wash);
+}
+`);
+
+  // ------------------------------------------------------------- controls ---
+  NW.CSS_PARTS.push(`
+/* ============================================================ controls ==== */
+/* Primary button: the brand block gets a lit face (a 16% white sheen fading by
+   the midpoint) and one soft accent shadow under it. Hover raises the sheen and
+   the shadow; the colour itself still comes from 97-theme so the contrast
+   numbers in verify-theme-audit are unchanged. */
+.nw-btn[data-kind="primary"]{
+  background-image:linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.02) 56%);
+  box-shadow:var(--nw-lit-edge),
+    0 1px 2px color-mix(in srgb, var(--nw-brand) 28%, transparent),
+    0 10px 22px -14px color-mix(in srgb, var(--nw-brand) 75%, transparent);
+}
+.nw-btn[data-kind="primary"]:hover:not(:disabled){
+  background-image:linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.03) 56%);
+  box-shadow:var(--nw-lit-edge),
+    0 12px 26px -12px color-mix(in srgb, var(--nw-brand) 72%, transparent);
+}
+.nw-btn[data-kind="primary"]:active:not(:disabled){
+  background-image:linear-gradient(180deg, rgba(0,0,0,.05), rgba(255,255,255,.02) 70%);
+  box-shadow:var(--nw-lit-edge);
+}
+.nw-welcome-actions .nw-btn[data-kind="primary"]{
+  box-shadow:var(--nw-lit-edge),
+    0 1px 2px color-mix(in srgb, var(--nw-brand) 30%, transparent),
+    0 12px 26px -12px color-mix(in srgb, var(--nw-brand) 65%, transparent);
+}
+
+/* Fields: a hair of inset shadow so an empty input reads as a well, not a box.
+   The focus rule in 98c is more specific and still owns the ring. */
+.nw-root .nw-input,
+.nw-root .nw-select,
+.nw-root .nw-textarea{
+  box-shadow:inset 0 1px 2px color-mix(in srgb, var(--nw-fg) 5%, transparent);
+}
+
+/* Modals: a wash from the crown in the accent, so the sheet reads as lit from
+   above like the desk and the page do. */
+.nw-modal{
+  background-image:radial-gradient(120% 70% at 50% -8%,
+    color-mix(in srgb, var(--nw-accent) 5%, transparent), transparent 62%);
+}
+.nw-modal-head h3,
+.nw-modal-head h2{letter-spacing:.004em;}
+
+/* Night: white sheen on a saturated block is stronger than the same alpha on a
+   light one, so the primary face keeps only a hint of it. */
+.nw-root[data-theme="night"] .nw-btn[data-kind="primary"]{
+  background-image:linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,0) 60%);
+}
+.nw-root[data-theme="night"] .nw-btn[data-kind="primary"]:hover:not(:disabled){
+  background-image:linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%);
+}
+.nw-root[data-theme="night"] .nw-welcome-title::after{opacity:.92;}
+
+/* R257: in a narrow pane the goal ring shares a half-width stats cell, and
+   "0 / 500 字" broke after the number on a 860px window. Keep the count on
+   one line and let the padding give way instead of the text. */
+@media (max-width: 980px){
+  .nw-welcome-statgoal{padding-left:var(--nw-sp-2);padding-right:var(--nw-sp-2);}
+  .nw-welcome-statgoal dd{gap:6px;}
+  .nw-welcome-statgoal .nw-goal-text{font-size:14px;white-space:nowrap;}
+}
+`);
+})();
+
+/* ==== 98e-corners.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98e-corners.js — R259 「页角双签」: the two corner clusters of the writing
+  // surface, drawn as one matched pair.
+  //
+  // What was off:
+  //   · Left (.nw-surface-acts) was a square paper block on the grey desk —
+  //     a fragment of some other screen. Worse, its R248/R252 note had closed
+  //     the CSS comment early, so the browser dropped `padding`, `border` and
+  //     `box-shadow` from the base rule and pressed the glyphs flush against
+  //     the hairline. The comment in 60-editor.js is repaired in the same
+  //     change; the padding is re-declared on the capsule below.
+  //   · Right (.nw-folio) was two unrelated pills: an outlined accent button
+  //     and a floating white counter, with different heights, radii, shadows
+  //     and type sizes. It read as "two controls", not as one folio tab.
+  //   · The two corners started at 10px and 14px and were 34px and 27px tall,
+  //     so the top edge of the page never lined up.
+  //
+  // What this pass does — CSS only, no markup, no class names changed:
+  //   1. One material: a 32px slip of the page's own paper, hairline edge,
+  //      pill corners (the newspaper theme's 2px radius still applies through
+  //      --nw-r-pill), one soft shadow. Both sit 12px from the top and 14px
+  //      from their sides — a mirrored pair.
+  //   2. Left is one capsule of round wells. Hover/focus gives the well an
+  //      accent wash and accent glyph; press settles by 6%. The 大纲 label is
+  //      set in the UI face with a little tracking so it sits optically centred
+  //      beside the 16px glyphs.
+  //   3. Right is ONE folio slip: [✓ 完稿 | 0 稿]. A hairline separates the
+  //      action from the counter and each half gets its own wash on hover.
+  //      The capture text is the brand pulled 18% toward the ink so 11px type
+  //      keeps AA contrast on cream paper (raw --nw-brand measured ~4.3:1).
+  //   4. Quiet states: a zero count drops to ink-quiet; has-final keeps the
+  //      accent wash on the counter half and tints the capsule's edge.
+  //   5. Transitions are switched off under prefers-reduced-motion by
+  //      96-motion.js. The 6% press stays: it is feedback, not travel.
+  // ===========================================================================
+
+  NW.CSS_PARTS.push(`
+/* ============================================================= corners ==== */
+.nw-surface-acts,
+.nw-folio{
+  box-sizing:border-box;height:32px;padding:2px;
+  border:1px solid var(--nw-line);border-radius:var(--nw-r-pill);
+  background:linear-gradient(180deg, color-mix(in srgb, #fff 6%, var(--nw-panel)), var(--nw-panel) 70%);
+  box-shadow:var(--nw-shadow-1), var(--nw-lit-edge);
+  backdrop-filter:none;
+}
+.nw-surface-acts{
+  top:12px;left:14px;gap:2px;
+}
+.nw-folio{
+  top:12px;right:14px;gap:0;align-items:stretch;
+}
+
+/* ---- left: the navigation slip ------------------------------------------- */
+.nw-surface-acts .nw-homebtn,
+.nw-surface-acts .nw-actbtn{
+  width:26px;height:26px;padding:0;
+  border:0;border-radius:calc(var(--nw-r-pill) - 2px);
+  background:transparent;color:var(--nw-ink-quiet);opacity:1;
+  transition:background var(--nw-t-fast) var(--nw-e-out),
+    color var(--nw-t-fast) var(--nw-e-out),
+    transform var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-surface-acts .nw-homebtn.has-lbl{width:auto;gap:5px;padding:0 10px 0 8px;}
+.nw-surface-acts .nw-act-lbl{
+  font-family:var(--nw-ui-font, inherit);
+  font-size:var(--nw-fs-2xs);font-weight:500;line-height:1;letter-spacing:.06em;
+}
+.nw-surface-acts .nw-acts-div{
+  width:1px;height:14px;margin:0 2px;align-self:center;
+  background:var(--nw-hair);
+}
+.nw-surface-acts .nw-homebtn:hover,
+.nw-surface-acts .nw-actbtn:hover{
+  background:var(--nw-accent-wash);color:var(--nw-accent);opacity:1;
+}
+.nw-surface-acts .nw-homebtn:active,
+.nw-surface-acts .nw-actbtn:active{
+  background:var(--nw-accent-wash-2);transform:scale(.94);
+}
+.nw-surface-acts .nw-homebtn:focus-visible,
+.nw-surface-acts .nw-actbtn:focus-visible{
+  outline:2px solid var(--nw-find-ring);outline-offset:-2px;opacity:1;
+}
+/* Below 1080px the word 大纲 folds away (60-editor.js). This file's open-state
+   rule for .has-lbl is more specific than that fold, so restate it here. */
+@container nws (max-width:1080px){
+  .nw-surface-acts .nw-homebtn.has-lbl{width:26px;gap:0;padding:0;}
+}
+
+/* ---- right: the folio slip ----------------------------------------------- */
+.nw-folio{
+  --nw-folio-ink:color-mix(in srgb, var(--nw-brand) 82%, var(--nw-fg));
+}
+.nw-folio .nw-folio-capture,
+.nw-folio .nw-folio-open{
+  box-sizing:border-box;height:26px;min-width:0;margin:0;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  border:0;border-radius:calc(var(--nw-r-pill) - 2px);
+  background:transparent;box-shadow:none;
+  font:inherit;font-size:var(--nw-fs-2xs);line-height:1;white-space:nowrap;
+  cursor:pointer;
+  transition:background var(--nw-t-fast) var(--nw-e-out),
+    color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-folio .nw-folio-capture{
+  max-width:none;overflow:visible;padding:0 10px 0 9px;
+  color:var(--nw-folio-ink);font-weight:500;
+}
+.nw-folio .nw-folio-capture > svg{flex:0 0 auto;}
+.nw-folio .nw-folio-open{
+  padding:0 10px 0 11px;
+  border-left:1px solid var(--nw-hair);
+  border-radius:0 calc(var(--nw-r-pill) - 2px) calc(var(--nw-r-pill) - 2px) 0;
+  color:var(--nw-ink-quiet);
+}
+/* The ancestor's hover/focus-within tint used to wash the capture half whenever
+   the counter was hovered or focused. Inside one capsule each half answers for
+   itself, so neutralise that inheritance first. */
+.nw-folio:hover .nw-folio-capture,
+.nw-folio:focus-within .nw-folio-capture{
+  border-color:transparent;background:transparent;
+}
+.nw-folio .nw-folio-capture:hover:not(:disabled){background:var(--nw-accent-wash);color:var(--nw-accent);}
+.nw-folio .nw-folio-open:hover{background:color-mix(in srgb, var(--nw-fg) 5%, transparent);color:var(--nw-fg);}
+.nw-folio .nw-folio-capture:active:not(:disabled){background:var(--nw-accent-wash-2);}
+.nw-folio .nw-folio-open:active{background:color-mix(in srgb, var(--nw-fg) 8%, transparent);}
+.nw-folio .nw-folio-capture:focus-visible,
+.nw-folio .nw-folio-open:focus-visible{
+  outline:2px solid var(--nw-find-ring);outline-offset:-2px;
+}
+.nw-folio .nw-folio-capture:disabled{opacity:.42;background:transparent;cursor:default;}
+.nw-folio .nw-folio-count{gap:3px;}
+.nw-folio .nw-folio-open strong{color:var(--nw-fg);font-weight:600;font-variant-numeric:tabular-nums;}
+.nw-folio .nw-folio-count.is-zero strong{color:var(--nw-ink-quiet);}
+.nw-folio .nw-folio-k{letter-spacing:.04em;opacity:.75;}
+.nw-folio.has-final{border-color:color-mix(in srgb, var(--nw-brand) 26%, var(--nw-line));}
+.nw-folio.has-final .nw-folio-open{
+  border-left-color:var(--nw-hair);
+  border-radius:0 calc(var(--nw-r-pill) - 2px) calc(var(--nw-r-pill) - 2px) 0;
+  background:var(--nw-accent-wash);
+  color:var(--nw-folio-ink);
+}
+.nw-folio.has-final .nw-folio-final strong{color:var(--nw-folio-ink);}
+.nw-folio.has-final .nw-folio-open:hover,
+.nw-folio.has-final .nw-folio-open:focus-visible{
+  background:var(--nw-accent-wash-2);
+  border-color:var(--nw-hair);
+  color:var(--nw-accent);
+}
+`);
+})();
+
+/* ==== 98f-atelier.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98f-atelier.js — R260 「灯下工坊」: the outline page finally gets the lamp.
+  //
+  // 98c laid the material down for the shelf, the manuscript and the reader;
+  // the outline page (46-outline-css.js, R241–R248) was left on flat fills.
+  // This pass only paints — it never moves a node:
+  //
+  //   1. The page: one warm radial pool in the canvas, a paper bar with a lit
+  //      top edge, lit tabs in the scope switch, a quieter toolbar shadow.
+  //   2. The cards: a faint paper gradient, a hairline that answers the
+  //      pointer in ink, the accent ring on the selected card. Titles are set
+  //      in the reading face (the same serif as the manuscript headings).
+  //      Volumes get a 3px accent band down the left padding, drawn with a
+  //      background layer — no border-width change, so the card box measured
+  //      by 47-outline-layout.js is exactly the same 48px it always was.
+  //   3. The two-level outline (R261): a chapter that is the whole plan of
+  //      the current chapter now reads as a manuscript leaf — the workbench
+  //      card gets a corner seal 「纲」 (drawn by ::after, so the heading text
+  //      stays exactly what the component renders), the stats plate gets a
+  //      tabular face, the progress bar a brand gradient.
+  //   4. The home screen signs off with a colophon rule: one hairline that
+  //      fades at both ends with a small accent diamond in the middle. It is
+  //      drawn by .nw-welcome-inner::after so no markup changes.
+  //
+  // No layout values (width / height / position / margin / transform) are
+  // touched on anything measured by verify-r241-outline. Colour lives in the
+  // 98c tokens; the only literals are white/black alphas for light and shade.
+  // Transitions are short paint-only fades, switched off under reduced motion
+  // by the kill rule in 96-motion.js.
+  // ===========================================================================
+
+  NW.CSS_PARTS.push(`
+
+/* ============================================================= atelier ==== */
+
+/* ---- 1. the outline page: one lamp over the canvas ----------------------- */
+.nw-omp{
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-bg) 90%, var(--nw-surface-1)) 0, var(--nw-bg) 220px);
+}
+.nw-omp-bar{
+  background:linear-gradient(180deg, var(--nw-surface-1) 0%, color-mix(in srgb, var(--nw-surface-1) 86%, var(--nw-bg)) 100%);
+  border-bottom-color:var(--nw-hair);
+  box-shadow:var(--nw-lit-edge);
+}
+.nw-omp-heading span{
+  color:var(--nw-accent);
+  letter-spacing:.2em;
+}
+.nw-omp-heading strong{letter-spacing:.03em;}
+.nw-omp-back,.nw-omp-close{
+  transition:background var(--nw-t-fast) var(--nw-e-out),
+    color var(--nw-t-fast) var(--nw-e-out),
+    border-color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-omp-back:hover{border-color:var(--nw-hair);}
+.nw-omp-back:focus-visible,.nw-omp-close:focus-visible{
+  outline:2px solid var(--nw-find-ring);outline-offset:1px;
+}
+.nw-omp-scope{background:var(--nw-surface-2);border-color:var(--nw-hair);}
+.nw-omp-scopebtn{
+  transition:color var(--nw-t-fast) var(--nw-e-out),background var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-omp-scopebtn:hover{color:var(--nw-fg);}
+.nw-omp-scopebtn[data-on="1"]{
+  background:var(--nw-surface-1);color:var(--nw-fg);box-shadow:var(--nw-shadow-1),var(--nw-lit-edge);
+}
+.nw-omp-scopebtn:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:1px;}
+.nw-omp-stats b{font-variant-numeric:tabular-nums;}
+
+/* The stage under the graph: the dot grid stays, with one warm pool behind
+   the root card and a hairline that reads as the edge of a desk blotter. */
+.nw-outline-page .nw-outline-stage{
+  border-color:var(--nw-hair-strong);
+  background-image:
+    radial-gradient(90% 72% at 46% 40%, color-mix(in srgb, var(--nw-accent) 4.6%, transparent) 0%, transparent 70%),
+    radial-gradient(circle, color-mix(in srgb, var(--nw-fg) 8.5%, transparent) 0 0.7px, transparent 0.8px);
+  background-size:auto, 18px 18px;
+  background-position:0 0, -1px -1px;
+  box-shadow:inset 0 1px 0 var(--nw-surface-1), inset 0 0 48px color-mix(in srgb, var(--nw-fg) 4.5%, transparent);
+}
+/* Empty stage (no focus node yet): a soft accent halo instead of a bare grid. */
+.nw-outline-page .nw-omp-stage-empty{
+  background-image:
+    radial-gradient(52% 48% at 50% 46%, color-mix(in srgb, var(--nw-accent) 7.5%, transparent), transparent 72%),
+    radial-gradient(circle, color-mix(in srgb, var(--nw-fg) 9%, transparent) 0 0.7px, transparent 0.8px);
+  background-size:auto, 18px 18px;
+  background-position:0 0, -1px -1px;
+}
+.nw-outline-tools{
+  border-color:var(--nw-hair-strong);
+  background:color-mix(in srgb, var(--nw-surface-1) 92%, transparent);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+}
+.nw-outline-legend{background:color-mix(in srgb, var(--nw-fg) 5%, transparent);}
+.nw-outline-legenditem{
+  transition:color var(--nw-t-fast) var(--nw-e-out),background var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-outline-unboundbtn{box-shadow:var(--nw-rise-1), var(--nw-lit-edge);}
+.nw-outline-unboundbtn:hover,.nw-outline-unboundbtn[data-open="1"]{
+  background:var(--nw-surface-1);border-color:var(--nw-accent-line);
+}
+
+/* ---- 2. the cards -------------------------------------------------------- */
+.nw-outline-root{
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-accent) 6%, var(--nw-surface-1)), var(--nw-surface-1));
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+}
+
+.nw-outline-node{
+  border-color:var(--nw-hair-strong);
+  background:linear-gradient(180deg, var(--nw-surface-1) 0%, color-mix(in srgb, var(--nw-surface-1) 93%, var(--nw-bg)) 100%);
+  box-shadow:0 1px 2px color-mix(in srgb, var(--nw-fg) 5%, transparent), var(--nw-lit-edge);
+  transition:border-color var(--nw-t-fast) var(--nw-e-out),
+    box-shadow var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-outline-title{
+  font-family:var(--nw-reading-font);
+  letter-spacing:.01em;
+}
+.nw-outline-node:hover{
+  border-color:color-mix(in srgb, var(--nw-accent) 46%, var(--nw-hair-strong));
+  box-shadow:var(--nw-rise-1), var(--nw-lit-edge);
+}
+.nw-outline-node[data-selected="1"]{
+  border-color:color-mix(in srgb, var(--nw-accent) 58%, var(--nw-line));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-accent) 7%, var(--nw-surface-1)), color-mix(in srgb, var(--nw-accent) 3%, var(--nw-surface-1)));
+  box-shadow:0 0 0 1px color-mix(in srgb, var(--nw-accent) 34%, transparent),
+    0 10px 24px color-mix(in srgb, var(--nw-fg) 10%, transparent);
+}
+.nw-outline-node[data-selected="1"]::after{
+  background:linear-gradient(180deg, var(--nw-accent), color-mix(in srgb, var(--nw-accent) 60%, var(--nw-fg)));
+}
+.nw-outline-node[data-current="1"]{
+  border-color:color-mix(in srgb, var(--nw-accent) 42%, var(--nw-line));
+  box-shadow:0 0 0 1px color-mix(in srgb, var(--nw-accent) 18%, transparent), var(--nw-rise-1);
+}
+/* Volume: a 3px accent band in the left padding, a touch more depth. Painted
+   with background layers only — border widths (and so the measured box) stay
+   exactly as 47-outline-layout.js expects. Selected state above wins by
+   specificity, so the ring stays clean. */
+.nw-outline-node[data-kind="volume"]{
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--nw-accent) 62%, transparent) 0 3px, transparent 3px),
+    linear-gradient(180deg, color-mix(in srgb, var(--nw-surface-2) 62%, var(--nw-surface-1)), var(--nw-surface-1));
+  border-color:var(--nw-hair-strong);
+}
+.nw-outline-node[data-kind="volume"]:hover{
+  border-color:color-mix(in srgb, var(--nw-accent) 46%, var(--nw-hair-strong));
+}
+
+.nw-outline-fold{
+  border-color:var(--nw-hair-strong);
+  background:var(--nw-surface-1);
+  box-shadow:var(--nw-rise-1);
+  transition:color var(--nw-t-fast) var(--nw-e-out),
+    border-color var(--nw-t-fast) var(--nw-e-out),
+    background var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-outline-fold:hover{background:var(--nw-accent-wash);border-color:var(--nw-accent);}
+.nw-outline-fold[data-collapsed="1"]{
+  background:var(--nw-accent-wash);
+  border-color:color-mix(in srgb, var(--nw-accent) 55%, var(--nw-line));
+}
+.nw-outline-fold:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:1px;}
+
+.nw-outline-actions{border-color:var(--nw-hair-strong);box-shadow:var(--nw-rise-2);}
+.nw-outline-act{
+  transition:background var(--nw-t-fast) var(--nw-e-out),color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-outline-act:hover{background:var(--nw-accent-wash);color:var(--nw-accent);}
+.nw-outline-act[data-act="delete"]:hover{
+  background:color-mix(in srgb, var(--nw-danger) 12%, transparent);color:var(--nw-danger);
+}
+.nw-outline-act:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:-2px;}
+.nw-outline-grip:hover{background:var(--nw-accent-wash);}
+
+/* ---- inspector ----------------------------------------------------------- */
+.nw-omp-inspector{
+  border-color:var(--nw-hair-strong);
+  background:linear-gradient(180deg, var(--nw-surface-1), color-mix(in srgb, var(--nw-surface-1) 94%, var(--nw-bg)));
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+}
+.nw-omp-inspector-head{border-bottom-color:var(--nw-hair);}
+.nw-omp-inspector-head strong{color:var(--nw-accent);letter-spacing:.08em;}
+
+/* ---- 3. the leaf workbench: a manuscript card with a corner seal --------- */
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty{
+  position:relative;overflow:hidden;
+  border-color:color-mix(in srgb, var(--nw-accent) 22%, var(--nw-line));
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--nw-accent) 6%, transparent), transparent 58%),
+    linear-gradient(180deg, var(--nw-surface-1), var(--nw-bg));
+  box-shadow:var(--nw-rise-3), var(--nw-lit-edge);
+}
+.nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty::after{
+  content:'纲';
+  position:absolute;right:22px;bottom:20px;
+  width:36px;height:36px;box-sizing:border-box;
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--nw-reading-font);
+  font-size:20px;line-height:1;font-weight:700;
+  color:var(--nw-accent);
+  background:var(--nw-accent-wash);
+  border:1px solid var(--nw-accent-line);
+  border-radius:6px;
+  transform:rotate(-4deg);
+  opacity:.55;pointer-events:none;
+}
+.nw-omp-empty-kicker{letter-spacing:.2em;}
+.nw-omp-leafstats{
+  border-color:var(--nw-hair-strong);
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-surface-1) 92%, transparent), color-mix(in srgb, var(--nw-fg) 2%, transparent));
+  box-shadow:var(--nw-lit-edge);
+}
+.nw-omp-leafstat strong{font-variant-numeric:tabular-nums;}
+.nw-omp-leafbar{background:color-mix(in srgb, var(--nw-fg) 8%, transparent);}
+.nw-omp-leafbar i{background:linear-gradient(90deg, color-mix(in srgb, var(--nw-accent) 78%, var(--nw-surface-1)), var(--nw-accent));}
+.nw-omp-stage-empty:not([data-leaf="1"]) .nw-omp-empty strong{letter-spacing:.04em;}
+
+/* ---- 4. home: the colophon rule ------------------------------------------ */
+.nw-welcome-inner::after{
+  content:'';display:block;align-self:center;
+  width:min(360px, 62%);height:13px;margin:2px 0 4px;
+  background:
+    radial-gradient(circle at 50% 50%, var(--nw-accent) 0 2.2px, transparent 2.9px) center / 100% 100% no-repeat,
+    linear-gradient(90deg, transparent, var(--nw-hair) 18%, var(--nw-hair) 42%, transparent 42% 58%, var(--nw-hair) 58% 82%, transparent) center / 100% 1px no-repeat;
+  opacity:.85;pointer-events:none;
+}
+
+/* ---- night: keep the pool, lose the glare -------------------------------- */
+.nw-root[data-theme="night"] .nw-outline-page .nw-outline-stage{
+  box-shadow:inset 0 1px 0 color-mix(in srgb, #fff 5%, transparent), inset 0 0 48px rgba(0,0,0,.38);
+}
+.nw-root[data-theme="night"] .nw-omp-stage-empty[data-leaf="1"] .nw-omp-empty{
+  box-shadow:var(--nw-rise-3), var(--nw-lit-edge);
+}
+`);
+})();
+
+/* ==== 98g-desk.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98g-desk.js — R265 「灯下书案」: the outline page's second paint pass.
+  //
+  // 98f painted the desk; this pass tidies the two places the eye actually
+  // stops on — the top bar (where am I, how far along is the book) and the
+  // 「节点内容」 sheet on the right, which used to be one long column of
+  // identical labels and inputs with a paragraph of developer notes.
+  //
+  //  1. Top bar. The kicker becomes a small accent pill with a lit dot, the
+  //     title and breadcrumb become the loudest ink on the bar, and the
+  //     numbers live in one quiet capsule of chips. Back / 人物 / close are
+  //     round ghosts that warm up in accent on hover. A hairline of accent
+  //     runs under the bar and fades at both ends.
+  //  2. Stage. A softer dot grid on a slightly larger radius, with a lamp
+  //     pool from above and a faint vignette at the edges. The toolbar is a
+  //     floating capsule; the status legend has left it and now rests in the
+  //     bottom-left corner as its own little colour key. The primary action
+  //     is the one solid accent on the page (white/ink text via --nw-on-brand,
+  //     so the night theme stays readable).
+  //  3. The sheet. Every field is a titled block: label + counter above the
+  //     control. The panel opens with a sticky letterhead (kicker, node name
+  //     in the reading face, kind/state/word-count tags), the two enum
+  //     choices are full-width pill segments, the binding state is its own
+  //     tinted card (quiet when free, green when bound, red when orphaned),
+  //     and the long how-to paragraph folds into a <details> help box.
+  //
+  // No markup is invented here and no geometry the outline layout measures
+  // (card boxes, links, plane) is touched. New class names are all nw-omp-*
+  // so verify-r241-outline's nw-outline-* node census is unaffected, and
+  // every button text the tests click is rendered by 95-dialogs.js, not here.
+  // ===========================================================================
+
+  NW.CSS_PARTS.push(`
+
+/* ================================================================ desk ==== */
+
+@keyframes nw-omp-sheet-in{
+  from{opacity:0;transform:translateX(14px);}
+  to{opacity:1;transform:none;}
+}
+
+/* ---- 1. the top bar ------------------------------------------------------ */
+.nw-omp{
+  background:
+    radial-gradient(90% 52% at 12% -12%, color-mix(in srgb, var(--nw-accent) 6%, transparent), transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, var(--nw-bg) 90%, var(--nw-surface-1)) 0, var(--nw-bg) 240px);
+}
+.nw-omp-bar{
+  position:relative;
+  min-height:60px;
+  padding:10px clamp(16px,3vw,30px);
+  gap:12px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-surface-1) 98%, transparent) 0%, color-mix(in srgb, var(--nw-surface-1) 86%, var(--nw-bg)) 100%);
+  border-bottom:1px solid var(--nw-hair);
+  box-shadow:var(--nw-lit-edge), 0 16px 34px -30px color-mix(in srgb, var(--nw-fg) 42%, transparent);
+  backdrop-filter:blur(14px) saturate(1.06);
+}
+.nw-omp-bar::after{
+  content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px;pointer-events:none;
+  background:linear-gradient(90deg, transparent 2%, var(--nw-accent-line) 30%, var(--nw-accent-line) 70%, transparent 98%);
+  opacity:.55;
+}
+.nw-omp-heading{gap:9px;align-items:center;}
+.nw-omp-heading span{
+  display:inline-flex;align-items:center;gap:7px;
+  padding:3px 10px 3px 9px;border-radius:999px;
+  border:1px solid var(--nw-accent-line);
+  background:var(--nw-accent-wash);
+  color:var(--nw-accent);
+  font-size:10px;font-weight:650;line-height:1.5;letter-spacing:.22em;
+}
+.nw-omp-heading span::before{
+  content:'';width:4px;height:4px;border-radius:50%;background:currentColor;
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--nw-accent) 22%, transparent);
+}
+.nw-omp-heading strong{font-size:19px;letter-spacing:.04em;color:var(--nw-ink);}
+.nw-omp-heading em{
+  max-width:26vw;padding:3px 10px;border-radius:999px;
+  border:1px solid var(--nw-hair);background:color-mix(in srgb, var(--nw-fg) 4%, transparent);
+  color:var(--nw-ink-quiet);font-size:11px;line-height:1.5;
+  text-overflow:ellipsis;
+}
+
+.nw-omp-stats{
+  gap:2px;padding:4px 5px;border-radius:999px;
+  border:1px solid var(--nw-hair);background:color-mix(in srgb, var(--nw-fg) 3.2%, transparent);
+  font-size:11px;line-height:1;
+}
+.nw-omp-stat{
+  display:inline-flex;align-items:baseline;gap:3px;
+  padding:4px 9px;border-radius:999px;color:var(--nw-ink-quiet);white-space:nowrap;
+}
+.nw-omp-stat b{color:var(--nw-ink);font-weight:650;}
+.nw-omp-statsep{display:inline-block;width:1px;height:11px;border-radius:1px;background:var(--nw-hair-strong);}
+.nw-omp-target{
+  padding:4px 10px;border-radius:999px;
+  border:1px solid var(--nw-accent-line);background:var(--nw-accent-wash);
+  color:var(--nw-accent);font-weight:600;font-size:11px;
+}
+
+.nw-omp-scope{padding:3px;gap:2px;border-color:var(--nw-hair);background:color-mix(in srgb, var(--nw-fg) 5%, transparent);}
+.nw-omp-scopebtn{height:26px;padding:0 13px;letter-spacing:.02em;}
+.nw-omp-scopebtn[data-on="1"]{
+  background:var(--nw-surface-1);color:var(--nw-ink);font-weight:650;
+  box-shadow:var(--nw-rise-1), var(--nw-lit-edge);
+}
+
+.nw-omp-back,.nw-omp-chars{
+  height:32px;border-radius:999px;
+  border:1px solid var(--nw-hair);
+  background:color-mix(in srgb, var(--nw-surface-1) 72%, transparent);
+  color:var(--nw-ink-quiet);
+}
+.nw-omp-back{padding:0 12px 0 9px;gap:5px;}
+.nw-omp-chars{padding:0 12px;gap:6px;}
+.nw-omp-back:hover,.nw-omp-chars:hover{
+  background:var(--nw-accent-wash);border-color:var(--nw-accent-line);color:var(--nw-accent);
+}
+.nw-omp-close{width:32px;height:32px;border-radius:999px;}
+.nw-omp-close:hover{background:color-mix(in srgb, var(--nw-danger) 11%, transparent);color:var(--nw-danger);}
+.nw-omp-back:focus-visible,.nw-omp-chars:focus-visible,.nw-omp-close:focus-visible,
+.nw-omp-scopebtn:focus-visible,.nw-omp-inspector-close:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:1px;}
+
+/* ---- 2. the stage and its desk furniture --------------------------------- */
+.nw-omp-body{padding:16px clamp(14px,2vw,24px) 18px;}
+.nw-outline-page .nw-outline-stage{
+  border-radius:22px;border-color:var(--nw-hair);
+  background-image:
+    radial-gradient(76% 56% at 50% -6%, color-mix(in srgb, var(--nw-accent) 7.5%, transparent), transparent 70%),
+    radial-gradient(120% 96% at 50% 46%, transparent 58%, color-mix(in srgb, var(--nw-fg) 5%, transparent) 100%),
+    radial-gradient(circle, color-mix(in srgb, var(--nw-fg) 9%, transparent) 0 0.7px, transparent 0.8px);
+  background-size:auto, auto, 20px 20px;
+  background-position:0 0, 0 0, -1px -1px;
+  box-shadow:inset 0 1px 0 color-mix(in srgb, #fff 42%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--nw-hair) 26%, transparent),
+    inset 0 36px 60px -50px color-mix(in srgb, var(--nw-fg) 24%, transparent);
+}
+
+.nw-omp .nw-emptycard{
+  align-items:center;text-align:center;gap:8px;max-width:400px;
+  padding:26px 30px 24px;border:1px dashed var(--nw-hair-strong);border-radius:20px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-surface-1) 82%, transparent), color-mix(in srgb, var(--nw-surface-1) 58%, transparent));
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+  backdrop-filter:blur(6px);
+}
+.nw-omp .nw-emptycard strong{letter-spacing:.04em;color:var(--nw-ink);}
+.nw-omp .nw-emptycard p{max-width:300px;color:var(--nw-ink-quiet);}
+
+.nw-omp .nw-outline-tools{
+  top:16px;gap:4px;padding:6px 8px;border-radius:999px;
+  border-color:var(--nw-hair);
+  background:color-mix(in srgb, var(--nw-surface-1) 86%, transparent);
+  backdrop-filter:blur(16px) saturate(1.12);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+}
+.nw-omp .nw-outline-tools .nw-btn{
+  height:30px;min-width:30px;padding:0 9px;border-radius:999px;border-color:transparent;
+  background:transparent;color:var(--nw-ink-quiet);font-size:11.5px;line-height:1;
+}
+.nw-omp .nw-outline-tools .nw-btn:hover:not(:disabled){
+  background:color-mix(in srgb, var(--nw-fg) 6.5%, transparent);border-color:transparent;color:var(--nw-ink);
+}
+.nw-omp .nw-outline-tools .nw-btn.nw-omp-primary[data-kind="primary"]{
+  gap:5px;padding:0 14px 0 11px;height:32px;
+  border-color:transparent;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-accent) 90%, #fff) 0%, var(--nw-accent) 100%);
+  color:var(--nw-on-brand, #fff);font-weight:650;font-size:12px;letter-spacing:.02em;
+  box-shadow:var(--nw-lit-edge), 0 1px 2px color-mix(in srgb, var(--nw-accent) 30%, transparent),
+    0 8px 18px -10px color-mix(in srgb, var(--nw-accent) 70%, transparent);
+}
+.nw-omp .nw-outline-tools .nw-btn.nw-omp-primary[data-kind="primary"]:hover:not(:disabled){
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-accent) 84%, #fff) 0%, color-mix(in srgb, var(--nw-accent) 92%, #000) 100%);
+  border-color:transparent;filter:none;
+  box-shadow:var(--nw-lit-edge), 0 10px 22px -10px color-mix(in srgb, var(--nw-accent) 72%, transparent);
+}
+.nw-omp .nw-outline-tools .nw-btn.nw-omp-primary[data-kind="primary"]:active:not(:disabled){box-shadow:var(--nw-lit-edge);}
+.nw-omp .nw-outline-tools .nw-btn.nw-omp-primary[data-kind="primary"]:disabled{opacity:.5;}
+.nw-omp-primary svg{display:block;flex:0 0 auto;}
+.nw-outline-toolsep{width:1px;height:16px;border-radius:1px;background:var(--nw-hair-strong);margin:0 3px;}
+.nw-outline-zoom{min-width:38px;font-size:11px;color:var(--nw-ink-quiet);letter-spacing:.02em;}
+.nw-omp .nw-outline-search{
+  width:160px;height:30px;padding:0 12px;border-radius:999px;font-size:12px;
+  border-color:transparent;background:color-mix(in srgb, var(--nw-fg) 4.5%, transparent);
+  color:var(--nw-ink);box-shadow:none;
+}
+.nw-omp .nw-outline-search:hover{border-color:var(--nw-hair);}
+.nw-omp .nw-outline-search:focus{background:var(--nw-surface-1);border-color:var(--nw-accent-line);box-shadow:var(--nw-ring-soft);}
+.nw-outline-searchhit{font-size:10.5px;color:var(--nw-ink-quiet);}
+
+/* The legend rests in the bottom-left corner as its own key. (No display
+   property here on purpose: the 820px container query in 46-outline-css turns
+   the legend/search off for narrow pages, and this sheet must not undo that.) */
+.nw-omp .nw-outline-legend{
+  position:absolute;left:18px;bottom:18px;z-index:3;
+  align-items:center;gap:2px;height:34px;padding:0 6px 0 4px;
+  border:1px solid var(--nw-hair);border-radius:999px;
+  background:color-mix(in srgb, var(--nw-surface-1) 86%, transparent);
+  backdrop-filter:blur(14px);
+  box-shadow:var(--nw-rise-1), var(--nw-lit-edge);
+}
+.nw-outline-legendcap{font-size:9.5px;letter-spacing:.18em;color:var(--nw-ink-faint);padding:0 6px 0 7px;font-weight:650;}
+.nw-omp .nw-outline-legenditem{
+  height:26px;padding:0 9px;border-radius:999px;gap:5px;font-size:10.5px;color:var(--nw-ink-quiet);
+}
+.nw-omp .nw-outline-legenditem:hover{background:color-mix(in srgb, var(--nw-fg) 5%, transparent);color:var(--nw-ink);}
+.nw-omp .nw-outline-legenditem[data-on="1"]{background:var(--nw-surface-1);color:var(--nw-ink);box-shadow:var(--nw-rise-1), var(--nw-lit-edge);}
+
+.nw-omp .nw-outline-unboundbtn{height:30px;padding:0 11px;border-radius:999px;border-color:var(--nw-hair);font-size:11px;}
+.nw-omp .nw-outline-unboundbtn:hover,.nw-omp .nw-outline-unboundbtn[data-open="1"]{
+  border-color:var(--nw-accent-line);background:var(--nw-accent-wash);color:var(--nw-accent);
+}
+.nw-omp .nw-outline-unboundpop{border-radius:16px;border-color:var(--nw-hair-strong);box-shadow:var(--nw-rise-3), var(--nw-lit-edge);}
+.nw-omp .nw-outline-unboundrow{border-radius:9px;}
+
+/* Cards keep their measured 48px box; only the ink inside gets a little more
+   hierarchy. */
+.nw-omp .nw-outline-current{height:16px;padding:0 6px;border-radius:999px;font-weight:650;letter-spacing:.04em;}
+.nw-omp .nw-outline-node[data-current="1"]{box-shadow:0 0 0 1px color-mix(in srgb, var(--nw-accent) 22%, transparent), 0 10px 24px -14px color-mix(in srgb, var(--nw-accent) 38%, transparent), var(--nw-lit-edge);}
+
+/* ---- 3. the 「节点内容」 sheet --------------------------------------------- */
+.nw-omp-inspector{
+  flex:0 0 348px;width:348px;
+  padding:0;
+  border:1px solid var(--nw-hair-strong);
+  border-radius:20px;
+  background:
+    radial-gradient(130% 44% at 100% 0%, color-mix(in srgb, var(--nw-accent) 10%, transparent), transparent 72%),
+    linear-gradient(180deg, var(--nw-surface-1) 0%, color-mix(in srgb, var(--nw-surface-1) 94%, var(--nw-bg)) 100%);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge);
+  animation:nw-omp-sheet-in var(--nw-t-slow) var(--nw-e-out);
+  scrollbar-gutter:stable;
+}
+.nw-omp-inspector .nw-omp-inspector-head{
+  position:sticky;top:0;z-index:2;
+  align-items:flex-start;gap:8px;margin:0;padding:16px 16px 14px 20px;
+  border-bottom:1px solid var(--nw-hair);
+  background:color-mix(in srgb, var(--nw-surface-1) 90%, transparent);
+  backdrop-filter:blur(12px) saturate(1.06);
+}
+.nw-omp-insp-headtext{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto;}
+.nw-omp-insp-kicker{display:inline-flex;align-items:center;gap:7px;font-size:10px;font-weight:650;letter-spacing:.24em;line-height:1.5;color:var(--nw-accent);}
+.nw-omp-insp-kicker::before{content:'';width:12px;height:1px;background:currentColor;opacity:.75;}
+.nw-omp-inspector .nw-omp-insp-name{
+  font-family:var(--nw-reading-font);font-size:19px;font-weight:600;line-height:1.32;letter-spacing:.02em;
+  color:var(--nw-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+.nw-omp-insp-tags{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:5px;}
+.nw-omp-tag{
+  display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;
+  border:1px solid var(--nw-hair);background:color-mix(in srgb, var(--nw-fg) 4%, transparent);
+  color:var(--nw-ink-quiet);font-size:10.5px;line-height:1;letter-spacing:.02em;white-space:nowrap;
+}
+.nw-omp-tag[data-kind="volume"]{background:var(--nw-accent-wash);border-color:var(--nw-accent-line);color:var(--nw-accent);font-weight:650;}
+.nw-omp-tag[data-state="done"]{background:color-mix(in srgb, var(--nw-ok) 9%, transparent);border-color:color-mix(in srgb, var(--nw-ok) 34%, transparent);color:var(--nw-ok);}
+.nw-omp-tag[data-state="writing"]{background:var(--nw-accent-wash);border-color:var(--nw-accent-line);color:var(--nw-accent);}
+.nw-omp-tag-words{font-variant-numeric:tabular-nums;color:var(--nw-ink-quiet);}
+.nw-omp-inspector .nw-omp-inspector-close{
+  flex:0 0 auto;width:28px;height:28px;margin:-2px -2px 0 0;border-radius:999px;border-color:transparent;
+  color:var(--nw-ink-faint);
+  transition:background var(--nw-t-fast) var(--nw-e-out), color var(--nw-t-fast) var(--nw-e-out), border-color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-omp-inspector .nw-omp-inspector-close:hover{background:color-mix(in srgb, var(--nw-fg) 7%, transparent);border-color:var(--nw-hair);color:var(--nw-ink);}
+
+.nw-omp-inspector .nw-outline-detail{
+  padding:16px 18px 20px;gap:16px;border-left:0;overflow:visible;flex:1 1 auto;min-height:0;
+}
+.nw-omp-field{display:flex;flex-direction:column;gap:7px;min-width:0;}
+.nw-omp-field-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+.nw-omp-field-label{font-size:10.5px;font-weight:650;letter-spacing:.18em;line-height:1.5;color:var(--nw-ink-faint);}
+.nw-omp-field-count{font-size:10.5px;line-height:1.5;color:var(--nw-ink-faint);font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap;}
+.nw-omp-field-title .nw-omp-field-label{color:var(--nw-accent);}
+
+.nw-omp-inspector .nw-input{
+  height:40px;min-height:40px;padding:0 12px;border-radius:11px;
+  border-color:var(--nw-hair);background:color-mix(in srgb, var(--nw-surface-1) 64%, var(--nw-bg));
+  font-size:13px;color:var(--nw-ink);
+}
+.nw-omp-inspector .nw-omp-field-title .nw-input{
+  height:44px;min-height:44px;font-family:var(--nw-reading-font);font-size:16px;font-weight:600;letter-spacing:.02em;
+}
+.nw-omp-inspector .nw-input:hover{border-color:var(--nw-hair-strong);}
+.nw-omp-inspector .nw-input:focus{border-color:var(--nw-accent-line);box-shadow:var(--nw-ring-soft);background:var(--nw-surface-1);}
+.nw-omp-inspector .nw-textarea{
+  min-height:132px;height:auto;padding:12px 13px;border-radius:12px;resize:vertical;
+  border-color:var(--nw-hair);background:color-mix(in srgb, var(--nw-surface-1) 64%, var(--nw-bg));
+  font-family:var(--nw-reading-font);font-size:13.5px;line-height:1.9;color:var(--nw-ink);
+}
+.nw-omp-inspector .nw-textarea:hover{border-color:var(--nw-hair-strong);}
+.nw-omp-inspector .nw-textarea:focus{border-color:var(--nw-accent-line);box-shadow:var(--nw-ring-soft);background:var(--nw-surface-1);}
+.nw-omp-inspector .nw-input::placeholder,.nw-omp-inspector .nw-textarea::placeholder{color:var(--nw-ink-faint);}
+
+.nw-omp-inspector .nw-seg{
+  display:flex;flex-wrap:nowrap;width:100%;box-sizing:border-box;gap:2px;padding:3px;
+  border:1px solid var(--nw-hair);border-radius:12px;background:color-mix(in srgb, var(--nw-fg) 4.5%, transparent);
+}
+.nw-omp-inspector .nw-seg > .nw-btn{
+  flex:1 1 0;min-width:0;height:30px;padding:0 6px;border:0;border-radius:9px;
+  background:transparent;box-shadow:none;color:var(--nw-ink-quiet);font-size:12px;font-weight:500;transform:none;
+}
+.nw-omp-inspector .nw-seg > .nw-btn:hover:not(:disabled){
+  background:color-mix(in srgb, var(--nw-fg) 5%, transparent);color:var(--nw-ink);
+  box-shadow:none;transform:none;border-color:transparent;
+}
+.nw-omp-inspector .nw-seg > .nw-btn[data-active="1"],.nw-omp-inspector .nw-seg > .nw-btn[data-kind="primary"]{
+  background:var(--nw-surface-1);color:var(--nw-ink);font-weight:650;border-color:transparent;
+  box-shadow:var(--nw-rise-1), var(--nw-lit-edge);
+}
+
+.nw-omp-inspector .nw-outline-bind{
+  position:relative;display:flex;flex-direction:column;gap:9px;padding:13px 14px 14px;
+  border:1px solid var(--nw-hair);border-radius:14px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-fg) 2.6%, transparent), transparent 72%), color-mix(in srgb, var(--nw-surface-1) 78%, var(--nw-bg));
+}
+.nw-omp-inspector .nw-outline-bind[data-state="bound"]{
+  border-color:color-mix(in srgb, var(--nw-ok) 30%, var(--nw-hair));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-ok) 6%, transparent), transparent 72%), color-mix(in srgb, var(--nw-surface-1) 78%, var(--nw-bg));
+}
+.nw-omp-inspector .nw-outline-bind[data-state="orphan"]{
+  border-color:color-mix(in srgb, var(--nw-danger) 32%, var(--nw-hair));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-danger) 6%, transparent), transparent 72%), color-mix(in srgb, var(--nw-surface-1) 78%, var(--nw-bg));
+}
+.nw-omp-bindhead{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.nw-omp-bindchip{
+  display:inline-flex;align-items:center;height:19px;padding:0 8px;border-radius:999px;
+  border:1px solid var(--nw-hair);background:color-mix(in srgb, var(--nw-fg) 3.5%, transparent);
+  color:var(--nw-ink-faint);font-size:10px;font-weight:650;line-height:1;letter-spacing:.04em;white-space:nowrap;
+}
+.nw-omp-bindchip[data-state="bound"]{color:var(--nw-ok);border-color:color-mix(in srgb, var(--nw-ok) 32%, transparent);background:color-mix(in srgb, var(--nw-ok) 9%, transparent);}
+.nw-omp-bindchip[data-state="orphan"]{color:var(--nw-danger);border-color:color-mix(in srgb, var(--nw-danger) 34%, transparent);background:color-mix(in srgb, var(--nw-danger) 8%, transparent);}
+.nw-omp-inspector .nw-outline-bindstate{font-size:12px;line-height:1.75;color:var(--nw-ink-quiet);word-break:break-word;}
+.nw-omp-inspector .nw-outline-bindstate[data-state="bound"]{color:var(--nw-ink);}
+.nw-omp-inspector .nw-outline-bindstate[data-state="orphan"]{color:var(--nw-danger);font-weight:500;}
+.nw-omp-inspector .nw-outline-bindstate[data-state="note"]{color:var(--nw-ink-quiet);font-size:12px;}
+.nw-omp-inspector .nw-outline-bindacts{display:flex;flex-wrap:wrap;gap:6px;}
+.nw-omp-inspector .nw-outline-bindacts .nw-btn{
+  height:28px;padding:0 11px;border-radius:999px;font-size:11.5px;
+  border-color:var(--nw-hair);background:color-mix(in srgb, var(--nw-surface-1) 72%, transparent);color:var(--nw-ink-quiet);
+}
+.nw-omp-inspector .nw-outline-bindacts .nw-btn:hover:not(:disabled){border-color:var(--nw-accent-line);background:var(--nw-accent-wash);color:var(--nw-accent);}
+.nw-omp-inspector .nw-outline-pick{display:flex;align-items:center;gap:6px;}
+.nw-omp-inspector .nw-outline-pick .nw-select{height:32px;min-height:32px;border-radius:10px;font-size:12px;}
+.nw-omp-inspector .nw-outline-pick .nw-btn{height:32px;border-radius:999px;font-size:11.5px;}
+
+.nw-omp-inspector .nw-omp-helpbox{border-top:1px dashed var(--nw-hair-strong);padding-top:12px;}
+.nw-omp-inspector .nw-omp-helpbox summary{
+  cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:7px;
+  font-size:11px;font-weight:600;letter-spacing:.14em;color:var(--nw-ink-faint);
+  transition:color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-omp-inspector .nw-omp-helpbox summary::-webkit-details-marker{display:none;}
+.nw-omp-inspector .nw-omp-helpbox summary::before{
+  content:'+';display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;
+  border:1px solid var(--nw-hair-strong);border-radius:50%;font-size:10px;line-height:1;letter-spacing:0;
+}
+.nw-omp-inspector .nw-omp-helpbox[open] summary::before{content:'−';}
+.nw-omp-inspector .nw-omp-helpbox summary:hover{color:var(--nw-accent);}
+.nw-omp-inspector .nw-omp-helpbox summary:focus-visible{outline:2px solid var(--nw-find-ring);outline-offset:2px;border-radius:4px;}
+.nw-omp-inspector .nw-omp-helpbox .nw-outline-footnote{margin:8px 0 0;font-size:11px;line-height:1.8;color:var(--nw-ink-quiet);}
+
+.nw-omp-inspector .nw-outline-detail-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;padding:24px 16px;text-align:center;}
+
+/* ---- 4. night: keep the sheet deep, let only the accent glow ------------- */
+.nw-root[data-theme="night"] .nw-omp-bar{
+  background:linear-gradient(180deg, color-mix(in srgb, var(--nw-surface-1) 96%, transparent) 0%, color-mix(in srgb, var(--nw-surface-1) 84%, var(--nw-bg)) 100%);
+  box-shadow:var(--nw-lit-edge), 0 16px 34px -28px rgba(0,0,0,.6);
+}
+.nw-root[data-theme="night"] .nw-omp-inspector{
+  background:
+    radial-gradient(130% 44% at 100% 0%, color-mix(in srgb, var(--nw-accent) 13%, transparent), transparent 72%),
+    linear-gradient(180deg, var(--nw-surface-1) 0%, color-mix(in srgb, var(--nw-surface-1) 92%, var(--nw-bg)) 100%);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge), 0 30px 60px -40px rgba(0,0,0,.7);
+}
+.nw-root[data-theme="night"] .nw-omp-inspector .nw-omp-inspector-head{
+  background:color-mix(in srgb, var(--nw-surface-1) 88%, transparent);
+}
+.nw-root[data-theme="night"] .nw-outline-page .nw-outline-stage{
+  box-shadow:inset 0 1px 0 color-mix(in srgb, #fff 5%, transparent), inset 0 0 48px rgba(0,0,0,.4);
+}
+.nw-root[data-theme="night"] .nw-omp .nw-outline-tools,
+.nw-root[data-theme="night"] .nw-omp .nw-outline-legend{
+  background:color-mix(in srgb, var(--nw-surface-1) 84%, transparent);
+  box-shadow:var(--nw-rise-2), var(--nw-lit-edge), 0 16px 30px -18px rgba(0,0,0,.7);
+}
+.nw-root[data-theme="night"] .nw-omp-inspector .nw-input,
+.nw-root[data-theme="night"] .nw-omp-inspector .nw-textarea{
+  background:color-mix(in srgb, var(--nw-bg) 52%, var(--nw-surface-1));
+  border-color:var(--nw-hair-strong);
+}
+
+/* ---- 5. narrow pages: the sheet falls under the canvas ------------------- */
+@container nw (max-width: 820px){
+  .nw-omp-inspector{flex:0 0 auto;width:auto;height:auto;max-height:44%;}
+  .nw-omp .nw-outline-legend{left:12px;bottom:12px;}
+  .nw-omp-body{padding:12px 12px 14px;}
+  .nw-omp .nw-outline-tools{top:12px;}
+}
+
+`);
+})();
+
+/* ==== 98h-mobile.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98h-mobile.js — 手机端的一层补充样式（触屏命中面积 + 窄容器排版）。
+  //
+  // 为什么单独一个文件：CSS_PARTS 是按文件名顺序拼的，98h 排在最后，等优先级时
+  // 后写的赢——这一层要压过 60-editor / 62-read / 46-* / 97-theme 里同优先级的
+  // 规则，就不能塞进 98b-responsive（它排在 98c…98g 前面，会被后面的规则盖掉）。
+  //
+  // 两条独立的轴，不要混：
+  //   · 触屏（(hover:none) and (pointer:coarse)）——只管「点得准不准」，不管宽度。
+  //     桌面上的触摸本、窄窗口里的鼠标都不该被误伤，所以用媒体查询而不是容器查询。
+  //   · 窄容器（@container nw ≤560px）——只管「排得下排不下」。nw 是 .nw-root，
+  //     插件在宿主里是面板，窗口宽不代表面板宽，所以一律用容器查询，不用 vw。
+  //
+  // 只改样式与命中面积，不动任何功能逻辑、不改 DOM、不改类名、不用 !important。
+  // 桌面（>560px 容器 + 鼠标）逐像素不变。
+  // ===========================================================================
+
+  NW.CSS_PARTS.push(`
+/* ================================================ 触屏：命中面积 ==== */
+@media (hover: none) and (pointer: coarse){
+  /* 页角双签：26px 的圆井在手指下太小，整条胶囊长到 38px（32px 的井）。 */
+  .nw-surface-acts,.nw-folio{height:38px;padding:3px;}
+  .nw-surface-acts{top:8px;left:8px;}
+  .nw-folio{top:8px;right:8px;}
+  .nw-surface-acts .nw-homebtn,
+  .nw-surface-acts .nw-actbtn{width:32px;height:32px;}
+  .nw-surface-acts .nw-homebtn.has-lbl{width:auto;gap:5px;padding:0 12px 0 10px;}
+  .nw-surface-acts .nw-acts-div{height:18px;}
+  .nw-folio .nw-folio-capture,
+  .nw-folio .nw-folio-open{height:32px;padding:0 12px;}
+
+  /* 页边批注签 18px：left 是 JS 按纸面几何算的，加宽会把它挤出纸外。
+     所以不动盒子，只在外围套一圈透明命中区（点击面积 38px）。 */
+  .nw-mark-side::after{content:'';position:absolute;inset:-10px;}
+
+  /* 目录抽屉：顶上的图标钮 24px、章节行上的动作 26px。
+     注意这里必须照抄原选择器——图标钮是 .nw-btn[data-kind="icon"]（40-ui.js 24px），
+     抽屉顶栏那几颗还被 .nw-shelf-topacts 压到 24px，章节行那几颗是 (0,4,0) 的 26px。
+     同选择器、写在后面，等优先级才压得过。 */
+  .nw-shelf-topacts .nw-btn[data-kind="icon"],
+  .nw-shelf-topacts .nw-shelf-iconbtn{width:36px;height:36px;}
+  .nw-shelf .nw-row-actions .nw-btn[data-kind="icon"],
+  .nw-shelf .nw-row-actions .nw-shelf-iconbtn{width:32px;height:32px;}
+
+  /* 阅读页顶栏：窄钮（A−/A+/设置）只有 22px 宽，其余 34px。 */
+  .nw-read-bar-btn,.nw-read-bar-close{width:38px;height:38px;}
+  .nw-read-bar-btn[data-narrow="1"]{width:30px;}
+
+  /* 大纲：工具条、节点操作条、折叠钮、拖动把手。
+     这些都在画布里，跟着 zoom 一起缩放——窄屏最小缩放是 0.8（96-outline-canvas.js），
+     所以按 0.8 反推：36px 的钮落到屏幕上约 29px，仍然点得准。 */
+  .nw-omp .nw-outline-tools .nw-btn{height:36px;min-width:36px;}
+  .nw-outline-actions{gap:2px;padding:3px;}
+  .nw-outline-act{width:36px;height:36px;}
+  .nw-outline-fold{width:26px;height:26px;}
+  .nw-outline-grip{width:16px;height:34px;opacity:.5;}
+  /* 触屏没有 hover：选中即展开操作条（加章 / 关联 / 删除）。
+     :not([data-acts-hidden]) 保留 R255 的「点完就收」——点完一颗按钮条子仍会收起，
+     再点一次这张卡（pointerenter 会复位标记）就又出来。 */
+  .nw-outline-node[data-selected="1"]:not([data-acts-hidden="1"]) .nw-outline-actions,
+  .nw-outline-root:not([data-acts-hidden="1"]) .nw-outline-actions{
+    opacity:1;pointer-events:auto;transform:translateY(0);
+  }
+  .nw-outline-root:not([data-acts-hidden="1"]){z-index:6;}
+  .nw-outline-node[data-selected="1"] .nw-outline-grip{opacity:.8;}
+
+  /* 大纲顶栏 */
+  .nw-omp-back,.nw-omp-chars{height:38px;}
+  .nw-omp-scopebtn{height:32px;padding:0 13px;}
+  .nw-omp-close{width:38px;height:38px;}
+
+  /* 人物页：筛选胶囊 26px、「记一条」27px、关系里的文字链 19px、删除钮 22px。 */
+  .nw-chr-back{min-height:38px;}
+  .nw-chr-close{width:38px;height:38px;}
+  .nw-chr-filter{height:34px;}
+  .nw-chr-input,.nw-chr-searchinput{height:36px;}
+  .nw-chr-addlog{height:36px;padding:0 12px;}
+  .nw-chr-textbtn{min-height:32px;padding:6px 9px;}
+  .nw-chr-iconbtn{width:34px;height:34px;}
+  .nw-chr-chipbtn{min-height:32px;}
+  .nw-chr-linkbtn{min-height:30px;display:inline-flex;align-items:center;}
+
+  /* 首页那类文字链（「刷新」「去设置 →」）只有 21px 高。
+     只动 button.nw-link（55-welcome.js 里独立成行的动作钮），不动正文里的
+     <a class="nw-link">——把行内链接改成 inline-flex 会让它不再随行折行。 */
+  button.nw-link{min-height:32px;padding:6px 8px;display:inline-flex;align-items:center;}
+
+  /* 设置对话框的页签与页脚按钮 */
+  .nw-settings-navbtn{height:40px;}
+  .nw-modal-foot .nw-btn{min-height:42px;}
+
+  /* iOS / 部分安卓 WebView：聚焦时字号小于 16px 的输入框会把整页顶大一圈，
+     打完字还得手动缩回去。把界面类输入框统一抬到 16px。
+     正文那个 textarea 不在其列——它由 --nw-size 决定（20px），不能被这条压掉。 */
+  .nw-input,.nw-select,.nw-textarea,
+  .nw-chr-input,.nw-chr-textarea,.nw-chr-searchinput,
+  .nw-outline-edit,.nw-find-input,
+  .nw-shelf-searchbar input{font-size:16px;}
+}
+
+/* ============================================== 窄容器：手机竖屏 ==== */
+@container nw (max-width: 560px){
+  /* ---- 编辑页：390px 的屏上正文只剩 214px（一行十个字）----
+     根因是桌面坞的避让规则：末字离面板右缘 88px（60-editor.js 的 DOCK_CLEAR_PX）。
+     手机上工具坞是底栏、没有 .nw-dock-fab，JS 已经不再写这条车道（同一个改动），
+     这里把纸面自己的侧距收窄：24px 一侧，纸宽 374px，一行十六个字。
+     24px 是批注签定的：签的 left = 纸宽 - 22（60-editor.js:4394），18px 的签要
+     完全落在正文右侧留白里，侧距就不能小于 22px。
+     顶距不动（56px）——页角胶囊就压在上面，第一行字必须让开它。 */
+  .nw-root .nw-surface{--nw-pad-x:24px;--nw-pad-y:56px;--nw-gutter-x:0px;}
+  .nw-scroll{padding-left:8px;padding-right:8px;}
+
+  /* ---- 大纲页顶栏：五个元素把书名挤成 13px 宽 ----
+     统计与面包屑在 820px 断点已经隐藏；剩下「回到写作 / 人物 / 范围 / 关闭」四个控件
+     加起来 351px，书名只能分到 13px。改成两行：书名独占第一行（省略号截断），
+     控件排第二行，关闭钮靠右。 */
+  .nw-omp-bar{flex-wrap:wrap;gap:6px;row-gap:6px;padding:8px 10px;}
+  .nw-omp-heading{order:-1;flex:1 1 100%;min-width:0;gap:6px;}
+  .nw-omp-heading span{display:none;}
+  .nw-omp-heading em{display:none;}
+  .nw-omp-heading strong{max-width:none;font-size:16px;}
+  .nw-omp-stats{display:none;}
+  .nw-omp-back,.nw-omp-chars,.nw-omp-scope,.nw-omp-close{flex:0 0 auto;}
+  .nw-omp-close{margin-left:auto;}
+  .nw-omp-body{padding:10px 10px 12px;}
+
+  /* ---- 阅读页：手机上不要桌面，纸铺满左右两边 ----
+     纸宽 = --nw-read-box（正文栏宽）+ --nw-read-sheet-pad × 2，而正文栏宽 = 舞台宽 −
+     舞台左右 padding。所以「舞台 padding == sheet-pad」时，纸宽正好等于舞台宽，
+     两边一点桌面都不露（多 1px 纸就被裁，少 1px 就露出桌面色）。
+     批注签也靠这个 20px 的页边距：签 17px 宽，落在正文右缘 +3 起，右缘 2px 收在纸内
+     （签的 left 是 JS 按几何算的，这里用 translateX(−2px) 把它往回收，不动脚本）。
+     硬壳板（书口）比纸宽 62px，手机上收起；上下仍留 8px 桌面当「纸的上下沿」。 */
+  .nw-read{
+    --nw-read-sheet-pad:20px;
+    --nw-read-air:8px;
+    --nw-read-band-top:36px;
+    --nw-read-band-bottom:36px;
+  }
+  .nw-read-boards{display:none;}
+  .nw-read-stage{padding-left:20px;padding-right:20px;}
+  .nw-read .nw-mark-side:not([data-side="left"]){transform:translateX(-2px);}
+  .nw-read-bar{padding:10px 12px 0;gap:8px;}
+
+  /* ---- 人物页：顶栏别把书名压没 ---- */
+  .nw-chr-top{gap:6px;padding:0 10px;}
+  .nw-chr-book{max-width:40vw;}
+  .nw-chr-brand em{display:none;}
+}
+
+/* ============================================== 人物页（R266）====
+   列表被筛空（或还没选人）时，右栏的空白态已经讲清楚了原因；手机单列布局里
+   再整列铺一块「人物日志 · 先选一个人物」的空面板只是重复一句废话、把页面
+   拖长一屏。和 46-characters-css 的 720px 单列断点对齐；桌面三栏里日志栏
+   仍占第三列不动（那里是「还在，只是没人可记」的布局约定）。 */
+@media (max-width: 720px){
+  .nw-chr-logs[data-empty="1"]{display:none;}
+}
+
+/* ==================================================== 安全区（刘海 / 底条） ==== */
+/* 只在 viewport-fit=cover 的容器里 env() 才非 0；宿主已经内缩时它就是 0，不会重复留白。 */
+@supports (padding: env(safe-area-inset-top)){
+  @container nw (max-width: 560px){
+    .nw-status{padding-bottom:env(safe-area-inset-bottom,0px);}
+    .nw-read-bar{padding-top:calc(10px + env(safe-area-inset-top,0px));}
+    .nw-omp-bar{padding-top:calc(8px + env(safe-area-inset-top,0px));}
+    .nw-chr-top{height:calc(56px + env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px);}
+  }
 }
 `);
 })();

@@ -19,6 +19,15 @@
     return text || fallback || '未知错误';
   }
 
+  /**
+   * R243：AI 侧失败一律走 30-io 的统一口径——英文原文（`fetch failed`、
+   * `401`……）不该原样出现在「AI建议」这一栏里。30-io 还没加载时退回旧行为。
+   */
+  function aiError(err, fallback) {
+    if (NW.ai && typeof NW.ai.humanError === 'function') return NW.ai.humanError(err, fallback);
+    return errText(err, fallback);
+  }
+
   /** Clamp a number into [lo, hi]; non-finite input falls back to `lo`. */
   function clampNum(value, lo, hi) {
     const n = Number(value);
@@ -1042,7 +1051,9 @@
             // Half a loaf is still bread: keep what already arrived and say that
             // the rest is missing instead of throwing the cards away.
             data = { suggestions: streamed, model: '', partial: true };
-            if (streamFailure) setError('流式读到一半断了，下面是收到的部分');
+            // R247: say why (truncated / unparseable / dropped) instead of one
+            // generic sentence; the partial cards below stay.
+            if (streamFailure) setError(aiError(streamFailure, '流式读到一半断了，下面是收到的部分'));
           }
           if (!data) {
             // The unary route is the one with model failover, so a dead default
@@ -1096,7 +1107,7 @@
           if (err && err.code === 'aborted') return;
           const keep = imported.concat(streamed);
           setItems(keep.length ? keep : null);
-          setError(errText(err, '获取AI建议失败'));
+          setError(aiError(err, '获取AI建议失败'));
         } finally {
           if (runRef.current === token) setBusy(false);
           if (runAbortRef.current === controller) runAbortRef.current = null;
@@ -1731,7 +1742,10 @@
       h(
         'div',
         { className: 'nw-advice-notebar' },
-        h('span', { style: { flex: '1 1 auto' } }),
+        // R62: the paste entry is a quiet text action at the left of this row,
+        // not a dashed pill hanging off the right edge — a dashed border reads
+        // as a drop zone, and at the right edge it looked like the field's own
+        // corner control.
         h(
           'button',
           {
@@ -1745,6 +1759,7 @@
           },
           pasteOpen ? NW.t('收起粘贴') : NW.t('粘贴其他 AI 的建议'),
         ),
+        h('span', { style: { flex: '1 1 auto' } }),
         note
           ? NW.ui.btn({
               kind: 'ghost',
@@ -1882,7 +1897,21 @@
       body = h(
         'div',
         { className: 'nw-suggest-empty' },
-        NW.icon('sparkle', { size: 24 }),
+        // R62: a bare 24px sparkle over a floating button left two thirds of the
+        // column blank and said nothing about what would happen on click. The
+        // plate, a title, one line of explanation and the button read as an
+        // invitation and fill the void deliberately.
+        h('span', { className: 'nw-suggest-empty-glyph' }, NW.icon('sparkle', { size: 20 })),
+        h(
+          'span',
+          { className: 'nw-suggest-empty-title' },
+          NW.t('让 AI 读一遍这一章'),
+        ),
+        h(
+          'span',
+          { className: 'nw-suggest-empty-hint' },
+          NW.t('不选角度就通读全章；选了只看那几项。'),
+        ),
         busy
           ? h(
               'span',
@@ -2317,7 +2346,8 @@
               if (streamError && streamError.code === 'aborted') return;
               if (streamed.length) {
                 // Half a loaf is still bread: keep what already arrived.
-                setError(NW.t('流式读到一半断了，下面是收到的部分'));
+                // R247: keep the host's error code text (truncated etc.), keep cards.
+                setError(aiError(streamError, '流式读到一半断了，下面是收到的部分'));
                 result = { suggestions: [], model: '', partial: true };
               } else {
                 result = null;
@@ -2355,7 +2385,7 @@
           if (runRef.current !== token) return;
           if (err && err.code === 'aborted') return;
           setItems(null);
-          setError(errText(err, '获取AI建议失败'));
+          setError(aiError(err, '获取AI建议失败'));
         } finally {
           if (runRef.current === token) setBusy(false);
         }

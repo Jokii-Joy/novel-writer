@@ -118,6 +118,32 @@ has(reader, /writeSpeakPref\('voice', next\)/, '音色写盘', '62-read.js');
 has(reader, /\[0\.8, 1, 1\.2, 1\.5\]/, '语速四档', '62-read.js');
 notes.push('偏好：语速 0.8/1/1.2/1.5× 与音色落在 localStorage，只影响听感不进 settings');
 
+// ---- R266 / R267：微软 403 握手修复，缺省改回百度朗读，两侧都具备失败回退 ------
+has(
+  reader,
+  /const engineOf = \(value\) =>\n\s*value === 'system' \|\| value === 'api' \|\| value === 'edge' \? value : 'baidu';/,
+  '缺省引擎为 baidu（百度朗读）',
+  '62-read.js',
+);
+has(reader, /\['baidu', NW\.t\('百度'\)\],\n\s*\['edge', NW\.t\('微软神经'\)\]/, '引擎列表以百度开头、保留微软神经', '62-read.js');
+has(speak, /speakNote/, '微软失败退回百度时给读者的说明', '朗读段');
+has(speak, /payload\.fallback === 'edge'/, '识别宿主已自动退回百度的响应', '朗读段');
+has(speak, /本次已改用百度朗读/, '旧宿主拒绝微软时客户端自己改走百度', '朗读段');
+has(host, /generateSecMsGecV2/, 'lib/tts.js 使用 v2 Sec-MS-GEC token', 'lib/tts.js');
+has(host, /readUInt16BE\(0\)/, 'lib/tts.js 按 2 字节长度前缀解析音频帧头', 'lib/tts.js');
+has(host, /fallback: 'edge'/, 'lib/tts.js 的 edge 失败回退路径', 'lib/tts.js');
+{
+  try {
+    const drm = await import('../lib/edge-drm.js');
+    const got = drm.generateSecMsGecV2(1700000000);
+    const want = '2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2';
+    if (got !== want) problems.push('lib/edge-drm.js v2 token 固定向量不匹配：' + got);
+    else notes.push('R266/R267：微软 v2 握手 token 固定向量一致；默认百度朗读，微软被拒时宿主与客户端都会退回百度');
+  } catch (error) {
+    problems.push('lib/edge-drm.js 无法加载：' + (error && error.message));
+  }
+}
+
 // ---- 报告 ------------------------------------------------------------------
 for (const line of notes) console.log('  · ' + line);
 

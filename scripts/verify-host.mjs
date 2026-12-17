@@ -15,6 +15,17 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 
+/** 递归拷贝目录：绕开 fs.cpSync 在中文路径上的原生崩溃。 */
+function copyDirDeep(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dst = path.join(to, entry.name);
+    if (entry.isDirectory()) copyDirDeep(src, dst);
+    else fs.copyFileSync(src, dst);
+  }
+}
+
 // Never touch the developer's real secret store during tests.
 // Each run uses its own per-pid directory so a parallel verify-docs.mjs run
 // cannot delete scripts/.tmp out from under us (and vice versa).
@@ -1096,7 +1107,9 @@ check('改回原名后临时名被删除', !fs.existsSync(path.join(libDir, '改
 
 // R41 ②: toggling 正文加密 must swap the extension, not duplicate the book.
 const encDir = path.join(tmpRun, 'mirror-enc');
-fs.cpSync(libDir, encDir, { recursive: true });
+// 不用 fs.cpSync：本机这套 Node 运行时在递归拷贝含中文（书名/目录名）的路径时
+// 会直接原生崩掉（exit 0xC0000005），逐文件拷一份效果一样且稳定。
+copyDirDeep(libDir, encDir);
 const encFirst = await library.mirrorLibrary(encDir, [novels[0]], { encrypt: true });
 check('开启加密写出 .docx.nwe', encFirst.ok !== false && fs.existsSync(path.join(encDir, '斗破_苍穹.docx.nwe')));
 check('开启加密删掉明文正文', !fs.existsSync(path.join(encDir, '斗破_苍穹.docx')));

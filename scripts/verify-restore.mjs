@@ -32,9 +32,81 @@ const NW = {
   format: { wordCount: (text) => String(text == null ? '' : text).length },
 };
 
+/**
+ * R241: the second half of the 交接 assertion is `Object.keys(await NW.db.dump())`
+ * must include `'outlines'`. That needs `dump()` to actually run, so a fake
+ * IndexedDB just large enough for `openDb` + `readAllStrict` / `readOneStrict`.
+ *
+ * Deliberately minimal: `dump()` is the only caller exercised here, and it only
+ * ever does `getAll()` / `get(key)` on a readonly transaction. A fake that
+ * supported writes would let a real bug in a write path look green.
+ */
+const fakeRows = {
+  novels: [{ id: 'n1' }],
+  chapters: [{ id: 'c1' }],
+  versions: [{ id: 'v1' }],
+  trash: [{ id: 't1' }],
+  settings: [{ key: 'app', value: { theme: 'claude' } }],
+  notes: [],
+  marks: [{ id: 'm1' }],
+  revisions: [{ id: 'r1' }],
+  lore: [{ id: 'l1' }],
+  outlines: [{ id: 'o1', novelId: 'n1', title: '第一卷', collapsed: false }],
+};
+function fakeRequest(deliver) {
+  const request = { result: undefined, error: null, onsuccess: null, onerror: null };
+  setTimeout(() => {
+    try {
+      request.result = deliver();
+      if (typeof request.onsuccess === 'function') request.onsuccess();
+    } catch (err) {
+      request.error = err;
+      if (typeof request.onerror === 'function') request.onerror();
+    }
+  }, 0);
+  return request;
+}
+const fakeIndexedDB = {
+  open() {
+    const request = {
+      result: null,
+      error: null,
+      onsuccess: null,
+      onerror: null,
+      onupgradeneeded: null,
+      onblocked: null,
+    };
+    const db = {
+      objectStoreNames: { contains: () => true },
+      onversionchange: null,
+      close() {},
+      transaction(storeName) {
+        const names = Array.isArray(storeName) ? storeName : [storeName];
+        const tx = { error: null, onabort: null, oncomplete: null };
+        tx.objectStore = (name) => {
+          if (names.indexOf(name) < 0) throw new Error('unexpected store ' + name);
+          if (!Object.prototype.hasOwnProperty.call(fakeRows, name)) {
+            throw new Error('fake IndexedDB does not know store ' + name);
+          }
+          return {
+            getAll: () => fakeRequest(() => fakeRows[name].slice()),
+            get: (key) => fakeRequest(() => fakeRows[name].find((row) => row.key === key)),
+          };
+        };
+        return tx;
+      },
+    };
+    request.result = db;
+    setTimeout(() => {
+      if (typeof request.onsuccess === 'function') request.onsuccess();
+    }, 0);
+    return request;
+  },
+};
+
 try {
   // eslint-disable-next-line no-new-func
-  new Function('NW', 'window', 'indexedDB', code)(NW, undefined, undefined);
+  new Function('NW', 'window', 'indexedDB', code)(NW, undefined, fakeIndexedDB);
 } catch (error) {
   console.error('verify-restore: could not evaluate client/src/10-db.js');
   console.error(`  ${error && error.message}`);
@@ -45,13 +117,71 @@ if (!NW.db || typeof NW.db.planRestore !== 'function') {
   console.error('verify-restore: NW.db.planRestore is not exposed');
   process.exit(1);
 }
-if (!Array.isArray(NW.db.STORES) || NW.db.STORES.length !== 9) {
-  console.error(`verify-restore: NW.db.STORES should list nine stores (got ${JSON.stringify(NW.db.STORES)})`);
+// R241: this used to pin `STORES.length !== 9`. Pinning a total is the wrong
+// shape — every new store has to edit this number, so the gate keeps failing
+// for a reason that has nothing to do with restore safety, and the day someone
+// adds a store without editing it the gate silently stops covering it. Pin the
+// *set* instead: an array, no duplicates, and every store the restore planner
+// was written for still present.
+const LEGACY_STORES = [
+  'novels', 'chapters', 'versions', 'trash', 'settings',
+  'notes', 'marks', 'revisions', 'lore',
+];
+if (!Array.isArray(NW.db.STORES)
+  || new Set(NW.db.STORES).size !== NW.db.STORES.length
+  || !LEGACY_STORES.every((store) => NW.db.STORES.includes(store))) {
+  console.error('verify-restore: NW.db.STORES must be an array of unique names containing every legacy store');
+  console.error(`  expected to contain ${JSON.stringify(LEGACY_STORES)}`);
+  console.error(`  got ${JSON.stringify(NW.db.STORES)}`);
   process.exit(1);
 }
 
 const STORES = NW.db.STORES;
 const SETTINGS_KEY = 'app';
+
+// ╔══════════════════════════════════════════════════════════════════════════╗
+// ║  R241 · 前端 Phase 2 落地：TODO 已转成真断言（联调 Phase 3 复验 · 阻断级）  ║
+// ║                                                                          ║
+// ║  联调留的 TODO 要求：把 `outlines` 加进 NW.db.STORES 的**同一笔提交**里，  ║
+// ║  必须把下面两条从 TODO 变成真断言 —— 否则 `planRestore` 拿不到 outlines   ║
+// ║  那一行，备份里的大纲永远恢复不回来，且**静默无感**（不丢数据、不报错）。   ║
+// ║    1. NW.db.STORES.includes('outlines') === true                         ║
+// ║    2. Object.keys(await NW.db.dump()).includes('outlines') === true      ║
+// ╚══════════════════════════════════════════════════════════════════════════╝
+if (!STORES.includes('outlines')) {
+  console.error('verify-restore: NW.db.STORES must include outlines — without it a backup can never restore 书籍大纲');
+  process.exit(1);
+}
+if (typeof NW.db.dump !== 'function') {
+  console.error('verify-restore: NW.db.dump is not exposed — cannot prove a backup carries outlines');
+  process.exit(1);
+}
+// The literal assertion the 交接 asked for: a real dump must carry `outlines`.
+// Runs against the fake IndexedDB above, so it fails if `dump()` ever stops
+// reading the store — not merely if a line of source text disappears.
+let dumpedKeys = [];
+try {
+  dumpedKeys = Object.keys(await NW.db.dump());
+} catch (error) {
+  console.error('verify-restore: NW.db.dump() threw against the fake IndexedDB');
+  console.error(`  ${error && error.message}`);
+  process.exit(1);
+}
+if (!dumpedKeys.includes('outlines')) {
+  console.error('verify-restore: NW.db.dump() must export outlines — without it a backup can never restore 书籍大纲');
+  console.error(`  got ${JSON.stringify(dumpedKeys)}`);
+  process.exit(1);
+}
+
+// R241: `planRestore` only emits a row per store it is handed, so a data-loss
+// gate for 书籍大纲 cannot be written against `STORES` while that list does not
+// yet name `outlines` — the row simply would not exist and `.carried` would be
+// `undefined`, which reads as a pass for the wrong reason. Plan against a list
+// that always names it. `outlines` is now in `STORES`, so this union is a no-op
+// today; it stays because it keeps the assertion below meaningful even if a
+// future refactor ever drops the store from the list.
+const PLANNED = STORES.includes('outlines') ? STORES : STORES.concat(['outlines']);
+
 let passed = 0;
 let failed = 0;
 
@@ -66,7 +196,7 @@ function check(name, ok, detail) {
 }
 
 function plan(snapshot) {
-  return NW.db.planRestore(snapshot, STORES, SETTINGS_KEY);
+  return NW.db.planRestore(snapshot, PLANNED, SETTINGS_KEY);
 }
 function entry(snapshot, store) {
   return plan(snapshot).find((row) => row.store === store) || {};
@@ -95,8 +225,12 @@ const oldFolder = { novels: [{ id: 'n1' }], chapters: [], settings: {}, notes: [
 check('旧快照缺标注 → 保留', entry(oldFolder, 'marks').carried === false);
 check('旧快照缺设定集 → 保留', entry(oldFolder, 'lore').carried === false);
 check('旧快照缺已接收 → 保留', entry(oldFolder, 'revisions').carried === false);
+// R241: a snapshot taken before 书籍大纲 existed carries no `outlines` key. The
+// planner must read that as "keep what is on this machine", never as "clear it"
+// — otherwise restoring from a folder silently deletes the writer's outline.
+check('旧快照缺大纲 → 保留', entry(oldFolder, 'outlines').carried === false);
 
-// 3. A full JSON backup (db.dump) carries all nine keys → whole-database replace.
+// 3. A full JSON backup (db.dump) carries every key → whole-database replace.
 const full = {
   novels: [{ id: 'n1' }],
   chapters: [{ id: 'c1' }],
@@ -107,8 +241,9 @@ const full = {
   marks: [{ id: 'm1' }],
   revisions: [{ id: 'r1' }],
   lore: [{ id: 'l1' }],
+  outlines: [],
 };
-check('完整备份九个 store 全部承载', STORES.every((store) => entry(full, store).carried === true));
+check('完整备份全部 store 都被承载', STORES.every((store) => entry(full, store).carried === true));
 check('完整备份仍能清空版本/回收站（恢复语义不变）',
   entry(full, 'versions').carried === true && entry(full, 'trash').carried === true);
 

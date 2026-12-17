@@ -155,8 +155,24 @@ check('A5 预取失败已标记处理，不会先冒 unhandledrejection', () => 
 
 check('B29 朗读只保留一张段落表，所有入口都走 speechParagraphs()', () => {
   assert(src.includes('const speechParagraphs = React.useCallback(() => {'), '没有统一的段落表');
-  const sites = src.match(/const list = speechParagraphs\(\);/g) || [];
-  eq(sites.length, 4, 'speakRemote / speakFrom / startSpeakHere / restartAt 没有全部走统一表');
+  // R242：入口从 4 个长到 7 个（上一段 / 下一段 / 从头读 也各要一张表）。
+  // 逐个入口认领，而不是钉死个数——少一个就报出是谁，加一个也不必来改测试。
+  const entries = [
+    'speakRemote',
+    'speakFrom',
+    'startSpeakHere',
+    'restartAt',
+    'currentSpeakIndex',
+    'speakFromStart',
+    'speakNext',
+  ];
+  for (const entry of entries) {
+    const at = src.indexOf(`const ${entry} = React.useCallback`);
+    assert(at >= 0, `找不到朗读入口 ${entry}`);
+    const next = src.indexOf('React.useCallback(', at + 40);
+    const body = src.slice(at, next > at ? next : at + 4000);
+    assert(body.includes('speechParagraphs()'), `${entry} 没有走统一段落表`);
+  }
   const all = src.match(/querySelectorAll\('p\.nw-read-p'\)/g) || [];
   eq(all.length, 1, '还有入口在直接查未过滤的段落');
   const tts = src.slice(
@@ -336,6 +352,46 @@ check('R227 目录与朗读菜单仍先于关书处理 Esc', () => {
     /if \(readSetOpen\) \{[\s\S]{0,100}setReadSetOpen\(false\);[\s\S]{0,40}return;/.test(src),
     'Esc 未先收起阅读设置',
   );
+});
+
+// ---- R258：超长段落在客户端按 ≤1200 切块，不再被宿主静默截掉 --------
+
+check('R258 超长段落按 ≤1200 切块：句末优先、不拆代理对、不丢字', () => {
+  const split = loadFunction('splitSpeechText');
+  eq(split('', 1200), [], '空串不应产出块');
+  eq(split('   ', 1200), [], '纯空白不应产出块');
+  eq(split('短段。', 1200), ['短段。'], '未超限的段落应原样一块');
+
+  const sentence = '第一句很长。'.repeat(300);
+  const parts = split(sentence, 1200);
+  assert(parts.length >= 2, '超过上限仍然只有一块');
+  for (const p of parts) {
+    assert(p.length <= 1200, `块超长：${p.length}`);
+    assert(p.endsWith('。'), '句末有标点却没用它切');
+  }
+  eq(parts.join(''), sentence, '切块丢字或多了字');
+
+  // 1200 处正好落在一个 emoji 的高代理上：必须退一格，绝不能拆开代理对。
+  const pair = '\uD83D\uDE00';
+  const emoji = 'a'.repeat(1199) + pair + 'b'.repeat(100);
+  const e = split(emoji, 1200);
+  for (const p of e) {
+    assert(p.length <= 1200, '块超长（emoji 场景）');
+    for (let i = 0; i < p.length; i += 1) {
+      const c = p.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) {
+        assert(p.charCodeAt(i + 1) >= 0xDC00 && p.charCodeAt(i + 1) <= 0xDFFF, '代理对被拆开');
+        i += 1;
+      } else {
+        assert(!(c >= 0xDC00 && c <= 0xDFFF), '出现了孤立的低代理');
+      }
+    }
+  }
+  eq(e.join(''), emoji, '硬切丢了字');
+
+  // 没有任何标点 / 空白：按上限硬切，余数留到最后一块。
+  const plain = '字'.repeat(2500);
+  eq(split(plain, 1200), ['字'.repeat(1200), '字'.repeat(1200), '字'.repeat(100)]);
 });
 
 console.log(`\nverify-read-audit: ${passed} passed, ${failed.length} failed`);

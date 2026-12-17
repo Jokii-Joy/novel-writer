@@ -138,9 +138,9 @@
             )
           : NW.h(
               'span',
-              { className: 'nw-folio-count' },
-              NW.h('span', { className: 'nw-folio-k' }, '稿'),
+              { className: 'nw-folio-count' + (count ? '' : ' is-zero') },
               NW.h('strong', null, String(count)),
+              NW.h('span', { className: 'nw-folio-k' }, '稿'),
             ),
       ),
     );
@@ -249,6 +249,11 @@
               NW.h('strong', null, label),
               isFinal ? seal('is-word') : null,
               index === 0 ? NW.h('span', { className: 'nw-folio-badge' }, '最新') : null,
+              // R241 · F2：版本行分数徽标。`score` 缺失 → **不渲染徽标**
+              // （不是「0 分」——没打过分和打了 0 分是两件事）。
+              row.score && row.score.total != null
+                ? NW.h('span', { className: 'nw-score-badge' }, String(row.score.total) + NW.t(' 分'))
+                : null,
             ),
             NW.h(
               'span',
@@ -291,6 +296,20 @@
               },
               '恢复',
             ),
+            // R241 · F2：「AI 打分」入口（版本行）。既有四个按钮行为不变。
+            // 版本不存在 → 按钮不渲染（id 为空）。`p.onScore` 由 App 接线；
+            // 没接线时走既有「可点但说明原因」约定，不静默 disabled。
+            id && p.onScore
+              ? NW.h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-folio-act',
+                    onClick: () => p.onScore(row),
+                  },
+                  row.score ? NW.t('重新打分') : NW.t('AI 打分'),
+                )
+              : null,
             NW.h(
               'button',
               {
@@ -403,6 +422,14 @@
                 'div',
                 { className: 'nw-folio-empty' },
                 NW.h('p', null, '还没有完稿版本。'),
+                // R62: with no versions the drawer used to be two thirds empty
+                // and one line of text. This is the one place that can explain
+                // what 完稿 is for, so it says it here instead of leaving a void.
+                NW.h(
+                  'p',
+                  { className: 'nw-folio-empty-hint' },
+                  '写一句「这一稿改了什么」，点上面的「完稿」，就把此刻的正文存成一份可以回看、恢复、并排比对的版本。',
+                ),
               ),
         ),
         NW.h(
@@ -497,8 +524,30 @@
             { type: 'button', className: 'nw-folio-act', onClick: () => p.onRestore(row) },
             '恢复此稿',
           ),
+          // R241 · F2：「AI 打分」入口（预览操作区）。
+          p.onScore
+            ? NW.h(
+                'button',
+                { type: 'button', className: 'nw-folio-act', onClick: () => p.onScore(row) },
+                row.score ? NW.t('重新打分') : NW.t('AI 打分'),
+              )
+            : null,
         ),
       ),
+      // R241 · F2：打分面板（展开时才渲染；`scoreOpen` 由 App 控制）。
+      p.scoreOpen
+        ? NW.h(
+            'div',
+            { className: 'nw-folio-readscore' },
+            NW.h(NW.FolioScorePanel, {
+              versionId: String(row.id),
+              chapterTitle: p.chapterTitle || '',
+              novelTitle: p.novelTitle || '',
+              provider: p.scoreProvider || '',
+              model: p.scoreModel || '',
+            }),
+          )
+        : null,
       NW.h(
         'div',
         { className: 'nw-folio-readscroll' },
@@ -947,6 +996,308 @@
     );
   };
 
+  // ------------------------------------------------------- AI 打分（R241）---
+  //
+  // F2：给**选定版本**的章节稿打分。分数跟着版本走（【裁定 Q-05】），明文元数据，
+  // 与加密的 `content` 并存；版本被删则分数同删。
+  //
+  // 【硬约束】分数必须来自真实模型调用。这里没有任何本地启发式 / 字数统计 /
+  // 关键词规则兜底 —— 模型失败就是失败，渲染错误态，绝不伪造一个分数。
+  //
+  // 流程：`NW.db.getVersion(id)` 解密正文 → `NW.ai.scoreSafe(...)` → 宿主
+  // `score` 路由 → `NW.db.setVersionScore(id, score)` 落盘 → 展示。
+  NW.FolioScorePanel = function FolioScorePanel(props) {
+    const p = props || {};
+    const versionId = p.versionId == null ? '' : String(p.versionId);
+    const [state, setState] = useState('idle'); // idle | loading | done | error
+    const [error, setError] = useState('');
+    // R243：标题行说人话，原始英文错误收进这行小字（可折叠），不再当标题。
+    const [errorDetail, setErrorDetail] = useState('');
+    const [score, setScore] = useState(null);
+    const [progress, setProgress] = useState('');
+    const [saved, setSaved] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const abortRef = useRef(null);
+
+    // 读取已落盘的分数（刷新 / 换版本时都要重新读）。
+    useEffect(() => {
+      let alive = true;
+      setState('idle');
+      setError('');
+      setScore(null);
+      setSaved(false);
+      setSaveError('');
+      if (!versionId) return undefined;
+      (async () => {
+        try {
+          const version = await NW.db.getVersion(versionId);
+          if (!alive) return;
+          if (!version) {
+            setState('error');
+            setError(NW.t('这一稿已经不在了'));
+            return;
+          }
+          if (version.locked === true) {
+            setState('error');
+            setError(NW.t('这一稿已加密且当前处于锁定状态，请先解锁'));
+            return;
+          }
+          if (version.score) {
+            setScore(version.score);
+            setState('done');
+          }
+        } catch (err) {
+          if (!alive) return;
+          setState('error');
+          setError(String((err && err.message) || err || '读取失败'));
+        }
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [versionId]);
+
+    // 卸载 / 换版本时取消在飞的请求（abort → code:'aborted'）。
+    useEffect(
+      () => () => {
+        if (abortRef.current) {
+          try { abortRef.current.abort(); } catch (err) { /* 已经结束了 */ }
+          abortRef.current = null;
+        }
+      },
+      [],
+    );
+
+    const run = async () => {
+      if (!versionId || state === 'loading') return;
+      setState('loading');
+      setError('');
+      setErrorDetail('');
+      setSaveError('');
+      setSaved(false);
+      setProgress(NW.t('正在读取正文…'));
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      abortRef.current = controller;
+      try {
+        const version = await NW.db.getVersion(versionId);
+        if (!version) throw new Error(NW.t('这一稿已经不在了'));
+        // 【硬约束】锁屏态禁止调用 NW.ai.score（契约 §2.8 客户端前置守卫）。
+        if (version.locked === true) throw new Error(NW.t('这一稿已加密且当前处于锁定状态，请先解锁'));
+        const text = String(version.content || '');
+        if (!text.trim()) throw new Error(NW.t('这一稿没有正文可以打分'));
+        setProgress(NW.t('正在打分…'));
+        const data = await NW.ai.scoreSafe({
+          text,
+          chapterTitle: p.chapterTitle || '',
+          novelTitle: p.novelTitle || '',
+          provider: p.provider || undefined,
+          model: p.model || undefined,
+          signal: controller ? controller.signal : undefined,
+          onRetry: (candidate) => {
+            setProgress(NW.t('正在改用') + ' ' + (candidate && candidate.label ? candidate.label : '') + ' ' + NW.t('重试…'));
+          },
+        });
+        // 落盘：覆盖写（同一 versionId 反复打分只保留最后一次）；scoredAt 由
+        // **客户端** stamp（宿主不返回时间戳，避免两端时钟不一致）。
+        const record = Object.assign({}, data.score, {
+          model: data.model,
+          focus: data.focus,
+          scoredChars: data.scoredChars,
+          truncated: data.truncated,
+          scoredAt: Date.now(),
+        });
+        try {
+          await NW.db.setVersionScore(versionId, record);
+          setSaved(true);
+        } catch (saveErr) {
+          // 分数算出来了但没存下：要说清楚，不能让用户以为已经存好。
+          setSaveError(NW.t('评分已算出，但没能存下来：') + String((saveErr && saveErr.message) || saveErr || ''));
+        }
+        setScore(record);
+        setState('done');
+      } catch (err) {
+        const message = NW.ai && typeof NW.ai.scoreErrorText === 'function'
+          ? NW.ai.scoreErrorText(err)
+          : String((err && err.message) || err || '打分失败');
+        const detail = NW.ai && typeof NW.ai.scoreErrorDetail === 'function'
+          ? NW.ai.scoreErrorDetail(err)
+          : '';
+        setError(message);
+        setErrorDetail(detail || '');
+        setState('error');
+      } finally {
+        abortRef.current = null;
+        setProgress('');
+      }
+    };
+
+    const cancel = () => {
+      if (abortRef.current) {
+        try { abortRef.current.abort(); } catch (err) { /* 已经结束了 */ }
+        abortRef.current = null;
+      }
+    };
+
+    if (!versionId) return null;
+
+    const dimensions = score && Array.isArray(score.dimensions) ? score.dimensions : [];
+    const suggestions = score && Array.isArray(score.suggestions) ? score.suggestions : [];
+    const labelOf = (key) => {
+      for (let i = 0; i < dimensions.length; i += 1) {
+        if (dimensions[i] && dimensions[i].key === key) return dimensions[i].label || key;
+      }
+      return '';
+    };
+
+    return NW.h(
+      'section',
+      { className: 'nw-score', 'aria-label': NW.t('AI 打分') },
+      NW.h(
+        'div',
+        { className: 'nw-score-head' },
+        NW.h('span', { className: 'nw-score-kicker' }, NW.t('AI 打分')),
+        NW.h(
+          'div',
+          { className: 'nw-score-acts' },
+          state === 'loading'
+            ? NW.h(
+                'button',
+                { type: 'button', className: 'nw-folio-act', onClick: cancel },
+                NW.t('取消'),
+              )
+            : NW.h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-folio-act',
+                  onClick: run,
+                  // 锁屏态：走既有「可点但说明原因」约定，禁止静默 disabled。
+                  'data-blocked': p.locked ? '1' : undefined,
+                  'aria-disabled': p.locked ? 'true' : undefined,
+                  title: p.locked ? NW.t('这一稿已加密且当前处于锁定状态，请先解锁') : undefined,
+                },
+                score ? NW.t('重新打分') : NW.t('AI 打分'),
+              ),
+        ),
+      ),
+      state === 'loading'
+        ? NW.h('div', { className: 'nw-score-state' }, NW.ui.spinner(progress || NW.t('正在打分…')))
+        : null,
+      state === 'error' && error
+        ? NW.h(
+            'div',
+            { className: 'nw-score-state is-error' },
+            NW.h('div', null, error),
+            errorDetail
+              ? NW.h(
+                  'details',
+                  { className: 'nw-score-detail' },
+                  NW.h('summary', null, NW.t('技术详情')),
+                  NW.h('code', null, errorDetail),
+                )
+              : null,
+          )
+        : null,
+      saveError ? NW.h('div', { className: 'nw-score-state is-error' }, saveError) : null,
+      score && state === 'done'
+        ? NW.h(
+            'div',
+            { className: 'nw-score-body' },
+            // 截断提示条（truncated === false → 不渲染）。
+            score.truncated === true
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-truncated' },
+                  NW.t('正文较长，只评了前 ') + String(score.scoredChars || 0) + NW.t(' 字'),
+                )
+              : null,
+            NW.h(
+              'div',
+              { className: 'nw-score-total' },
+              NW.h('strong', null, String(score.total == null ? '' : score.total)),
+              NW.h('span', null, NW.t('分')),
+            ),
+            NW.h(
+              'ul',
+              { className: 'nw-score-dims' },
+              dimensions.map((dim, index) =>
+                NW.h(
+                  'li',
+                  { key: (dim && dim.key) || String(index), className: 'nw-score-dim' },
+                  NW.h(
+                    'div',
+                    { className: 'nw-score-dimhead' },
+                    NW.h('span', { className: 'nw-score-dimname' }, String((dim && dim.label) || '')),
+                    NW.h(
+                      'span',
+                      { className: 'nw-score-dimnum' },
+                      String((dim && dim.score) != null ? dim.score : '') +
+                        ' / ' +
+                        String((dim && dim.max) != null ? dim.max : 100),
+                    ),
+                    dim && dim.weight != null
+                      ? NW.h('span', { className: 'nw-score-dimweight' }, NW.t('权重 ') + String(dim.weight) + '%')
+                      : null,
+                  ),
+                  NW.h(
+                    'div',
+                    { className: 'nw-score-bar', 'aria-hidden': 'true' },
+                    NW.h('i', {
+                      style: {
+                        width:
+                          Math.max(
+                            0,
+                            Math.min(100, numOf(dim && dim.score, 0) / Math.max(1, numOf(dim && dim.max, 100)) * 100),
+                          ) + '%',
+                      },
+                    }),
+                  ),
+                  dim && dim.comment ? NW.h('p', { className: 'nw-score-comment' }, String(dim.comment)) : null,
+                ),
+              ),
+            ),
+            score.summary
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-summary' },
+                  NW.h('span', { className: 'nw-score-subhead' }, NW.t('总评')),
+                  NW.h('p', null, String(score.summary)),
+                )
+              : null,
+            suggestions.length
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-suggest' },
+                  NW.h('span', { className: 'nw-score-subhead' }, NW.t('改进建议')),
+                  NW.h(
+                    'ol',
+                    null,
+                    suggestions.map((row, index) =>
+                      NW.h(
+                        'li',
+                        { key: String(index) },
+                        // dimension 为 '' → 不显示归属标签。
+                        row && row.dimension ? NW.h('span', { className: 'nw-score-tag' }, labelOf(row.dimension) || String(row.dimension)) : null,
+                        NW.h('span', null, String((row && row.text) || '')),
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+            NW.h(
+              'div',
+              { className: 'nw-score-foot' },
+              NW.h('span', null, NW.t('由 ') + String(score.model || '') + NW.t(' 打分')),
+              score.scoredAt ? NW.h('span', null, NW.t('打分于 ') + dateText(score.scoredAt)) : null,
+              score.focus && score.focus.length
+                ? NW.h('span', null, NW.t('本次侧重：') + score.focus.map(labelOf).filter(Boolean).join('、'))
+                : null,
+            ),
+          )
+        : null,
+    );
+  };
+
   NW.CSS_PARTS.push(`
 /* ======================================================== 完稿版本 ======== */
 /* The folio tab is clipped to the top-right corner of the paper. At rest it is
@@ -960,9 +1311,9 @@
   right:12px;
   z-index:var(--nw-z-float,10);
   display:flex;align-items:center;gap:2px;
-  font-family:var(--nw-ui-font,inherit);font-size:11px;
+  font-family:var(--nw-ui-font,inherit);font-size:var(--nw-fs-2xs);
   user-select:none;
-  transition:opacity .12s ease,transform .12s ease,visibility .12s;
+  transition:opacity var(--nw-dur) ease,transform var(--nw-dur) ease,visibility var(--nw-dur);
 }
 /* 查找替换的浮条占着同一角。它一出现，稿签就让位——findbar 是临时的
    操作面板，不该同时和一枚常驻按钮抢注意力。 */
@@ -973,8 +1324,8 @@
   display:inline-flex;align-items:center;gap:4px;height:27px;
   max-width:84px;opacity:1;overflow:hidden;padding:0 9px;
   border:1px solid color-mix(in srgb,var(--nw-brand) 18%,transparent);
-  border-radius:13px;background:color-mix(in srgb,var(--nw-brand) 4%,transparent);color:var(--nw-brand);
-  font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;
+  border-radius:var(--nw-r-pill);background:color-mix(in srgb,var(--nw-brand) 4%,transparent);color:var(--nw-brand);
+  font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;white-space:nowrap;
   transition:max-width .18s var(--nw-ease,ease),opacity .16s ease,padding .18s ease,
     background .16s ease,border-color .16s ease;
 }
@@ -986,8 +1337,8 @@
 .nw-folio-capture:disabled{opacity:.45;cursor:default;}
 .nw-folio-open{
   display:inline-flex;align-items:center;gap:4px;height:27px;padding:0 9px;
-  font-size:11.5px;
-  border:1px solid var(--nw-line-soft);border-radius:13.5px;
+  font-size:var(--nw-fs-2xs);
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-pill);
   background:color-mix(in srgb,var(--nw-panel) 82%,transparent);
   color:var(--nw-fg-soft);font:inherit;cursor:pointer;
   box-shadow:var(--nw-shadow-1);
@@ -997,7 +1348,13 @@
   border-color:color-mix(in srgb,var(--nw-brand) 30%,var(--nw-line-soft));
   color:var(--nw-fg);
 }
-.nw-folio-k{letter-spacing:.08em;opacity:.75;}
+/* 「稿3」 had no gap at all, so at 11px it read as one squashed word — and with
+   zero drafts it read 「稿0」, which looks like a typo rather than a count.
+   Baseline-aligned digits plus 3px of air, and the count now leads: 「0 稿」. */
+.nw-folio-count{display:inline-flex;align-items:baseline;gap:3px;font-variant-numeric:tabular-nums;}
+.nw-folio-count strong{font-weight:600;}
+.nw-folio-count.is-zero{color:var(--nw-soft);}
+.nw-folio-k{letter-spacing:.04em;opacity:.75;}
 .nw-folio-open strong{font-weight:600;font-variant-numeric:tabular-nums;color:var(--nw-fg);}
 .nw-folio.has-final .nw-folio-open{
   border-color:color-mix(in srgb,var(--nw-brand) 34%,var(--nw-line-soft));
@@ -1015,12 +1372,12 @@
 .nw-folio-seal{
   display:inline-flex;align-items:center;justify-content:center;
   width:18px;height:18px;border:1.4px solid color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
-  border-radius:3px;color:color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
-  font-family:Georgia,"Songti SC",serif;font-size:10px;line-height:1;
+  border-radius:var(--nw-r-hair);color:color-mix(in srgb,var(--nw-brand) 72%,#8f2f23);
+  font-family:Georgia,"Songti SC",serif;font-size:var(--nw-fs-2xs);line-height:1;
   transform:rotate(-5deg);flex:0 0 auto;
 }
 .nw-folio-seal.is-mini{width:15px;height:15px;font-size:8px;border-width:1.1px;}
-.nw-folio-seal.is-word{width:20px;height:20px;font-size:11px;margin:0 2px;}
+.nw-folio-seal.is-word{width:20px;height:20px;font-size:var(--nw-fs-2xs);margin:0 2px;}
 
 .nw-main.has-folio .nw-bench{
   /* The drawer is a slip of paper laid beside the manuscript, not a pane of
@@ -1044,21 +1401,22 @@
 .nw-folio-drawer{
   position:absolute;top:0;right:0;bottom:0;z-index:calc(var(--nw-z-panel,20) + 1);
   display:flex;flex-direction:column;width:376px;max-width:94%;min-height:0;
-  background:
-    linear-gradient(180deg,color-mix(in srgb,var(--nw-brand) 4%,transparent),transparent 200px),
-    color-mix(in srgb,var(--nw-panel) 94%,var(--nw-brand));
-  border-left:1px solid color-mix(in srgb,var(--nw-fg) 12%,var(--nw-line-soft));
-  box-shadow:-30px 0 70px color-mix(in srgb,var(--nw-fg) 17%,transparent),
-             -1px 0 0 color-mix(in srgb,var(--nw-fg) 6%,transparent);
+  /* R62: this was a warm brand wash fading over the panel — on the cream theme
+     the whole drawer went pink and read as a different product bolted onto the
+     page. A drawer attached to the manuscript should be the same material as
+     the column it covers: one flat panel colour, one hairline, one shadow. */
+  background:var(--nw-panel);
+  border-left:1px solid var(--nw-line);
+  box-shadow:-24px 0 56px color-mix(in srgb,var(--nw-fg) 14%,transparent);
   animation:nw-folio-in .24s var(--nw-ease,ease);
 }
 .nw-folio-head{
   display:flex;align-items:flex-start;gap:10px;
-  padding:18px 16px 10px;
+  padding:16px 16px 10px;
 }
 .nw-folio-headtext{min-width:0;flex:1 1 auto;}
 .nw-folio-kicker{
-  display:block;font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  display:block;font-size:var(--nw-fs-2xs);letter-spacing:.08em;
   color:var(--nw-fg-soft);margin-bottom:3px;
 }
 .nw-folio-head h3{
@@ -1067,51 +1425,53 @@
 }
 .nw-folio-close{
   display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;
-  flex:0 0 auto;border:1px solid transparent;border-radius:8px;
+  flex:0 0 auto;border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:var(--nw-fg-soft);cursor:pointer;
 }
 .nw-folio-close:hover{background:var(--nw-sunken);color:var(--nw-fg);}
 .nw-folio-summary{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:0 16px 12px;font-size:11px;color:var(--nw-fg-soft);
+  padding:0 16px 12px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);
 }
 .nw-folio-finalnow{display:inline-flex;align-items:center;gap:4px;color:var(--nw-fg);}
 .nw-folio-muted{opacity:.72;}
 
+/* Solid hairline card. The dashed border said "drop something here", but this
+   is a small form: one label, one field, one checkbox, one button. */
 .nw-folio-savecard{
-  margin:0 14px 10px;padding:11px 12px 10px;
-  border:1px dashed color-mix(in srgb,var(--nw-brand) 28%,var(--nw-line-soft));
-  border-radius:11px;
-  background:color-mix(in srgb,var(--nw-brand) 3.5%,var(--nw-bg));
+  margin:0 14px 12px;padding:11px 12px 11px;
+  border:1px solid var(--nw-line);
+  border-radius:var(--nw-r-card);
+  background:var(--nw-bg);
 }
-.nw-folio-savelabel{display:block;font-size:11px;color:var(--nw-fg-soft);margin-bottom:6px;}
+.nw-folio-savelabel{display:block;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);margin-bottom:6px;}
 .nw-folio-noteinput{
   width:100%;box-sizing:border-box;height:29px;padding:0 9px;
-  border:1px solid var(--nw-line-soft);border-radius:7px;
-  background:var(--nw-bg);color:var(--nw-fg);font:inherit;font-size:12px;outline:none;
+  border:1px solid var(--nw-line);border-radius:var(--nw-r-control);
+  background:var(--nw-panel);color:var(--nw-fg);font:inherit;font-size:12px;outline:none;
 }
 .nw-folio-noteinput::placeholder{color:var(--nw-fg-soft);opacity:.6;}
 .nw-folio-noteinput:focus{border-color:color-mix(in srgb,var(--nw-brand) 45%,var(--nw-line-soft));box-shadow:var(--nw-ring-soft);}
 .nw-folio-saverow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;}
-.nw-folio-asfinal{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--nw-fg-soft);cursor:pointer;}
+.nw-folio-asfinal{display:inline-flex;align-items:center;gap:5px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);cursor:pointer;}
 .nw-folio-asfinal input{accent-color:var(--nw-brand);margin:0;}
 .nw-folio-primary{
   display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 13px;
-  border:1px solid color-mix(in srgb,var(--nw-brand) 55%,transparent);border-radius:14px;
+  border:1px solid color-mix(in srgb,var(--nw-brand) 55%,transparent);border-radius:var(--nw-r-pill);
   background:var(--nw-brand);color:var(--nw-on-brand);
-  font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;
+  font:inherit;font-size:var(--nw-fs-2xs);font-weight:500;cursor:pointer;
   transition:filter .16s ease,opacity .16s ease;
 }
 .nw-folio-primary:hover{filter:brightness(1.05);}
 .nw-folio-primary:disabled{opacity:.42;cursor:default;filter:none;}
-.nw-folio-saveerror{margin:7px 0 0;font-size:10.5px;line-height:1.5;color:var(--nw-danger,#b4483f);}
-.nw-folio-hint{margin:7px 0 0;font-size:10px;line-height:1.5;color:var(--nw-fg-soft);opacity:.75;}
+.nw-folio-saveerror{margin:7px 0 0;font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-danger,#b4483f);}
+.nw-folio-hint{margin:7px 0 0;font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-fg-soft);opacity:.75;}
 
 .nw-folio-list{flex:1 1 auto;min-height:0;overflow:auto;padding:2px 10px 12px;}
 .nw-folio-item{
   display:grid;grid-template-columns:17px minmax(0,1fr);gap:7px;
   padding:10px 6px;border-bottom:1px solid var(--nw-line-soft);
-  border-radius:7px;
+  border-radius:var(--nw-r-chip);
 }
 .nw-folio-item.is-final{background:color-mix(in srgb,var(--nw-brand) 4%,transparent);}
 .nw-folio-item.is-checked{background:color-mix(in srgb,var(--nw-brand) 8%,transparent);}
@@ -1124,12 +1484,12 @@
   font:inherit;text-align:left;cursor:pointer;
 }
 .nw-folio-item-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
-.nw-folio-item-top strong{font-size:13px;font-weight:600;color:var(--nw-fg);}
+.nw-folio-item-top strong{font-size:var(--nw-fs-micro);font-weight:600;color:var(--nw-fg);}
 .nw-folio-badge{
-  font-size:8.5px;letter-spacing:.06em;padding:1px 5px;border-radius:7px;
+  font-size:8.5px;letter-spacing:.06em;padding:1px 5px;border-radius:var(--nw-r-chip);
   color:var(--nw-fg-soft);background:var(--nw-sunken);
 }
-.nw-folio-meta{font-size:11px;color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-folio-meta{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
 .nw-folio-note{
   font-size:12px;line-height:1.45;color:var(--nw-fg);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -1138,20 +1498,24 @@
 .nw-folio-act{
   padding:0;border:0;background:transparent;
   color:color-mix(in srgb,var(--nw-fg) 68%,var(--nw-fg-soft));
-  font:inherit;font-size:11px;cursor:pointer;
+  font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-folio-act:hover{color:var(--nw-brand);}
 .nw-folio-act.is-danger:hover{color:var(--nw-danger);}
-.nw-folio-current{font-size:10.5px;color:var(--nw-brand);}
-.nw-folio-empty{padding:28px 14px;text-align:center;color:var(--nw-fg-soft);}
-.nw-folio-empty p{margin:0 0 7px;font-size:12px;line-height:1.6;}
-.nw-folio-empty p:last-child{font-size:11px;opacity:.7;}
+.nw-folio-current{font-size:var(--nw-fs-2xs);color:var(--nw-brand);}
+.nw-folio-empty{padding:26px 18px;text-align:center;color:var(--nw-fg-soft);}
+.nw-folio-empty p{margin:0 0 8px;font-size:12px;line-height:1.7;}
+.nw-folio-empty p:last-child{margin-bottom:0;}
+.nw-folio-empty-hint{
+  font-size:var(--nw-fs-2xs);line-height:1.85;
+  color:color-mix(in srgb,var(--nw-fg) 60%,var(--nw-panel));
+}
 .nw-folio-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));
   border-top:1px solid var(--nw-line-soft);background:var(--nw-panel);
 }
-.nw-folio-footnote{font-size:10.5px;color:var(--nw-fg-soft);}
+.nw-folio-footnote{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
 
 /* Read-only archive sheet: covers the paper, not the shell. The editor stays
    mounted underneath so closing it restores caret + scroll without a reload. */
@@ -1169,11 +1533,11 @@
 }
 .nw-folio-back{
   display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 7px;
-  border:1px solid transparent;border-radius:7px;
-  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:11.5px;cursor:pointer;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
+  background:transparent;color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-folio-back:hover{background:var(--nw-sunken);color:var(--nw-fg);}
-.nw-folio-readmeta{display:flex;align-items:center;gap:7px;min-width:0;font-size:11px;color:var(--nw-fg-soft);}
+.nw-folio-readmeta{display:flex;align-items:center;gap:7px;min-width:0;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
 .nw-folio-readmeta strong{font-size:12px;font-weight:600;color:var(--nw-fg);white-space:nowrap;}
 .nw-folio-readmeta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-folio-readacts{display:flex;align-items:center;gap:11px;margin-left:auto;flex-wrap:wrap;}
@@ -1189,7 +1553,13 @@
 
 /* ========================================================== 校样台 ======= */
 .nw-proof{
-  position:fixed;inset:0;z-index:calc(var(--nw-z-modal,40) + 4);
+  /* R243：这是一层 fixed 覆盖，宿主的外壳（标题栏 / 菜单条）也在同一个视口里。
+     以前写死 inset:0，校样台顶到 y=0，把宿主的顶栏整个盖住——「回到写作」那行
+     按钮还正好压在宿主窗口按钮下面。改为从宿主顶上那一条量起：--nw-chrome-top
+     由 90-app.js 量好写在 root 上，量不到再退宿主自己的三个变量，最后才是 0。 */
+  position:fixed;
+  inset:max(var(--nw-chrome-top,0px),var(--dsh-frame-top-clearance,0px),var(--dsh-windows-titlebar-height,0px),var(--dsh-frame-chrome-top,0px)) 0 0 0;
+  z-index:calc(var(--nw-z-modal,40) + 4);
   display:flex;flex-direction:column;min-height:0;overflow:hidden;
   color:#ece3d5;
   background-color:#221c16;
@@ -1207,7 +1577,7 @@
 }
 .nw-proof-back{
   display:inline-flex;align-items:center;gap:3px;height:29px;padding:0 8px;
-  border:1px solid transparent;border-radius:7px;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:#d9cdbb;font:inherit;font-size:12px;cursor:pointer;
 }
 .nw-proof-back:hover{background:rgba(255,255,255,.07);color:#fff8ec;}
@@ -1217,8 +1587,8 @@
 .nw-proof-selects{display:flex;align-items:center;gap:6px;margin-left:auto;}
 .nw-proof-select{
   height:28px;max-width:150px;padding:0 7px;
-  border:1px solid rgba(236,227,213,.2);border-radius:7px;
-  background:rgba(255,255,255,.055);color:#efe5d5;font:inherit;font-size:11px;outline:none;
+  border:1px solid rgba(236,227,213,.2);border-radius:var(--nw-r-chip);
+  background:rgba(255,255,255,.055);color:#efe5d5;font:inherit;font-size:var(--nw-fs-2xs);outline:none;
 }
 .nw-proof-select:focus{border-color:rgba(230,190,125,.65);}
 .nw-proof-select option{background:#2a2119;color:#f0e5d4;}
@@ -1227,14 +1597,14 @@
   background:transparent;color:#d9cdbb;font:inherit;font-size:14px;line-height:1;cursor:pointer;
 }
 .nw-proof-swap:hover{background:rgba(255,255,255,.07);color:#fff8ec;}
-.nw-proof-stats{display:flex;align-items:center;gap:8px;font-size:11px;font-variant-numeric:tabular-nums;}
-.nw-proof-stats span{padding:2px 6px;border-radius:8px;background:rgba(255,255,255,.055);}
+.nw-proof-stats{display:flex;align-items:center;gap:8px;font-size:var(--nw-fs-2xs);font-variant-numeric:tabular-nums;}
+.nw-proof-stats span{padding:2px 6px;border-radius:var(--nw-r-chip);background:rgba(255,255,255,.055);}
 .nw-proof-add{color:#a9c3a1;}
 .nw-proof-del{color:#d9a08e;}
 .nw-proof-chg{color:#e0bd7d;}
-.nw-proof-stats em{font-style:normal;color:rgba(236,227,213,.5);font-size:10px;}
+.nw-proof-stats em{font-style:normal;color:rgba(236,227,213,.5);font-size:var(--nw-fs-2xs);}
 .nw-proof-close{
-  width:28px;height:28px;margin-left:2px;border:1px solid transparent;border-radius:7px;
+  width:28px;height:28px;margin-left:2px;border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:rgba(236,227,213,.7);cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;
 }
@@ -1251,13 +1621,13 @@
 .nw-proof-folios{display:flex;flex-direction:column;gap:3px;}
 .nw-proof-folio{
   display:flex;flex-direction:column;gap:2px;width:100%;padding:7px 8px;
-  border:1px solid transparent;border-radius:8px;
+  border:1px solid transparent;border-radius:var(--nw-r-chip);
   background:transparent;color:#e9dfcf;font:inherit;text-align:left;cursor:pointer;
 }
 .nw-proof-folio:hover{background:rgba(255,255,255,.055);}
 .nw-proof-folio.is-left{border-color:rgba(230,190,125,.42);background:rgba(230,190,125,.08);}
 .nw-proof-folio.is-right{border-color:rgba(151,186,156,.4);}
-.nw-proof-folio-no{font-size:11.5px;font-weight:500;}
+.nw-proof-folio-no{font-size:var(--nw-fs-2xs);font-weight:500;}
 .nw-proof-folio-meta{font-size:9.5px;color:rgba(236,227,213,.48);font-variant-numeric:tabular-nums;}
 .nw-proof-folio .nw-folio-seal{position:absolute;display:inline-flex;}
 .nw-proof-foliolive{margin-top:8px;border-top:1px solid rgba(236,227,213,.1);border-radius:0 0 8px 8px;}
@@ -1274,12 +1644,12 @@
 }
 .nw-proof-pagehead:last-child{border-right:0;}
 .nw-proof-pageheadtext{display:flex;flex-direction:column;line-height:1.3;min-width:0;}
-.nw-proof-pageheadtext strong{font-size:12.5px;font-weight:600;color:#f0e5d4;white-space:nowrap;}
+.nw-proof-pageheadtext strong{font-size:var(--nw-fs-tiny);font-weight:600;color:#f0e5d4;white-space:nowrap;}
 .nw-proof-pageheadtext span{font-size:9.5px;color:rgba(236,227,213,.48);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-proof-pageacts{display:flex;align-items:center;gap:8px;flex:0 0 auto;}
 .nw-proof-smallbtn{
-  border:1px solid rgba(236,227,213,.18);border-radius:6px;padding:3px 7px;
-  background:transparent;color:rgba(236,227,213,.78);font:inherit;font-size:10.5px;cursor:pointer;
+  border:1px solid rgba(236,227,213,.18);border-radius:var(--nw-r-chip);padding:3px 7px;
+  background:transparent;color:rgba(236,227,213,.78);font:inherit;font-size:var(--nw-fs-2xs);cursor:pointer;
 }
 .nw-proof-smallbtn:hover{border-color:rgba(230,190,125,.5);color:#f4e8d5;}
 .nw-proof-livebadge{font-size:9.5px;color:rgba(236,227,213,.45);}
@@ -1323,7 +1693,7 @@
 }
 .nw-proof-state{padding:36px;text-align:center;color:rgba(236,227,213,.72);font-size:12px;}
 .nw-proof-state.is-error{color:#e5b3a4;}
-.nw-proof-truncated{padding:12px 16px;font-size:10px;color:rgba(236,227,213,.55);text-align:center;}
+.nw-proof-truncated{padding:12px 16px;font-size:var(--nw-fs-2xs);color:rgba(236,227,213,.55);text-align:center;}
 
 .nw-proof-notes{
   min-height:0;overflow:auto;padding:14px 11px;
@@ -1339,9 +1709,9 @@
 }
 .nw-proof-note:hover{background:rgba(255,255,255,.06);border-left-color:#e6be7d;}
 .nw-proof-noteno{font-size:9px;color:rgba(236,227,213,.42);}
-.nw-proof-notetext{font-size:10.5px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nw-proof-notetext{font-size:var(--nw-fs-2xs);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nw-proof-notecount{font-size:9px;color:rgba(230,190,125,.68);}
-.nw-proof-notesempty{font-size:10.5px;line-height:1.6;color:rgba(236,227,213,.45);}
+.nw-proof-notesempty{font-size:var(--nw-fs-2xs);line-height:1.6;color:rgba(236,227,213,.45);}
 .nw-proof-notesfoot{margin-top:14px;padding-top:10px;border-top:1px solid rgba(236,227,213,.09);font-size:9.5px;color:rgba(236,227,213,.38);}
 
 @keyframes nw-folio-in{from{opacity:0;transform:translateX(18px);}to{opacity:1;transform:none;}}
@@ -1361,7 +1731,7 @@
   .nw-proof-rail,.nw-proof-notes{display:none;}
   .nw-proof-pageheads{display:none;}
   .nw-proof-grid{min-width:640px;}
-  .nw-proof-stats{gap:5px;font-size:10px;}
+  .nw-proof-stats{gap:5px;font-size:var(--nw-fs-2xs);}
   .nw-folio{top:8px;right:8px;}
   .nw-folio-capture{max-width:84px;opacity:1;padding:0 8px;border-color:color-mix(in srgb,var(--nw-brand) 24%,transparent);}
   .nw-folio-capture span{display:inline;}
@@ -1369,7 +1739,7 @@
   .nw-folio-drawer{
     position:fixed;top:auto;left:0;right:0;bottom:0;width:auto;max-width:none;
     max-height:82vh;max-height:82dvh;
-    border-left:0;border-top:1px solid var(--nw-line-soft);border-radius:15px 15px 0 0;
+    border-left:0;border-top:1px solid var(--nw-line-soft);border-radius:var(--nw-r-pill) 15px 0 0;
     animation-name:nw-folio-up;
   }
   .nw-folio-head{padding-top:15px;}
@@ -1441,6 +1811,61 @@
 .nw-proof-noteno,.nw-proof-notesempty{color:var(--nw-fg-soft);}
 .nw-proof-notecount{color:var(--nw-brand);}
 .nw-proof-notesfoot{border-top-color:var(--nw-rule);}
+
+/* ───────────────────────────── AI 打分（R241 · F2）─────────────────────────
+   只用既有 CSS 变量（--nw-brand / --nw-fg / --nw-fg-soft / --nw-line-soft /
+   --nw-sunken / --nw-danger / --nw-ok）；不新增任何颜色字面量，明暗主题与
+   4 套阅读主题下都跟着走。字号 / 圆角 / 间距一律取既有值。 */
+.nw-score{display:flex;flex-direction:column;gap:9px;min-width:0;}
+.nw-score-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.nw-score-kicker{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--nw-fg-soft);}
+.nw-score-acts{display:flex;align-items:center;gap:9px;}
+.nw-score-state{font-size:12px;line-height:1.6;color:var(--nw-fg-soft);}
+.nw-score-state.is-error{color:var(--nw-danger);}
+/* R243：英文原文收进折叠行，标题只留一句中文。 */
+.nw-score-detail{margin-top:4px;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-detail summary{cursor:pointer;opacity:.85;list-style:none;}
+.nw-score-detail summary::-webkit-details-marker{display:none;}
+.nw-score-detail summary::before{content:'▸ ';}
+.nw-score-detail[open] summary::before{content:'▾ ';}
+.nw-score-detail code{display:block;margin-top:4px;padding:6px 8px;border-radius:var(--nw-r-chip);
+  background:var(--nw-surface-2);color:var(--nw-fg-soft);font-size:var(--nw-fs-2xs);line-height:1.6;
+  white-space:pre-wrap;word-break:break-all;}
+.nw-score-body{display:flex;flex-direction:column;gap:11px;min-width:0;}
+.nw-score-truncated{font-size:var(--nw-fs-2xs);line-height:1.5;color:var(--nw-warn);}
+.nw-score-total{display:flex;align-items:baseline;gap:4px;}
+.nw-score-total strong{font-size:28px;font-weight:600;color:var(--nw-fg);font-variant-numeric:tabular-nums;}
+.nw-score-total span{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-dims{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
+.nw-score-dim{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.nw-score-dimhead{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;}
+.nw-score-dimname{font-size:12px;font-weight:600;color:var(--nw-fg);}
+.nw-score-dimnum{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-score-dimweight{margin-left:auto;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-bar{height:3px;border-radius:2px;background:var(--nw-sunken);overflow:hidden;}
+.nw-score-bar i{display:block;height:100%;border-radius:2px;background:var(--nw-brand);}
+.nw-score-comment{margin:0;font-size:var(--nw-fs-2xs);line-height:1.55;color:var(--nw-fg);}
+.nw-score-summary,.nw-score-suggest{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.nw-score-subhead{font-size:var(--nw-fs-2xs);letter-spacing:.1em;color:var(--nw-fg-soft);}
+.nw-score-summary p{margin:0;font-size:12px;line-height:1.65;color:var(--nw-fg);}
+.nw-score-suggest ol{display:flex;flex-direction:column;gap:5px;margin:0;padding-left:17px;}
+.nw-score-suggest li{font-size:12px;line-height:1.6;color:var(--nw-fg);}
+.nw-score-tag{
+  margin-right:5px;padding:1px 5px;border-radius:var(--nw-r-chip);
+  font-size:8.5px;letter-spacing:.06em;color:var(--nw-fg-soft);background:var(--nw-sunken);
+}
+.nw-score-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-score-badge{
+  margin-left:5px;padding:1px 5px;border-radius:var(--nw-r-chip);
+  font-size:8.5px;letter-spacing:.06em;font-variant-numeric:tabular-nums;
+  color:var(--nw-brand);background:var(--nw-sunken);
+}
+/* 打分面板在预览页里的落点：贴着读条下面，不新开浮层、不遮正文。 */
+.nw-folio-readscore{
+  flex:0 0 auto;max-height:46%;overflow:auto;
+  padding:12px 16px;border-bottom:1px solid var(--nw-line-soft);
+  background:var(--nw-panel);
+}
 
 @media (prefers-reduced-motion:reduce){
   .nw-folio-drawer,.nw-folio-read,.nw-proof{animation:none;}

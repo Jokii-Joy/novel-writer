@@ -456,9 +456,13 @@
     // ring, drop only the three number cells (and the numbers in today's text).
     const statCells = showWords
       ? [
-          { k: '全书', v: fmtWords(stats.total) + ' 字' },
-          { k: '本书', v: fmtWords(stats.novel) + ' 字' },
-          { k: '近 7 天', v: fmtWords(stats.weekWords) + ' 字' },
+          // stats.total 是「所有书」的章节字数之和，stats.novel 只是当前这本书。
+          // 原来这里写「全书」，可「全书」在插件里一直指的是「这一本书」（全书搜索、
+          // 全书字数），摆在这里会被读成「这本书的合计」，数字却比「本书」还大。
+          // 改成「全部作品」，并用 title 把口径写明。
+          { k: '全部作品', t: '所有书加起来的总字数', v: fmtWords(stats.total) + ' 字' },
+          { k: '本书', t: '当前这本书的总字数', v: fmtWords(stats.novel) + ' 字' },
+          { k: '近 7 天', t: '最近 7 天写的字数', v: fmtWords(stats.weekWords) + ' 字' },
         ]
       : [];
     // R100: 今天 shows progress toward the daily goal instead of a bare number.
@@ -520,7 +524,7 @@
         statCells.map((cell) =>
           NW.h(
             'div',
-            { key: cell.k, className: 'nw-welcome-stat' },
+            { key: cell.k, className: 'nw-welcome-stat', title: cell.t || undefined },
             NW.h('dt', null, cell.k),
             NW.h('dd', null, cell.v),
           ),
@@ -624,7 +628,17 @@
       inboxBody = NW.h(
         'div',
         null,
-        NW.h('p', { className: 'nw-welcome-empty nw-welcome-inboxerr' }, '读取收件箱失败：' + inboxProp.error),
+        // R62: the prefix 「读取收件箱失败：」 was glued onto whatever the host
+        // threw, producing 「读取收件箱失败：Failed to fetch」. The error arriving
+        // here is already a full Chinese sentence (see inboxErrorText), so this
+        // only adds one when a raw host string slipped past it.
+        NW.h(
+          'p',
+          { className: 'nw-welcome-empty nw-welcome-inboxerr' },
+          /[\u4e00-\u9fa5]/.test(String(inboxProp.error))
+            ? String(inboxProp.error)
+            : '读取收件箱失败：' + String(inboxProp.error),
+        ),
         inboxProp.hint ? NW.h('p', { className: 'nw-welcome-empty' }, inboxProp.hint) : null,
         NW.h(
           'div',

@@ -96,4 +96,37 @@
     if (value < 10000) return (value / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
     return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
   };
+
+  /**
+   * 章节的统一叫法。很多章节标题本身已经写了「第一章 河灯」，再拼一次
+   * 「第1章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
+   */
+  NW.chapterLabel = function chapterLabel(row, index) {
+    const title = String((row && row.title != null ? row.title : row) || '').trim();
+    const no = Number(index) || 0;
+    if (!title) return no > 0 ? '第' + no + '章' : '未命名章节';
+    if (/^第[0-9０-９一二三四五六七八九十百千零〇两]+[章回节卷]/.test(title)) return title;
+    if (/^(序章|楔子|引子|序幕|尾声|终章|后记|番外)/.test(title)) return title;
+    return no > 0 ? '第' + no + '章 · ' + title : title;
+  };
+
+  /** 面向用户的错误文案：英文底层报错要翻成人话，不能直接糊到界面上。 */
+  NW.errText = function errText(err, fallback) {
+    const raw = err && err.message ? String(err.message) : String(err || '');
+    const msg = raw.trim();
+    const low = msg.toLowerCase();
+    if (!msg) return fallback || '操作失败，请再试一次';
+    if (/failed to fetch|networkerror|network error|load failed/.test(low)) {
+      return '连不上模型服务：检查接口地址是否可访问、本机网络是否正常';
+    }
+    if (/timed? ?out|etimedout/.test(low)) return '模型响应超时：稍后再试，或换一个更快的模型';
+    if (/401|unauthorized|invalid api key|incorrect api key/.test(low)) return 'API Key 无效或已过期，请到设置里重新填写';
+    if (/403|forbidden/.test(low)) return '这个 Key 没有调用权限，请检查账号或模型权限';
+    if (/404|not found/.test(low)) return '接口地址或模型名不对：检查 Base URL 与模型名是否匹配';
+    if (/429|rate limit|too many requests/.test(low)) return '请求太频繁或额度用完了，稍后再试';
+    if (/5\d\d|internal server error|bad gateway|service unavailable/.test(low)) {
+      return '模型服务暂时不可用，稍后再试';
+    }
+    return msg || fallback || '操作失败，请再试一次';
+  };
 })();

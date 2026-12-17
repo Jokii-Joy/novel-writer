@@ -21,6 +21,31 @@
 
   const THEME_KEYS = { claude: 1, eye: 1, night: 1, newspaper: 1, magazine: 1 };
 
+  // R245：试过把纸拆成竖条带做几何弯曲——条带之间会在纸面上留下竖缝，静止
+  // 时都能看见字被切开，已撤回。纸回到「一整张刚体」，弯曲感由折痕明暗、
+  // 卷边与游走的高光来画（见 poseFlip 与 .nw-read-roll / .nw-read-sheen）。
+
+  // ---------------------------------------------------------------------------
+  // R241 · F3 · 朗读播放控制（【裁定 Q15 · 硬约束 H-6】）
+  //
+  // 这两个常量**必须在模块级**（不放进组件闭包），并挂到 NW 上让 L2 / L3 能读到。
+  // 理由：把数值写死在闭包里，自检脚本就无法断言「看门狗是 1500ms 而不是某人
+  // 手滑改成的 15000ms」，而这两个数直接决定「用户按了继续之后要白等多久」。
+  //
+  // 注意本文件是**拼接产物**的一部分（不是 ESM 模块），顶层禁止 export，所以
+  // 「导出」= 定义在 IIFE 顶层 + 挂到 NW.speakConstants。
+  // ---------------------------------------------------------------------------
+
+  /** 【裁定 Q10】`resume()` 后无响应看门狗：`synth.speaking === false && synth.pending === false` 即判卡死。 */
+  const SPEAK_RESUME_WATCHDOG_MS = 1500;
+  /** 【裁定 Q-06】暂停超过 10 分钟则从 `pausedAt` 段重念（Chromium 的 pause/resume 不可靠）。 */
+  const SPEAK_PAUSE_MAX_MS = 600000;
+
+  NW.speakConstants = {
+    SPEAK_RESUME_WATCHDOG_MS: SPEAK_RESUME_WATCHDOG_MS,
+    SPEAK_PAUSE_MAX_MS: SPEAK_PAUSE_MAX_MS,
+  };
+
   // 与 60-editor.js 的占位判定保持一致：占位标题不进书页，否则每章顶上都会
   // 出现一行「新章节」。
   const PLACEHOLDER_TITLES = { 新章节: 1, 未命名: 1, 未命名章节: 1, 正文: 1, 无题: 1, 内容: 1 };
@@ -39,6 +64,47 @@
 
   function clampNum(value, lo, hi) {
     return Math.min(hi, Math.max(lo, value));
+  }
+
+  /**
+   * R258：把一段要在线朗读的正文切成 ≤ max 的块（宿主 lib/tts.js 的
+   * TTS_MAX_CHARS 是 1200：每条合成请求只念前 1200 个 UTF-16 码元）。
+   *
+   * 优先在后半窗的句末标点处切，其次在逗号 / 顿号 / 冒号 / 空白处，实在
+   * 没有才硬切；硬切时绝不把代理对拆成两半。长度按 UTF-16 码元计，和宿主
+   * 的 String#slice 同一把尺子。空串返回空数组。
+   */
+  function splitSpeechText(text, max) {
+    const raw = String(text == null ? '' : text).trim();
+    const limit = Math.max(2, Math.floor(Number(max) || 1200));
+    if (!raw) return [];
+    if (raw.length <= limit) return [raw];
+    const strong = '。！？!?…；;';
+    const weak = '，、,：: ';
+    const out = [];
+    let rest = raw;
+    while (rest.length > limit) {
+      const win = rest.slice(0, limit);
+      const floor = Math.floor(limit * 0.4);
+      let cut = -1;
+      for (let i = win.length - 1; i >= floor; i -= 1) {
+        if (strong.indexOf(win.charAt(i)) >= 0) { cut = i + 1; break; }
+      }
+      if (cut < 0) {
+        for (let i = win.length - 1; i >= floor; i -= 1) {
+          if (weak.indexOf(win.charAt(i)) >= 0) { cut = i + 1; break; }
+        }
+      }
+      if (cut < 0) cut = limit;
+      const last = rest.charCodeAt(cut - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) cut -= 1;
+      if (cut <= 0) cut = limit;
+      const piece = rest.slice(0, cut).trim();
+      if (piece) out.push(piece);
+      rest = rest.slice(cut).trimStart();
+    }
+    if (rest) out.push(rest);
+    return out;
   }
 
   /**
@@ -166,8 +232,10 @@
   --nw-read-spine:color-mix(in srgb, var(--nw-fg) 9%, transparent);
   /* The face of the leaf under the copy it carries: the paper seen in its
      own shadow, a hair lighter than the sheet so the lifted page reads as a
-     separate sheet even before the shading goes on. */
-  --nw-read-flip:color-mix(in srgb, var(--nw-fg) 3%, var(--nw-read-paper));
+     separate sheet even before the shading goes on.
+     R242：3% 的墨色提到 1.2% 之后它才真的只是「一根头发」。3% 的时候，纸落到
+     145° 还是一张明显比下面那页白的纸——同一个书里的纸不该有两种白。 */
+  --nw-read-flip:color-mix(in srgb, var(--nw-fg) 1.2%, var(--nw-read-paper));
   --nw-read-sheet-pad:30px;
   --nw-read-gap:48px;
   /* R141：桌面的空气。纸的上下不再顶到视口边缘——一张摊在桌上的书，上边
@@ -318,7 +386,7 @@
 .nw-read-set-chip[data-same="1"]{font-style:italic;}
 .nw-read-speakmenu{
   position:absolute;top:calc(100% + 8px);right:0;z-index:9;
-  width:268px;padding:12px;display:flex;flex-direction:column;gap:10px;
+  width:292px;max-width:calc(100vw - 24px);padding:12px;display:flex;flex-direction:column;gap:10px;
   background:var(--nw-read-paper);color:var(--nw-fg);
   border:1px solid var(--nw-read-rule-soft);border-radius:var(--nw-r-control);
   box-shadow:0 18px 40px -20px color-mix(in srgb, var(--nw-fg) 55%, transparent);
@@ -342,6 +410,7 @@
 }
 .nw-read-speakmenu-note{color:var(--nw-read-faint);line-height:1.6;}
 .nw-read-speakmenu-error{color:var(--nw-danger, #b3261e);}
+.nw-read-speakmenu-hint{color:var(--nw-read-muted);}
 /* 正在念的那一段：左侧一根短线把视线钉住，底色只到「能看出这一块是活的」为止。
    5% 是试出来的：8% 在正文里像被选中，2% 在夜theme下看不见。 */
 .nw-read-p.is-speaking{
@@ -647,18 +716,31 @@
    and folios sit at 2 and later in the DOM, and a sheet that lets the page
    number print on top of it reads as a decal rather than as paper. */
 .nw-read-flip{
-  position:absolute;top:0;bottom:0;left:50%;z-index:3;
+  /* R243：裁剪框收到「纸」上。原来这一层 top:0;bottom:0，等于把整个舞台都算进
+     可画范围，纸抬到 120° 附近时，它的上角会翻出书页上沿、压到桌面上——一张纸
+     飞出了自己的书，这是最露假的一处。现在这一层的上下沿就是 .nw-read-sheet
+     的上下沿（同一个 --nw-read-air），纸再转也只会在纸框里翻。 */
+  position:absolute;top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);left:50%;z-index:3;
   width:calc(var(--nw-read-box, 680px) + var(--nw-read-sheet-pad) * 2);
   transform:translateX(-50%);
   /* R156: turn.js 的模型。整张纸是一个刚体平面，只绕书脊走完 180 度；纸的
      弧度和折线全靠纸面上的渐变画出来，不再用分段关节去拼。
      R213：这里原来写的是 perspective:none——正交投影让落点严丝合缝，但也让
-     纸在空中时永远是一个等宽的矩形，读起来就是「一张卡片在转」。真纸从桌上
-     掀起来，离你近的那条自由边会变大：整张纸投影成一个梯形，上下两条边在自由
-     边那头张开。2600px 的透视刚好给出这个张开量（纸宽 375px、抬到 55° 时自由
-     边高约 13%），又不至于把字拉歪。落定仍然是精确的：绕书脊转 180° 时整张纸
-     回到 z=0 平面，透视对它不起作用，纸还是与左页严丝合缝。 */
-  perspective:2600px;
+     纸在空中时永远是一个等宽的矩形，读起来就是「一张卡片在转」。
+     R243：2600 → 1800 → 3200。1800 那一版纸是「张开」了，可也把纸放大到了
+     盖满底下那一页：40° 时自由边投到 1.30 倍，纸比书页还宽，裁剪框一裁，
+     读者看到的是「这一页的字歪了一下」，连纸的边都看不见——比 2600 更假。
+     3200 相当于把眼睛挪远：40° 时纸比底下那页窄一成，外缘露出一条真书页，
+     落影就落在那条上；60° 时窄掉三分之一，纸的边、卷边、影子全在书里。
+     落定仍然是精确的：绕书脊转 180° 时整张纸回到 z=0 平面，纸与书页严丝合缝。
+     R244：3200 还是太近。实拍量下来，一页宽 665px 在 33.9° 时，靠折痕那一栏
+     的字被压到 0.75 倍，靠自由边那一栏却有 1.05 倍——同一页纸上两栏字号差
+     四成，读起来不是「纸在转」，是「纸上的字各自在缩放」。真人看书是 40~50cm
+     距离看 15cm 宽的一页，近远差不到百分之几；把眼睛挪到 7200px，投到屏幕上
+     的跨度只剩 3% 上下，整页纸均匀地收，字是同一张纸上的字。纸也不会再被
+     纵向放大：816px 高的纸在 40° 时仍是 816px，上下沿留在书框里，自由边的
+     切线与落影都在书里看得见。 */
+  perspective:7200px;
   perspective-origin:50% 50%;
   /* R156: 翻页层裁在书框里——turn.js 同样把纸放在 overflow:hidden 的书框
      内，所以纸永远不会越出书沿。裁剪必须在这一层：.nw-read-leaf 要保留
@@ -672,8 +754,11 @@
 .nw-read-leaf{
   position:absolute;width:calc(50% - .5px);z-index:2;
   /* 掀起来的是一整张纸，不是一条正文带：上下一直长到纸边，页脚就在纸的
-     下边距里，跟着纸一起翻。 */
-  top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
+     下边距里，跟着纸一起翻。
+     R243：上下不再各让 --nw-read-air——纸框已经由 .nw-read-flip 收好，这里再让
+     一次会矮 36px，落定时和书页对不齐。绝对位置与旧版完全一致（父层下移 18px，
+     自己上移 18px），只是裁剪范围变成了纸本身。 */
+  top:0;bottom:0;
   background:transparent;
   transform-style:preserve-3d;
   backface-visibility:visible;
@@ -689,77 +774,66 @@
    面自己 overflow:hidden 同时裁掉副本：副本的宽度是整整一个对开，比这张
    半页纸宽得多——不裁的话，抬手时那半页字会悬在纸外面。 */
 .nw-read-face{
-  position:absolute;inset:0;overflow:hidden;
+  position:absolute;top:0;bottom:0;left:0;width:100%;overflow:hidden;
   backface-visibility:hidden;
-  /* R214：纸是一张会弯的纸，不是一个平板。整张纸绕书脊转的同时，朝自由边那头
-     微微前倾（rotateX）、上下略错开（rotateZ），投影出来就是一个斜的四边形：
-     上角先起来、下角后走，读起来才是「从右上角折起来」。两个系数都乘
-     --nw-curl（=sin），贴平与落定时是 0，接缝与落点一丝不改。 */
-  transform:
-    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
-    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
-  transform-origin:50% 78%;
-  /* R160：自由边是弧的，不是刀切的一条直线。纸被掀起来的时候，靠折痕的地方
-     已经转过去了，自由边还留在原地往外鼓——鼓出来这十来个像素，是「这是纸」
-     最直接的一条线索。用一个大椭圆把整面裁一下，中段外鼓、上下角收回去：
-     只在摆纸的时候由 CSS 定一次，翻页过程里不动，所以不进每帧预算。 */
-  clip-path:ellipse(100% 180% at 0% 50%);
-  background-color:var(--nw-read-flip);
-  background-image:
-    var(--nw-texture, none),
-    /* R216：纸被掀起时朝光的那面会鼓出一条高光——光从自由边那侧溜过来，越往
-       自由边越亮。这条高光的位置跟着 --nw-curl 走：贴平时落在纸中间，掀到
-       直角时退到贴折痕的一侧；停着不动的高光是「印上去的」，跟着角度走的才
-       像纸面在转。 */
-    radial-gradient(70% 124% at calc(100% - var(--nw-curl, 0) * 72%) 50%,
-      color-mix(in srgb, #fff 22%, transparent) 0,
-      color-mix(in srgb, #fff 7%, transparent) 46%,
-      transparent 68%),
-    radial-gradient(90% 62% at 50% 46%,
-      color-mix(in srgb, #fff 5%, transparent) 0,
-      transparent 72%);
+  /* R243：面不再自己歪。倾斜搬到 .nw-read-leaf 上，整张纸只有一个姿态：
+     原来两面各自绕自己的圆心做 rotateX/rotateZ，纸背那一面还是镜像的，
+     90° 附近两张面朝不同方向歪，翻过去的那一瞬接缝会错开。而且旧值的
+     rotateX 是反的——纸抬起来时自由边朝读者来、上角该往上张开，旧值把上角
+     压下去（实拍里上沿越飞越低）。 */
+  /* R243：纸的颜色就是书页的颜色。原来这一面自带一层 12% 白的高光，翻页时
+     整张纸比它下面那张书页亮一档——读者看到的是「一张白卡片滑过书页」，不是
+     「一页纸被掀起来」。现在底色与 .nw-read-sheet 完全同源，亮只亮在弯处。 */
+  background-color:var(--nw-read-paper);
+  /* R245：纸面只留纸色。R243 的上下切边与静态高光全部撤掉；纸与书页的
+     明暗差由折痕明暗、卷边与会走的高光承担（分条带方案已撤回，见 R245 注记）。 */
   box-shadow:none;
 }
 .nw-read-face[data-face="back"]{
-  transform:
-    rotateY(180deg)
-    rotateX(calc(var(--nw-curl, 0) * 5.2deg))
-    rotateZ(calc(var(--nw-curl, 0) * var(--nw-curl-side, 1) * 3.6deg));
+  /* 背面先绕纸的中线转 180° 印在纸背：纸转到 -180° 时两面合计回转 0°，
+     字就正着落在读者眼前。 */
+  transform:rotateY(180deg);
 }
 /* R160：纸面上的弧度。刚体平面转起来的时候，整面纸是一块平色，看过去像一块
    塑料片；真纸是卷着走的——靠近折痕的地方已经转过去了，靠自由边的地方还迎着
    光，中间顺出一道亮带。这里在整面上压一道横跨「折痕 → 自由边」的渐变，强度
    由 poseFlip 每帧写进 --nw-bend（纸贴平与落定时为 0）。只是一层透明度渐变，
    合成器画得完，不进布局。 */
-.nw-read-face::before{
-  content:'';position:absolute;inset:0;pointer-events:none;
-  opacity:var(--nw-bend, 0);
+/* R245：整面 ::before 的筒式明暗撤掉；贴折痕的明暗由 .nw-read-shade 承担。 */
+/* R243：会走的那条高光。真纸被掀起来的时候，桌面上的灯是固定的，纸在转，反光
+   就在纸面上从折痕往自由边扫过去——这是「一个曲面在动」最直接的证据，比任何
+   渐变都管用。这一层是一块窄的亮斑，每帧只写 transform:translateX（合成器就能
+   画完），亮度由 --nw-curl 控制。 */
+.nw-read-sheen{
+  position:absolute;top:0;bottom:0;left:0;width:44%;
+  pointer-events:none;opacity:var(--nw-sheen-o, 0);
+  transform:translateX(var(--nw-sheen-x, -8%));
   background:linear-gradient(to right,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 0,
-    transparent 27%,
-    color-mix(in srgb, #fff 16%, transparent) 47%,
-    color-mix(in srgb, #fff 24%, transparent) 60%,
-    transparent 82%,
-    color-mix(in srgb, var(--nw-fg) 9%, transparent) 100%);
+    transparent 0,
+    color-mix(in srgb, #fff 9%, transparent) 46%,
+    color-mix(in srgb, #fff 16%, transparent) 62%,
+    color-mix(in srgb, #fff 6%, transparent) 84%,
+    transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+  mask-image:linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
 }
-/* 折痕在右边的那几种摆法（背面朝外 / 单页往回翻），自由边换到左边，椭圆的
-   圆心也跟着换到右边。 */
-.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"],
-.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"],
-.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"]{
-  clip-path:ellipse(100% 180% at 100% 50%);
-}
-.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"]::before,
-.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"]::before,
-.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"]::before{
+/* 折痕在右边的那几种摆法：高光从折痕往自由边扫的方向也要反过来。 */
+.nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-sheen,
+.nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-sheen,
+.nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-sheen{
+  left:auto;right:0;
+  transform:translateX(calc(var(--nw-sheen-x, -8%) * -1));
   background:linear-gradient(to left,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 0,
-    transparent 27%,
-    color-mix(in srgb, #fff 16%, transparent) 47%,
-    color-mix(in srgb, #fff 24%, transparent) 60%,
-    transparent 82%,
-    color-mix(in srgb, var(--nw-fg) 9%, transparent) 100%);
+    transparent 0,
+    color-mix(in srgb, #fff 9%, transparent) 46%,
+    color-mix(in srgb, #fff 16%, transparent) 62%,
+    color-mix(in srgb, #fff 6%, transparent) 84%,
+    transparent 100%);
 }
+/* 折痕在右边的那几种摆法（背面朝外 / 单页往回翻），自由边换到左边。
+   R243：轮廓的裁剪已经由 poseFlip 每帧写（自由边的弧要跟着弯一起呼吸），
+   这里只剩明暗方向要镜像。 */
+/* R245：镜像 ::before 与带子明暗一起撤掉。 */
 /* R159: 纸的自由边。两面同色同纹理，纸在空中原本只剩「字被压扁」这一条
    线索，看过去像整页在滑而不是一张纸在翻。真纸的切口会压出一道极窄的暗
    边：这里沿自由边画 1px 实线 + 24px 收进去的软影。自由边永远在折线的对
@@ -772,13 +846,18 @@
      「有厚度」。 */
   content:'';position:absolute;top:0;bottom:0;right:0;width:26px;
   pointer-events:none;
+  /* R242：纸芯那道白原来只有 1px，纸一转到 45° 就只剩半个像素，投影之后
+     整个消失——纸边的「厚度」又没了。现在在 2px 的芯线外面再让出一圈 3~7px
+     的柔光：纸被刀切过的断面本来就有这么宽，斜着看也还看得见。贴平时它就是
+     页沿的一道亮线，落定时正好收进书页的边，两头都不突兀。 */
   background:linear-gradient(to left,
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 0,
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 2px,
-    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
-    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    color-mix(in srgb, #fff 26%, transparent) 4px,
+    color-mix(in srgb, var(--nw-fg) 7%, transparent) 7px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 14px,
     transparent 26px);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"]::after,
@@ -790,8 +869,9 @@
     color-mix(in srgb, var(--nw-fg) 30%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 1px,
     color-mix(in srgb, #fff 52%, transparent) 2px,
-    color-mix(in srgb, var(--nw-fg) 6%, transparent) 3px,
-    color-mix(in srgb, var(--nw-fg) 2%, transparent) 11px,
+    color-mix(in srgb, #fff 26%, transparent) 4px,
+    color-mix(in srgb, var(--nw-fg) 7%, transparent) 7px,
+    color-mix(in srgb, var(--nw-fg) 2%, transparent) 14px,
     transparent 26px);
 }
 /* R160：纸不是硬卡纸。用户的原话是「纸要柔体，有弯曲」——真纸翻起来的时候
@@ -806,25 +886,44 @@
 .nw-read-roll{
   /* R213：卷边原来只有 40px、白压白，翻页时几乎看不见；纸在空中是一块平整的
      亮面，自由边就永远是一条直线。加宽到 56px 并让最外侧那几像素明显过曝
-     （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。 */
-  position:absolute;top:0;bottom:0;right:0;width:calc(56px + var(--nw-curl, 0) * 46px);
+     （纸沿迎着灯的那条棱），紧挨着再压一道折痕的暗——自由边这才像卷起来的。
+     R243：56~102px 太宽了。实拍里这条边正好盖住自由边往里两三个字，字在翻页
+     途中被漂白；真纸的断面只有一两个像素宽。收到 16~42px，最亮那一段压到 60%。 */
+  position:absolute;top:0;bottom:0;right:0;width:calc(16px + var(--nw-curl, 0) * 26px);
   pointer-events:none;overflow:hidden;
   transform-origin:right center;
+  /* R242：卷边自己的外沿也是一条弧。原来它是一条直边，纸飞到半空时自由边就是
+     一根刀切线；把外侧两个角按纸的厚度收圆，卷边读起来才是「卷起来的」，而不
+     是「切齐的」。角只收在上下两端，正文所在的中段一动不动。 */
+  border-radius:0 100% 100% 0 / 0 18px 18px 0;
 }
 .nw-read-roll > i{
   position:absolute;top:0;bottom:0;right:0;display:block;
-  width:100%;transform-origin:right center;opacity:0;
-  transform:scaleX(0.5);
+  width:100%;transform-origin:right center;
+  opacity:var(--nw-roll-o, 0);
+  transform:scaleX(var(--nw-roll-x, .5));
 }
 /* 第一层画完整的一道卷边：切口那一线略暗、纸的厚度泛一点高光、弧顶最亮、
-   再往里是折痕的暗，最后化进纸面。四段都取自主题色，换主题不用改这里。 */
+   再往里是折痕的暗，最后化进纸面。四段都取自主题色，换主题不用改这里。
+   R242：亮的那一段原来摊在整条卷边上（最亮处离边 13%、34% 处还有 40% 白），
+   而这一带的宽度是 56~102px——远远盖过纸面那 30px 的白边，等于在最后半行字
+   上刷了一层白漆，翻页时纸上的字比纸下的字淡一截。现在弧顶收到离边 9% 以内，
+   20% 就回到纸色，卷边只卷在空白页边上，字不再被漂白。
+   R243：底色换回 --nw-read-paper（面已经不是 --nw-read-flip 了），最亮降到 62%，
+   切口那一条暗压到 34%——卷边的「厚」靠暗的那条切线读出来，不靠白。 */
 .nw-read-roll > i[data-seg="1"]{
+  /* R244：切口的宽度不能跟着卷边一起变。原来是百分比停靠点，卷边从 16px 长到
+     42px 时那条「暗切线」也跟着从 0.5px 长到 1.4px、高光从 1px 长到 3px——纸在
+     翻的过程中边越描越粗。真纸的断面是一层纤维：外沿一道 1px 的暗、紧里 2~3px
+     的亮（纸的厚度在反光），再往里立刻回到纸色。所以开头这几个停靠点写死成 px，
+     只有最后化进纸面的那一段用百分比。 */
   background:linear-gradient(to left,
-    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
-    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
-    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
-    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
+    color-mix(in srgb, var(--nw-fg) 58%, var(--nw-read-paper)) 0,
+    color-mix(in srgb, var(--nw-fg) 52%, var(--nw-read-paper)) 1px,
+    color-mix(in srgb, #fff 74%, var(--nw-read-paper)) 2.2px,
+    color-mix(in srgb, #fff 52%, var(--nw-read-paper)) 4px,
+    color-mix(in srgb, var(--nw-fg) 5%, var(--nw-read-paper)) 9%,
+    color-mix(in srgb, var(--nw-fg) 11%, var(--nw-read-paper)) 40%,
     transparent 100%);
 }
 .nw-read-roll > i[data-seg="2"]{
@@ -847,6 +946,8 @@
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-roll{
   right:auto;left:0;
   transform-origin:left center;
+  /* R242：卷边换到左边时，收圆的也换成左边的两个角。 */
+  border-radius:100% 0 0 100% / 18px 0 0 18px;
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i,
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-roll > i,
@@ -856,12 +957,14 @@
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i[data-seg="1"],
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"],
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-roll > i[data-seg="1"]{
+  /* R244：同 .nw-read-roll > i[data-seg="1"]，切口与厚度用 px，不随卷边变粗。 */
   background:linear-gradient(to right,
-    color-mix(in srgb, var(--nw-fg) 30%, var(--nw-read-flip)) 0,
-    color-mix(in srgb, #fff 46%, var(--nw-read-flip)) 3%,
-    color-mix(in srgb, #fff 74%, var(--nw-read-flip)) 13%,
-    color-mix(in srgb, #fff 40%, var(--nw-read-flip)) 34%,
-    color-mix(in srgb, var(--nw-fg) 8%, var(--nw-read-flip)) 66%,
+    color-mix(in srgb, var(--nw-fg) 58%, var(--nw-read-paper)) 0,
+    color-mix(in srgb, var(--nw-fg) 52%, var(--nw-read-paper)) 1px,
+    color-mix(in srgb, #fff 74%, var(--nw-read-paper)) 2.2px,
+    color-mix(in srgb, #fff 52%, var(--nw-read-paper)) 4px,
+    color-mix(in srgb, var(--nw-fg) 5%, var(--nw-read-paper)) 9%,
+    color-mix(in srgb, var(--nw-fg) 11%, var(--nw-read-paper)) 40%,
     transparent 100%);
 }
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-roll > i[data-seg="2"],
@@ -889,11 +992,13 @@
   letter-spacing:inherit;word-spacing:inherit;font-weight:inherit;
   text-align:inherit;text-indent:inherit;
   position:absolute;
+  left:var(--nw-foot-front, 0);
   top:calc(var(--nw-read-band-top, 64px) - var(--nw-read-air, 18px));
   bottom:calc(var(--nw-read-band-bottom, 58px) - var(--nw-read-air, 18px));
   width:var(--nw-read-box, 680px);
   height:auto; /* R156：全局 .nw-read-copy 是 height:100%，这里必须收回；否则副本比半页纸还高，底边被裁的行会画两遍。 */
 }
+.nw-read-face[data-face="back"] .nw-read-copy{left:var(--nw-foot-back, 0);}
 /* 纸的下边距里印着这一页自己的页码与书名/章名。它和副本用同一个横向原点
    （--nw-foot-front / --nw-foot-back 由 armFlip 按这一趟翻页的方向写一次），
    纸在空中的时候，页码跟着纸走，不会再「消失」。 */
@@ -931,8 +1036,11 @@
    背面黑 0.3。 */
 .nw-read-shade{
   position:absolute;top:0;bottom:0;left:0;
-  width:100%;transform-origin:left center;transform:scaleX(0);
-  pointer-events:none;opacity:0;
+  width:100%;transform-origin:left center;
+  /* R245：折线旁的明暗带跟着整趟翻页的 swing 走（由 --nw-swing 驱动），
+     每条带里的同一个面各画自己窗口里的那一段。 */
+  transform:scaleX(var(--nw-swing, 0));
+  pointer-events:none;opacity:var(--nw-swing, 0);
   background-repeat:no-repeat;
 }
 .nw-read-face[data-face="front"] .nw-read-shade{
@@ -953,7 +1061,8 @@
 .nw-read-flip[data-dir="back"] .nw-read-face[data-face="front"] .nw-read-shade,
 .nw-read-flip[data-dir="fwd"] .nw-read-face[data-face="back"] .nw-read-shade,
 .nw-read-flip[data-single="1"] .nw-read-face[data-face="back"] .nw-read-shade{
-  left:auto;right:0;transform-origin:right center;transform:scaleX(0);
+  left:auto;right:0;transform-origin:right center;
+  transform:scaleX(calc(var(--nw-swing, 0) * -1));
 }
 /* R157: 纸的厚度。零厚度的平面转到与视线共面（90 度）时投影面积为零，纸会
    凭空消失——真纸在那一刻看到的是切口。这道 2px 的竖线正对书脊，只在纸侧
@@ -1046,38 +1155,56 @@
    alone. */
 .nw-read-cast{
   /* R213：落影分成两层——贴着自由边的那道「接触影」很窄、很实（纸的边缘离下面
-     那张纸最近的地方），外面再摊一层大而软的余影。旧版只有一层 300px 的模糊带，
-     纸抬起来时影子和纸一起被自己盖住，看上去像纸上蒙了一层灰，不像「一页正从
-     上面过去」。位置仍由 poseFlip 每帧写 transform，这里只管形状。 */
-  position:absolute;left:50%;
-  top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
-  width:360px;transform:translateX(-50%);
+     那张纸最近的地方），外面再摊一层大而软的余影。
+     R242：影子原来正压在自由边的投影上——一半藏在纸自己身下。于是两层都挪到
+     「露出来的那一半」上，并且按 --nw-cast-spread（=sin）张合。
+     R243：整套坐标重写。原来这一条自己只有 660px 宽、居中，再靠 translateX 把
+     它推出去，--nw-cast-side 只是个 ±1 的符号，实际落点 = 660 的一半 + 偏移，
+     跟纸真正投影出来的自由边（cos(角度) × 纸宽）差着几十像素——影子要么压在纸
+     底下，要么飘到书外。现在整条铺满舞台，锚点改成一个绝对量 --nw-cast-x
+     （= 自由边的投影位置，相对书脊，px），两团影从锚点往外长，方向由
+     --nw-cast-side 的符号决定。这样影子永远贴在自由边外侧，纸一动影子跟着走。 */
+  position:absolute;top:var(--nw-read-air, 18px);bottom:var(--nw-read-air, 18px);
+  left:0;right:0;
   pointer-events:none;z-index:2;opacity:0;contain:paint;
-  transform-origin:center;will-change:transform,opacity;
+  will-change:opacity;
+  --nw-cast-x:0px;
+  --nw-cast-side:1;
+  --nw-cast-spread:0;
 }
 .nw-read-cast::before,
 .nw-read-cast::after{
   content:'';position:absolute;pointer-events:none;
+  transform-origin:left center;
 }
-/* 接触影：自由边正下方，最实的一线。 */
+/* 接触影：自由边正下方，最实的一线。从锚点往外长；靠锚点那一侧最黑，40px 外
+   就化掉——纸的边离下面的纸最近，所以这一道既窄又硬。 */
 .nw-read-cast::before{
-  top:0;bottom:0;left:50%;width:150px;transform:translateX(-50%);
+  top:0;bottom:0;
+  left:calc(50% + var(--nw-cast-x));
+  width:calc(38px + var(--nw-cast-spread, 0) * 34px);
+  transform:scaleX(var(--nw-cast-side, 1));
   background:linear-gradient(to right,
-    transparent 0,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 26%,
-    color-mix(in srgb, var(--nw-fg) 30%, transparent) 50%,
-    color-mix(in srgb, var(--nw-fg) 14%, transparent) 74%,
+    color-mix(in srgb, var(--nw-fg) 34%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 19%, transparent) 26%,
+    color-mix(in srgb, var(--nw-fg) 5%, transparent) 64%,
     transparent 100%);
-  filter:blur(4px);
+  filter:blur(3px);
 }
-/* 余影：纸抬得越高，投在下面的那一大片越往外摊。 */
+/* 余影：纸抬得越高，投在下面的那一大片越往外摊。R242：余影原来 520px 宽、18px
+   模糊，在纸上摊成一大片灰，像页面脏了一块。真书上一张纸的余影是贴着接触影
+   再往外五十来像素就化掉的。R243：再压一档，锚点外侧 60~150px 之间几乎看不见。 */
 .nw-read-cast::after{
-  top:-6%;bottom:-6%;left:50%;width:520px;transform:translateX(-50%);
-  background:radial-gradient(52% 46% at 50% 50%,
-    color-mix(in srgb, var(--nw-fg) 16%, transparent) 0,
-    color-mix(in srgb, var(--nw-fg) 7%, transparent) 46%,
-    transparent 78%);
-  filter:blur(18px);
+  top:-4%;bottom:-4%;
+  left:calc(50% + var(--nw-cast-x));
+  width:calc(120px + var(--nw-cast-spread, 0) * 130px);
+  transform:scaleX(var(--nw-cast-side, 1));
+  background:linear-gradient(to right,
+    color-mix(in srgb, var(--nw-fg) 11%, transparent) 0,
+    color-mix(in srgb, var(--nw-fg) 5%, transparent) 34%,
+    color-mix(in srgb, var(--nw-fg) 1.5%, transparent) 70%,
+    transparent 100%);
+  filter:blur(14px);
 }
 /* One paged copy of the manuscript, used only by the leaf and the cover. It has
    to break its columns exactly like .nw-read-flow or the leaf would not line up
@@ -1429,6 +1556,11 @@
   resize:none;overflow-y:auto;
 }
 .nw-mark-pop-note:focus{outline:none;border-color:var(--nw-brand);}
+.nw-mark-pop-count{
+  align-self:flex-end;padding:0 2px;color:var(--nw-soft);
+  font-size:calc(var(--nw-fs-tiny) - 1px);line-height:1.35;
+}
+.nw-mark-pop-count[data-over="1"]{color:var(--nw-danger);}
 .nw-mark-pop-hint{
   color:var(--nw-soft);font-size:calc(var(--nw-fs-tiny) - 1px);
   line-height:1.35;padding:0 2px;
@@ -1483,6 +1615,9 @@
   const READ_FONT_KEY = 'nw.read.font';
   const READ_FONT_MIN = 14;
   const READ_FONT_MAX = 34;
+  // R247：批注入库时 db 层只留前 400 字（slice(0,400)）。这里必须同步拦住输入并
+  // 明说，不能等刷新后才发现后半截没了。
+  const READ_NOTE_MAX = 400;
   function readFontPref() {
     try {
       const raw = Number(window.localStorage.getItem(READ_FONT_KEY));
@@ -1526,8 +1661,14 @@
     }
     return Math.max(0, Math.round(Number(hit.page)));
   }
-  // 反过来：给定一章的 DOM 与「章内第几个字」，量出它落在第几栏。段落被分栏切开时
-  // offsetLeft 仍是它第一片的位置，正好是「这段话从哪一栏开始」，也就是读者要找的那一栏。
+  // 反过来：给定一章的 DOM 与「章内第几个字」，量出它落在第几页。
+  // R247：旧实现只看段落开头的 offsetLeft——长段被分栏切开、跨了多页时（大字号 /
+  // 双栏），段首永远落在第一页，startAt 恢复到段落后半截就会退回段首。现在先用
+  // Range 找出「第 at 个字」这个字符本身：它相对正文流内容起点的横坐标 ÷ 页宽
+  // 向下取整，就是它实际所在的页。对开（cols=2）与单页一样以 step 为一页的跨度，
+  // 所以同一套算法两种模式都对——对开的奇数页由调用方再按纸面 snap，这里只报
+  // 字符落在哪一页。只有 DOM 量不到（没有布局、验证脚本的假节点）时才退回旧的
+  // offsetLeft 公式。
   function pageOfOffsetAt(section, at, step) {
     if (!section || !(step > 0)) return null;
     let paras = null;
@@ -1539,22 +1680,99 @@
     if (!paras || !paras.length) return null;
     const want = Number(at);
     let pick = null;
-    for (let i = 0; i < paras.length; i += 1) {
-      const base = Number(paras[i].getAttribute('data-start')) || 0;
-      if (!Number.isFinite(want) || base <= want) pick = paras[i];
-      else break;
+    let base = 0;
+    if (Number.isFinite(want)) {
+      for (let i = 0; i < paras.length; i += 1) {
+        const b = Number(paras[i].getAttribute('data-start')) || 0;
+        if (b <= want) {
+          pick = paras[i];
+          base = b;
+        } else break;
+      }
     }
-    if (!pick) pick = paras[0];
+    if (!pick) {
+      pick = paras[0];
+      base = Number(pick.getAttribute('data-start')) || 0;
+    }
     // R227: 双栏时第二栏的 offsetLeft 正好在 paper 中线，round 会进到下一页。
     // 页号只认「这一栏属于哪张纸」，一律向下取整。
-    return Math.max(0, Math.floor((pick.offsetLeft || 0) / step));
+    const fallback = Math.max(0, Math.floor((Number(pick.offsetLeft) || 0) / step));
+    if (!Number.isFinite(want)) return fallback;
+    try {
+      const doc = pick.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      const flow = pick.closest ? pick.closest('.nw-read-flow') : null;
+      if (!doc || typeof doc.createTreeWalker !== 'function' || typeof doc.createRange !== 'function') return fallback;
+      if (!flow || typeof flow.getBoundingClientRect !== 'function') return fallback;
+      const text = String(pick.textContent || '');
+      if (!text.length) return fallback;
+      // 字符下标（相对 pick 起点）：夹在 [0, text.length - 1]。at 落在段首之前或
+      // 段尾之后时取最近的那个字（与章内偏移的边界语义一致）。
+      let left = Math.max(0, Math.min(text.length - 1, Math.round(want - base)));
+      let node = null;
+      let off = 0;
+      let lastNode = null;
+      const walker = doc.createTreeWalker(pick, 4); // NodeFilter.SHOW_TEXT = 4
+      let t = walker.nextNode();
+      while (t) {
+        const len = String(t.data || '').length;
+        if (len > 0) {
+          lastNode = t;
+          if (left < len) {
+            node = t;
+            off = left;
+            break;
+          }
+          left -= len;
+        }
+        t = walker.nextNode();
+      }
+      if (!node && lastNode) {
+        node = lastNode;
+        off = Math.max(0, String(lastNode.data || '').length - 1);
+      }
+      if (!node) return fallback;
+      const range = doc.createRange();
+      range.setStart(node, off);
+      range.setEnd(node, off + 1);
+      const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null;
+      let rect = null;
+      if (rects) {
+        for (let i = 0; i < rects.length; i += 1) {
+          const r = rects[i];
+          if (r && (r.width > 0 || r.height > 0)) {
+            rect = r;
+            break;
+          }
+        }
+      }
+      if (!rect && typeof range.getBoundingClientRect === 'function') rect = range.getBoundingClientRect();
+      if (!rect || !Number.isFinite(rect.left)) return fallback;
+      const fr = flow.getBoundingClientRect();
+      if (!fr || !Number.isFinite(fr.left)) return fallback;
+      // 正文流是 offsetParent（position:relative），offsetLeft 的 0 点在它的 padding
+      // 盒左缘。字符框的 left 是视口坐标：减掉流当前可见的左缘、加回 scrollLeft，
+      // 就与 offsetLeft 落在同一个坐标系里（两者都从 padding 边起算）。
+      const rel = rect.left - fr.left + (Number(flow.scrollLeft) || 0) - (Number(flow.clientLeft) || 0);
+      // 一个字符只会落在某一栏里；列间距算在下一栏的头上，所以加半个像素吸收
+      // 亚像素舍入后，仍一律向下取整。
+      return Math.max(0, Math.floor((rel + 0.5) / step));
+    } catch (err) {
+      return fallback;
+    }
   }
 
   NW.ReadView = function ReadView(props) {
     const p = props || {};
     const settings = p.settings || {};
+    // R247：阅读页是 aria-modal 的对话框，之前根节点既没有焦点陷阱也没有焦点恢复：
+    // Tab 会一路跑进背后的编辑器，关掉后焦点也不回触发按钮。挂上全站统一的
+    // useDialogFocus（40-ui.js）：Tab 圈在根节点内，卸载时把焦点还给打开前的元素。
+    const readBoxRef = NW.useDialogFocus();
 
-    const bookFont = clampNum(numOf(settings.fontSize, 20), 11, 42);
+    // R247：阅读页的字号只能在 READ_FONT_MIN–READ_FONT_MAX（14–34）之间——显示、
+    // A+/A−、按钮禁用与写回的 fontPref 必须同一个范围。旧设置里的越界值先夹回来，
+    // 这样「显示 40 却按不动 A−」「11 一按跳到 14」就不会再出现。
+    const bookFont = clampNum(numOf(settings.fontSize, 20), READ_FONT_MIN, READ_FONT_MAX);
     // R211: 阅读页内的字号按钮写的是这里，不是 settings —— 见 readFontPref()。
     const [fontPref, setFontPref] = React.useState(readFontPref);
     const fontSize = fontPref == null ? bookFont : clampNum(fontPref, 11, 42);
@@ -1737,17 +1955,10 @@
     const flipWrapRef = React.useRef(null);
     const leafRef = React.useRef(null);
     const castRef = React.useRef(null);
-    // R156: 一张纸，两面。正面副本印离开的那页，背面副本印翻到的那页；
-    // 每面各有一道贴在折线上的渐变，弧度不再由几何产生。
+    // R156: 一张纸，两面。正面副本印离开的那页，背面副本印翻到的那页。
     const frontCopyRef = React.useRef(null);
     const backCopyRef = React.useRef(null);
-    const frontShadeRef = React.useRef(null);
     const edgeRef = React.useRef(null);
-    const backShadeRef = React.useRef(null);
-    // R156: 两面在 180 度附近共面，浏览器会把正面的背面对着人画出来（纸背上
-    // 透出上一层字）。过了 90 度就按朝向明开关一面，和 turn.js 换 fpage 一样。
-    const frontFaceRef = React.useRef(null);
-    const backFaceRef = React.useRef(null);
     // 摆纸那一刻量出来的几何（纸宽 / 每条宽 / 朝哪个方向），掀页时只用来算角度。
     const poseGeomRef = React.useRef(null);
     const rafRef = React.useRef(0);
@@ -1788,7 +1999,7 @@
       const bc = backCopyRef.current;
       if (bc) bc.scrollLeft = back;
       const c = coverCopyRef.current;
-      if (c) c.scrollLeft = Math.max(0, Math.round(frontAt * s) - origin);
+      if (c) c.scrollLeft = front;
     }, [step]);
 
     const stopFlip = React.useCallback(() => {
@@ -1834,12 +2045,6 @@
       const wrap = flipWrapRef.current;
       if (wrap) {
         wrap.removeAttribute('data-live');
-        // R158: poseFlip 为了换面会在两面写 inline visibility:visible。
-        // visibility 是继承的，但子元素把 visible 写回去就会盖掉父层的 hidden——
-        // 于是一次翻页之后，那张纸就永远留在屏幕上，副本停在页首，右半页变成
-        // 左半页的复制品。这里必须把 inline 值清掉，让父层的 hidden 生效。
-        if (frontFaceRef.current) frontFaceRef.current.style.visibility = '';
-        if (backFaceRef.current) backFaceRef.current.style.visibility = '';
         wrap.removeAttribute('data-dir');
         wrap.removeAttribute('data-single');
       }
@@ -1851,32 +2056,13 @@
       if (leaf) {
         leaf.style.transform = 'rotateY(0deg)';
         leaf.style.setProperty('--nw-bend', '0');
-        if (edgeRef.current) edgeRef.current.style.opacity = '0';
+        leaf.style.setProperty('--nw-curl', '0');
+        leaf.style.setProperty('--nw-swing', '0');
+        leaf.style.setProperty('--nw-roll-o', '0');
+        leaf.style.setProperty('--nw-sheen-o', '0');
       }
-      const fs = frontShadeRef.current;
-      if (fs) {
-        fs.style.opacity = '0';
-        fs.style.transform = 'scaleX(0)';
-      }
-      const bs = backShadeRef.current;
-      if (bs) {
-        bs.style.opacity = '0';
-        bs.style.transform = 'scaleX(0)';
-      }
-      // R160：卷边归零。纸收走了，边缘就不该还留着一道卷起来的亮边。
-      const rollSegs = poseGeomRef.current && poseGeomRef.current.segs;
-      if (rollSegs) {
-        for (let i = 0; i < rollSegs.length; i += 1) {
-          const seg = rollSegs[i];
-          if (seg) seg.style.opacity = '0';
-        }
-      }
-      // R160：这里原先还有一段「收纸之后把正脸写回 visible、背面写 hidden」的收尾。
-      // 它是 R158 之前留下的：那时以为落地后要把纸复位成正面朝上，可 .nw-read-flip
-      // 平时是 visibility:hidden，子元素这句 visible 会把纸重新点亮——上面刚清掉的
-      // inline 值又被写回去，于是每翻完一页，一张白纸就永久盖在左半页上，正文还是
-      // 上一页的开头。读者看到的就是「左右字体不一样」。收纸只清不写，翻页开始时
-      // armFlip 会自己把两面点亮。
+      if (edgeRef.current) edgeRef.current.style.opacity = '0';
+      // 卷边 / 高光 / 折痕明暗都由 leaf 上的自定义属性驱动，收纸时已在上面归零。
       const cover = coverRef.current;
       if (cover) {
         cover.removeAttribute('data-on');
@@ -1933,10 +2119,6 @@
       if (single) wrap.setAttribute('data-single', '1');
       else wrap.removeAttribute('data-single');
       wrap.setAttribute('data-live', '1');
-      const ff = frontFaceRef.current;
-      if (ff) ff.style.visibility = 'visible';
-      const bf = backFaceRef.current;
-      if (bf) bf.style.visibility = 'hidden';
       armColsRef.current = layout.cols;
       // 纸宽全部由量好的栏宽推出来，不去读 DOM：对开时是一半书页，单栏时是整页。
       const box = layout.w * layout.cols + layout.gap * (layout.cols - 1);
@@ -1947,17 +2129,14 @@
       // 那圈页边距上。
       const spreadFwd = !single && dir > 0;
       const side = dir > 0 ? 1 : -1;
-      // R159：明暗带的方向（贴折线那一道在左还是在右）。正面在回翻时、背面在
-      // 前翻时，画在纸上的折线落在右边；这两个情况要靠 scaleX 取负来镜像。
-      // 这里一次算好存进 geom，每帧只写 transform / opacity，不再改宽度——
-      // 改宽度会让浏览器重排纸里的整份正文（两列排版），一帧能卡 200ms。
+      // 翻页几何：纸宽与方向只在摆纸时算一次，每帧只读这几个数。
       poseGeomRef.current = {
         dir: side,
+        single: single,
         leafW: leafW,
-        mirrorFront: side < 0,
-        mirrorBack: spreadFwd || single,
-        // R160：卷边的三层条带，摆纸时取一次，之后每帧只写它们的 transform。
-        segs: Array.prototype.slice.call(wrap.querySelectorAll('.nw-read-roll > i')),
+        // R243：落影的锚点要相对书脊算，而书脊不一定在纸幅正中——单栏时整页
+        // 都是那张纸，书脊落在整页的左缘，要补一个 -半页 的偏移。
+        hingeX: single ? -sheet / 2 : 0,
       };
       // 半个对开：书缝在正文第 w+gap/2 列（w 已是「一页两栏 + 页内一缝」）。
       const spineAt = layout.w + layout.gap / 2;
@@ -1967,11 +2146,7 @@
       // 副本让开一个页边距；回翻落到右页，副本要向左让出书缝那一半；单栏的
       // 背面已经翻到书外，只需保证那一瞬的字不反。
       const backLeft = spreadFwd ? pad : (single ? pad : -spineAt);
-      const fc = frontCopyRef.current;
-      if (fc) fc.style.left = (frontLeft + 0.35).toFixed(3) + 'px';
-      const bc = backCopyRef.current;
-      if (bc) bc.style.left = (backLeft + 0.35).toFixed(3) + 'px';
-      // 页脚和副本共用同一个横向原点；整张纸只写一次。
+      // 页脚和副本共用同一个横向原点；整张纸只写一次（副本的 left 与页脚都读它）。
       leafRef.current.style.setProperty('--nw-foot-front', (frontLeft + 0.35).toFixed(3) + 'px');
       leafRef.current.style.setProperty('--nw-foot-back', (backLeft + 0.35).toFixed(3) + 'px');
       syncCopies(frontAt, backAt);
@@ -1982,91 +2157,71 @@
     // 纸是刚体平面，只绕书脊转；弧度不靠分段，靠叠加在纸面上的两道渐变
     // （正面贴折线一道暗、紧贴折线一道亮，背面贴折线更暗）画出来。所有节点与
     // 几何都在 armFlip 里准备好，这里不读布局、不查询 DOM。
+    // R245：纸面的「弯」现在是真的弯了（见 poseFlip 里的条带链），这里只把同一个
+    // 弯量分发给纸面上的几层装饰：卷边、高光。折线旁的明暗带由 poseFlip 写
+    // --nw-swing（整趟翻页的 sin）驱动。全部写到 .nw-read-leaf 的继承自定义属性上，
+    // 由每条带的每一面各自读取——一帧只写 handful 个数，不再逐条遍历子层。
+    const applyCurl = React.useCallback((curlVal) => {
+      const curl = Math.max(0, Math.min(1, Number(curlVal) || 0));
+      const leaf = leafRef.current;
+      if (!leaf) return;
+      leaf.style.setProperty('--nw-curl', curl.toFixed(3));
+      leaf.style.setProperty('--nw-bend', curl.toFixed(3));
+      // 卷边：贴平或落定时归零，立起来的半程最厚。
+      leaf.style.setProperty('--nw-roll-o', (0.92 * curl).toFixed(3));
+      leaf.style.setProperty('--nw-roll-x', (0.34 + 0.66 * curl).toFixed(4));
+      // 会走的高光：贴平时停在折痕附近，弯到最深时扫到自由边。
+      leaf.style.setProperty('--nw-sheen-o', (0.52 * curl).toFixed(3));
+      leaf.style.setProperty('--nw-sheen-x', (-8 + 62 * curl).toFixed(2) + '%');
+    }, []);
+
     const poseFlip = React.useCallback((angleDeg) => {
       const leaf = leafRef.current;
       if (!leaf) return;
-      const abs = Math.min(200, Math.abs(angleDeg));
+      const angle = Math.max(-200, Math.min(200, Number(angleDeg) || 0));
+      const rad = (angle * Math.PI) / 180;
+      const abs = Math.abs(angle);
       const rise = Math.min(1, abs / 180);
       const swing = Math.sin(Math.PI * rise);
       const g = poseGeomRef.current;
       const side = g && g.dir ? g.dir : 1;
       const leafW = g && g.leafW ? g.leafW : 500;
-      // R213：纸仍然只绕书脊转。R159 试过抬起与前后推，落页会差半个像素；
-      // 立体感交给透视、落影与自由边的厚度，不靠位移。
-      leaf.style.transform = 'rotateY(' + angleDeg.toFixed(2) + 'deg)';
-      // R160：纸面的弧度（.nw-read-face::before 的透明度）。贴平与落定时 0，
-      // 立起来的半程最明显。
-      leaf.style.setProperty('--nw-bend', swing.toFixed(3));
-      // R214：纸面的倾斜量。两个角度都在 .nw-read-face 上由 CSS 乘出来，
-      // 这里只写一个数，不进布局、不查 DOM。
+      const halfW = g && g.hingeX ? g.hingeX : 0;
+      // R245：纸是一整张刚体，只绕书脊转一个角度（条带方案已撤回）。
+      leaf.style.transform = 'rotateY(' + angle.toFixed(2) + 'deg)';
+      // 装饰层（卷边、游走的高光、折痕明暗）都从 leaf 继承这几个变量，
+      // 一帧只写 handful 个数，不逐节点遍历。
+      leaf.style.setProperty('--nw-swing', swing.toFixed(3));
       leaf.style.setProperty('--nw-curl', swing.toFixed(3));
-      leaf.style.setProperty('--nw-curl-side', side < 0 ? '-1' : '1');
-      if (spineRef.current) spineRef.current.style.opacity = (0.72 + 0.28 * swing).toFixed(3);
-      // turn.js 的 gradientSize：纸越侧过去，折线旁的明暗带越宽；贴平或落定
-      // 时 sin=0，带子消失。R159：宽度不用改——两道渐变条铺满整面，用
-      // scaleX 压出来。改宽度会重排纸里的正文（两列排版），那是翻页中途卡
-      // 200ms 的原因；scaleX 只重投影，不碰布局。
-      const gmirrorF = g && g.mirrorFront ? -1 : 1;
-      const gmirrorB = g && g.mirrorBack ? -1 : 1;
-      const frontShade = frontShadeRef.current;
-      if (frontShade) {
-        frontShade.style.transform = 'scaleX(' + (gmirrorF * swing).toFixed(4) + ')';
-        frontShade.style.opacity = swing.toFixed(3);
-      }
-      const backShade = backShadeRef.current;
-      if (backShade) {
-        backShade.style.transform = 'scaleX(' + (gmirrorB * swing).toFixed(4) + ')';
-        backShade.style.opacity = swing.toFixed(3);
-      }
-      // R160：自由边卷起来一点。三层条带一起跟 sin 走——纸贴平或落定的时候
-      // 归零，立起来的半程最厚（那时自由边正对读者，卷边最该被看见）。这里
-      // 只有 transform 与 opacity，合成器就能画完，不进布局。
-      const segs = g && g.segs;
-      if (segs && segs.length) {
-        const curl = Math.max(0, Math.min(1, swing));
-        const breathe = 0.34 + 0.66 * curl;
-        for (let i = 0; i < segs.length; i += 1) {
-          const seg = segs[i];
-          if (!seg) continue;
-          seg.style.transform = 'scaleX(' + breathe.toFixed(4) + ')';
-          seg.style.opacity = (0.92 * curl).toFixed(3);
-        }
-      }
-      // R157: 90 度附近纸是侧着的，投影为零。这道切口只在这个角度窗口里浮现，
-      // 越接近正侧越实（rise=0.5），离开 ±22 度就完全隐去。
+      leaf.style.setProperty('--nw-bend', swing.toFixed(3));
+      leaf.style.setProperty('--nw-roll-o', (0.92 * swing).toFixed(3));
+      leaf.style.setProperty('--nw-roll-x', (0.34 + 0.66 * swing).toFixed(4));
+      leaf.style.setProperty('--nw-sheen-o', (0.52 * swing).toFixed(3));
+      leaf.style.setProperty('--nw-sheen-x', (-8 + 62 * swing).toFixed(2) + '%');
+      const spine = spineRef.current;
+      if (spine) spine.style.opacity = (0.7 + 0.3 * swing).toFixed(3);
+      // R157: 90° edge of the sheet, visible only in the side-on window.
       const edge = edgeRef.current;
       if (edge) edge.style.opacity = Math.max(0, 1 - Math.abs(rise - 0.5) * 8).toFixed(3);
-      // 纸过 90 度翻到背面。浏览器在两面共面时偶尔会把背面的正面也画出来，
-      // 形成重影；这里像 turn.js 换 fpage 一样，按朝向把另一面关掉。
-      const over = abs > 90;
-      const ff = frontFaceRef.current;
-      if (ff) ff.style.visibility = over ? 'hidden' : 'visible';
-      const bf = backFaceRef.current;
-      if (bf) bf.style.visibility = over ? 'visible' : 'hidden';
-
-      // R149：页码不在这里换。对开的两半不是同时露出来的——被掀起的那一半从
-      // 第一帧起就该是新页（turnTo 用 halfOverride 一次登记），被压住的那一半
-      // 等纸落地（stopFlip）才换。R148 在这里按 90° 整体换码，结果外缘的页码
-      // 与它旁边真正印着的内容对不上：前半程新右页配旧页码，后半程旧左页配新页码。
-
-      // 落影是一道随自由边横跨书页的椭圆。纸越竖直，投影越窄；纸越高，
-      // 影子越柔、越明显。它和 turn.js 的 bshadow 是同一个意思：让底下那张
-      // 纸知道有一页正从它上面过去。
+      // Cast shadow: anchored at the free edge's projected position.
       const cast = castRef.current;
       if (cast) {
-        const base = angleDeg * Math.PI / 180;
-        // 自由边的投影位置（相对书脊）：纸立起来，边就往书脊收；影跟着它走。
-        const edgeX = Math.cos(base) * side * leafW;
-        // R213：纸只要离开纸面就挡光，所以影子的出现比 sin 早一截——用 sin^0.7
-        // 抬低角度的那一段（18° 时是 .44，按原来的 sin 只有 .31，几乎看不见），
-        // 两头仍然归零：贴平与落定不留影。纸越侧过去，影越散、越淡。
-        const shade = Math.pow(Math.max(0, swing), 0.7);
-        const smear = 0.55 + 0.45 * swing;
-        cast.style.opacity = (0.78 * shade).toFixed(3);
-        cast.style.transform = 'translateX(-50%) translateX(' + edgeX.toFixed(2)
-          + 'px) scaleX(' + (side * smear).toFixed(3) + ')';
+        const base = (angle * Math.PI) / 180;
+        const sinA = Math.sin(base);
+        const cosA = Math.cos(base);
+        // 自由边的三维位置：横向 X = side·W·cos，纵深 Z = -side·W·sin（朝读者为正）。
+        const z = -side * leafW * sinA;
+        const persp = 7200; // R244：与 .nw-read-flip 的 perspective 同一个数
+        const mag = persp / Math.max(400, persp - z);
+        const edgeX = halfW + side * leafW * cosA * mag;
+        const shade = Math.pow(Math.max(0, swing), 0.75);
+        cast.style.opacity = (0.82 * shade).toFixed(3);
+        cast.style.setProperty('--nw-cast-x', edgeX.toFixed(1) + 'px');
+        cast.style.setProperty('--nw-cast-side', side * cosA >= 0 ? '1' : '-1');
+        cast.style.setProperty('--nw-cast-spread', swing.toFixed(3));
       }
     }, []);
+
 
     // R149：纸的转速。旧曲线起手先甩出 7%、再按 2.35 次幂一路减速——一半的
     // 时间就走完 85% 的角度，剩下的四成时间全耗在最后 28° 上，读起来是「甩开
@@ -2077,7 +2232,43 @@
     // 正文重绘（实测 30~70ms），两段延迟叠在一起就是用户说的"卡"。
     // 改成 1-(1-t)^1.8：起手不留白，前 100ms 就走掉六分之一的角度，末尾仍然
     // 速度归零、不越界，落页是收住而不是撞住。
-    const turnCurve = (t) => 1 - Math.pow(1 - Math.min(1, t), 1.8);
+    // R243：这条曲线本身就是「假」的一大来源。实拍的 12 帧里 88ms 已 24°、
+    // 170ms 51°、325ms 102°：前 42% 的时间吃掉一半角度，后 58% 磨最后一半，
+    // 而落地速度是 0——纸像被气垫托着、轻轻放在了纸面上。真纸是「甩出去 →
+    // 顶着空气滑一段 → 最后几十度重力接手、砸下去」：起手约 70ms 手在给力
+    // （速度从 0 抬到最大），中段只有空气在吃速度，尾段速度再回升一截，
+    // 接触纸面那一刻纸还带着速度，那一下由 settle 的轻碰接住。
+    // 这种手感拼不出来，直接把速度曲线积成位移，查表插值（96 格，误差 < 0.1°）。
+    const turnCurve = (() => {
+      const N = 96;
+      const ramp = 0.085; // 起手给力的时间占比
+      const air = 0.30; // 中段空气/摩擦吃掉的速度（按 u² 摊）
+      const gravity = 6; // 末段重力接回来的力度
+      const drop = 0.78; // 从哪个时刻起重力接手
+      const v = [];
+      const f = [];
+      let acc = 0;
+      for (let i = 0; i <= N; i += 1) {
+        const u = i / N;
+        const hand = Math.min(1, u / ramp);
+        const coast = 1 - air * u * u;
+        const lift = gravity * Math.pow(Math.max(0, u - drop), 2);
+        const speed = Math.max(0.2, hand * coast + lift);
+        v.push(speed);
+        if (i > 0) acc += (v[i - 1] + speed) * 0.5;
+        f.push(acc);
+      }
+      const total = f[N];
+      for (let i = 0; i <= N; i += 1) f[i] /= total;
+      return (t) => {
+        const u = t <= 0 ? 0 : t >= 1 ? 1 : t;
+        const x = u * N;
+        const i = x >= N ? N - 1 : Math.floor(x);
+        const a = f[i];
+        const b = f[i + 1];
+        return a + (b - a) * (x - i);
+      };
+    })();
 
     const turnTo = React.useCallback((index, fromAngle) => {
       const flow = flowRef.current;
@@ -2224,6 +2415,32 @@
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
+      // R242：落定的余震。角度已经停在 180°（剪影与下面那一页严丝合缝），这里
+      // 只让纸面的弯曲量走一条衰减的振荡：--nw-curl 抖两下，纸面的高光、卷边、
+      // 折线明暗跟着它一起服帖下去。真纸拍在书上就是这个声音之前的最后一百毫秒；
+      // 少了它，纸是「贴」上去的，不是「落」下去的。
+      // R243：130ms / 0.22 两下几乎看不见——纸落在纸上，纸是轻的，落下去那一下
+      // 会先从自由边「噗」地拍一下，再顺着折线收回平（实测纸页落地约 0.2 秒、
+      // 头一下的弯量能到半张纸的三分之一）。拉长到 200ms、三下递减，弯量沿着
+      // applyCurl 一路分发给高光/卷边/轮廓，跟着一起收。
+      const settle = (fromAt, genId) => {
+        const settleDur = 200;
+        const tick = (now) => {
+          rafRef.current = 0;
+          if (flipGenRef.current !== genId) return;
+          const u = Math.min(1, (now - fromAt) / settleDur);
+          if (leafRef.current) {
+            const amp = Math.pow(1 - u, 2) * Math.sin(u * Math.PI * 3) * 0.55;
+            applyCurl(Math.abs(amp));
+          }
+          if (u < 1) {
+            rafRef.current = window.requestAnimationFrame(tick);
+            return;
+          }
+          land();
+        };
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
       const t0 = (typeof performance !== 'undefined' && performance.now)
         ? performance.now()
         : Date.now();
@@ -2240,13 +2457,13 @@
           rafRef.current = window.requestAnimationFrame(frame);
           return;
         }
-        land();
+        settle(now, gen);
       };
       poseFlip(from);
       rafRef.current = window.requestAnimationFrame(frame);
-      // 兜底：后台标签页里 rAF 会被冻住，时长 + 240ms 后一定收。
-      flipTimerRef.current = window.setTimeout(land, dur + 240);
-    }, [step, maxPage, advance, armFlip, stopFlip, repaintGutter, layout.cols, poseFlip]);
+      // 兜底：后台标签页里 rAF 会被冻住，时长 + 240ms（再给落定余震留 200ms）后一定收。
+      flipTimerRef.current = window.setTimeout(land, dur + 500);
+    }, [step, maxPage, advance, armFlip, stopFlip, repaintGutter, layout.cols, poseFlip, applyCurl]);
 
     // 瞬间落到某一页：开场定位、窗口重排后的回位、TTS 念到下一页走这里。不翻纸。
     // R148：它原来只挪 scrollLeft 不写 pageRef/setPage——正文已经在那一页，
@@ -2304,8 +2521,11 @@
       ['zh-TW-HsiaoChenNeural', '晓臻 · 台湾'],
       ['zh-HK-HiuGaaiNeural', '晓佳 · 粤语'],
     ];
+    // R267：默认改走百度朗读——免密钥、国内直连稳定，是微软被拒时仍能用的一档。
+    // 微软神经（晓晓等自然音色）、自定义接口与系统语音都留在引擎列表里可选；
+    // 旧偏好里明确存过 'system' / 'edge' / 'api' 的仍尊重读者自己的选择。
     const engineOf = (value) =>
-      value === 'edge' || value === 'api' || value === 'baidu' ? value : 'system';
+      value === 'system' || value === 'api' || value === 'edge' ? value : 'baidu';
     const [speakEngine, setSpeakEngine] = React.useState(() => engineOf(readSpeakPref('engine')));
     const cfgRef = React.useRef({});
     cfgRef.current = {
@@ -2324,7 +2544,12 @@
     // 路由——浏览器自己发不出去：Edge 会拒掉不是扩展 Origin 的 websocket，
     // 自定义接口多半要带密钥，跨域也过不去。
     const [speaking, setSpeaking] = React.useState(false);
+    // R241 · F3：`paused` 是独立于 `speaking` 的第三个状态。暂停时 `speaking`
+    // **仍为 true**（暂停不是停止，u.onend 链不能被打断）。`error` 不是状态 ——
+    // 朗读出错走既有 `speakError` 通道，出错时既有 `stopSpeak()` 会把这里清回 idle。
+    const [paused, setPaused] = React.useState(false);
     const [speakError, setSpeakError] = React.useState('');
+    const [speakNote, setSpeakNote] = React.useState('');
     const [speakMenu, setSpeakMenu] = React.useState(false);
     // R211: 目录抽屉。翻页与朗读都不碰它。
     // R217: 改成「鼠标停上去就展开、移开就收起」——点一下再点一下是这个抽屉里
@@ -2343,7 +2568,19 @@
       return Number.isFinite(raw) && raw >= 0.5 && raw <= 2 ? raw : 1;
     });
     const [speakVoice, setSpeakVoice] = React.useState(() => String(readSpeakPref('voice') || ''));
-    const speakRef = React.useRef({ gen: 0, list: [] });
+    // R258：remote 播放按「块」走（段内分块，见 speakRemote）。audioAt /
+    // loadingAt 仍是段落下标（暂停时与 pausedAt 对得上），unitAt /
+    // unitLoading / unitNow 是块下标：恢复播放时必须确认 el 里装的正是
+    // 暂停的那一块，否则会把上一块已经放完的音频重放一遍。
+    const speakRef = React.useRef({ gen: 0, list: [], unitAt: -1, unitLoading: -1, unitNow: -1 });
+    // R241 · F3：暂停三元组。既有 gen / list / audio / url 字段逐字不动。
+    //   pausedAt      当前暂停的段下标；未暂停时 -1
+    //   pausedAtMs    暂停发生的 epoch ms；未暂停时 0
+    //   pausedEngine  暂停时生效的引擎（'system' | 'remote' | ''）
+    const pausedRef = React.useRef({ pausedAt: -1, pausedAtMs: 0, pausedEngine: '', pausedUnit: -1 });
+    // R241 · F3：resume 看门狗计时器。必须在 stopSpeak / 卸载时清掉，否则用户
+    // 按了「停止」之后看门狗还会把朗读拉回来。
+    const resumeWatchdogRef = React.useRef(0);
     // R239：语速换档的 30ms 重启计时器。用户在这 30ms 里按了停止/关了读页，
     // 它不能再把朗读拉起来。
     const restartTimerRef = React.useRef(0);
@@ -2361,6 +2598,16 @@
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = 0;
       }
+      // R241 · T16：卸载时必须补清 paused 系列字段与看门狗，否则暂停态会残留成
+      // 幽灵状态（下次进来控制组还亮着「继续」，但引擎早就被 cancel 了）。
+      if (resumeWatchdogRef.current) {
+        window.clearTimeout(resumeWatchdogRef.current);
+        resumeWatchdogRef.current = 0;
+      }
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      pausedRef.current.pausedUnit = -1;
       dropAudio();
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
@@ -2420,6 +2667,13 @@
         try { URL.revokeObjectURL(url); } catch (err) { /* 同上 */ }
       }
       speakRef.current.url = '';
+      // R247：Audio 已经清空了。audioAt 记「el 里装的是哪一段」，loadingAt 记
+      // 「哪一段的请求还在飞」——两者都随 dropAudio 作废。
+      speakRef.current.audioAt = -1;
+      speakRef.current.loadingAt = -1;
+      speakRef.current.unitAt = -1;
+      speakRef.current.unitLoading = -1;
+      speakRef.current.unitNow = -1;
     }, []);
 
     const stopSpeak = React.useCallback(() => {
@@ -2432,6 +2686,17 @@
         window.clearTimeout(restartTimerRef.current);
         restartTimerRef.current = 0;
       }
+      // R241 · T3：停止必须同时清 paused 系列（否则暂停态残留成幽灵状态）。
+      // 这是对既有函数的**追加清理**，不改它的既有行为。
+      if (resumeWatchdogRef.current) {
+        window.clearTimeout(resumeWatchdogRef.current);
+        resumeWatchdogRef.current = 0;
+      }
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      pausedRef.current.pausedUnit = -1;
+      setPaused(false);
       if (synth) {
         try { synth.cancel(); } catch (err) { /* 已经停了 */ }
       }
@@ -2484,6 +2749,7 @@
       speakRef.current.gen = gen;
       speakRef.current.list = list;
       setSpeakError('');
+      setSpeakNote('');
       setSpeaking(true);
 
       const el = speakRef.current.audio || (typeof Audio === 'function' ? new Audio() : null);
@@ -2498,27 +2764,67 @@
       const pageOf = (node) => Math.max(0, Math.floor((node.offsetLeft || 0) / stepNow));
       const textOf = (node) => String(node.textContent || '').replace(/\s+/g, ' ').trim();
 
-      // 每一段的请求都缓存起来：预取的那一段在真正播的时候直接复用，不再问一次。
+      // R258：一段可以很长（网文一整段两三千字不换段很常见），而宿主每条
+      // 合成请求只念前 1200 个 UTF-16 码元（lib/tts.js TTS_MAX_CHARS）——
+      // 多出来的部分以前会被静默截掉。这里先把每段正文按句末标点切成
+      // ≤1200 的块：段落仍是高亮、翻页与暂停的「段」（pausedAt 不变），
+      // 块只是在段内顺序播放、预取的最小单位。
+      const TTS_CHUNK = 1200;
+      const units = [];
+      const from = Math.max(0, Math.min(list.length - 1, startIndex));
+      for (let pi = from; pi < list.length; pi += 1) {
+        const parts = splitSpeechText(textOf(list[pi]), TTS_CHUNK);
+        for (let k = 0; k < parts.length; k += 1) units.push({ para: pi, text: parts[k] });
+      }
+      if (!units.length) {
+        stopSpeak();
+        return;
+      }
+
+      // 每一块的请求都缓存起来：预取的那一块在真正播的时候直接复用，不再问一次。
       const pending = [];
+      // R267：这次朗读里微软若被拒（403）或连不上，就记住了：后面预取的块不再
+      // 逐块重试微软、也不再每块都闪同一句提示，直接走百度。
+      let fellBack = false;
       const want = (at) => {
-        if (at >= list.length) return null;
+        if (at >= units.length) return null;
         if (pending[at]) return pending[at];
         const cfg = cfgRef.current;
-        const text = textOf(list[at]);
-        if (!text) return null;
-        const job = NW.io.tts
-          .speak({
-            engine: cfg.engine,
-            text,
+        const engine = cfg.engine === 'edge' && fellBack ? 'baidu' : cfg.engine;
+        const triedEdge = engine === 'edge';
+        const voice = cfg.engine === 'edge' ? cfg.edgeVoice : cfg.api.voice;
+        const request = (which) =>
+          NW.io.tts.speak({
+            engine: which,
+            text: units[at].text,
             rate: speakRate,
-            voice: cfg.engine === 'edge' ? cfg.edgeVoice : cfg.api.voice,
+            voice: which === 'edge' ? cfg.edgeVoice : voice,
             edgeVoice: cfg.edgeVoice,
             api: cfg.api,
-          })
-          .then((payload) => audioBlob(payload));
+          });
+        const settle = (payload) => {
+          // R267：宿主在微软语音失败时已自动回退到百度朗读，并带回一行说明。
+          if (payload && payload.fallback === 'edge' && payload.engine === 'baidu') fellBack = true;
+          if (payload && payload.note && speakRef.current.gen === gen) setSpeakNote(String(payload.note));
+          return audioBlob(payload);
+        };
+        let job = request(engine).then(settle);
+        if (triedEdge) {
+          job = job.catch((error) => {
+            // R267：没重载过的旧宿主选微软会直接回 403、不会自己退百度。在客户端
+            // 兜一道底：当场改请百度再要一次，并给读者一行说明。
+            fellBack = true;
+            if (speakRef.current.gen === gen) setSpeakNote('微软语音暂时不可用，本次已改用百度朗读');
+            return request('baidu').then(settle, (backupError) => {
+              const first = error && error.message ? error.message : '微软朗读失败';
+              const second = backupError && backupError.message ? backupError.message : '朗读失败';
+              throw new Error(first + '（备用的百度朗读也失败：' + second + '）');
+            });
+          });
+        }
         pending[at] = job;
-        // 预取失败要等真正播到那一段时才提示；这里先把 rejection 标记为
-        // 已处理，否则当前段还在播的时候控制台会先冒一条 unhandledrejection。
+        // 预取失败要等真正播到那一块时才提示；这里先把 rejection 标记为
+        // 已处理，否则当前块还在播的时候控制台会先冒一条 unhandledrejection。
         job.catch(() => {});
         return job;
       };
@@ -2531,26 +2837,40 @@
 
       const play = (at) => {
         if (speakRef.current.gen !== gen) return;
-        if (at >= list.length) {
+        if (at >= units.length) {
           stopSpeak();
           return;
         }
-        const node = list[at];
+        const para = units[at].para;
+        const node = list[para];
         const page = pageOf(node);
         if (page !== pageRef.current) scrollToPage(Math.max(0, Math.min(maxPage, page)));
         markSpeaking(node);
-        // 预取下一段：这一段还在响的时候就把下一段的请求发出去。
-        if (at + 1 < list.length) want(at + 1);
+        speakRef.current.unitNow = at;
+        // 预取下一块：这一块还在响的时候就把下一块的请求发出去。
+        if (at + 1 < units.length) want(at + 1);
         const job = want(at);
         if (!job) {
           window.setTimeout(() => { if (speakRef.current.gen === gen) play(at + 1); }, 0);
           return;
         }
+        // R247/R258：这一块的请求已发出。此时若读者点暂停，job.then 里要能认出
+        // 「还是这一块在等」，只装好不自动播；继续时也靠它知道请求还在同一路上。
+        speakRef.current.loadingAt = para;
+        speakRef.current.unitLoading = at;
         job.then((blob) => {
           if (speakRef.current.gen !== gen) return;
+          if (speakRef.current.unitLoading === at) {
+            speakRef.current.loadingAt = -1;
+            speakRef.current.unitLoading = -1;
+          }
           dropAudio();
           const url = URL.createObjectURL(blob);
           speakRef.current.url = url;
+          // R247/R258：音频已经装进 el（音频元素同源复用）。「继续」必须先确认
+          // 这一步完成才能 el.play()，不能对着空 src 硬播。
+          speakRef.current.audioAt = para;
+          speakRef.current.unitAt = at;
           el.onended = () => {
             if (speakRef.current.gen === gen) play(at + 1);
           };
@@ -2558,6 +2878,10 @@
             if (speakRef.current.gen === gen) fail(new Error('音频播放失败'));
           };
           el.src = url;
+          // R247：请求在飞时点的暂停：这里只把音频挂上，不自动响。读者按「继续」
+          // 时由 resumeSpeak 播；如果期间已经切段 / 停止 / 从头再读（pausedAt 不再
+          // 是这一段），就照常开播。
+          if (pausedRef.current.pausedEngine === 'remote' && pausedRef.current.pausedUnit === at) return;
           const started = el.play();
           if (started && typeof started.catch === 'function') {
             started.catch((err) => fail(err));
@@ -2565,7 +2889,7 @@
         }).catch(fail);
       };
 
-      play(Math.max(0, Math.min(list.length - 1, startIndex)));
+      play(0);
     }, [audioBlob, dropAudio, markSpeaking, maxPage, scrollToPage, speakRate, speechParagraphs, stopSpeak]);
 
     // 句子在纸上换页时把纸翻过去：念到一半跳页很刺眼，所以只在「下一段不在
@@ -2693,22 +3017,233 @@
       }
     }, [speechParagraphs, stopSpeak]);
 
+    // -------------------------------------------------------------------------
+    // R241 · F3 · 朗读播放控制（契约 §5.2–§5.6）
+    // -------------------------------------------------------------------------
+
+    /**
+     * §5.3：「当前段下标」的唯一取法，**禁止另发明**。
+     * 与既有 `restartAt` 同一算法（`flowRef.current` → `.nw-read-p.is-speaking`
+     * → `list.indexOf(cur)`）。`at < 0` 是异常态（段落被过滤 / 尚未 markSpeaking）。
+     */
+    const currentSpeakIndex = React.useCallback(() => {
+      const flow = flowRef.current;
+      const cur = flow ? flow.querySelector('.nw-read-p.is-speaking') : null;
+      const list = speechParagraphs();
+      return cur ? list.indexOf(cur) : -1;
+    }, [speechParagraphs]);
+
+    /**
+     * 【硬约束 H-10】T7..T11 与所有兜底重念**必须**复用 `restartTimerRef` +
+     * `setTimeout(30)` + `speakFromRef.current(...)` 时序：
+     *   1. 闭包里的 `speakFrom` 可能是上一帧的旧引用（换语速/音色后会用旧参数）；
+     *   2. 30ms 是既有实测出的时序，直接连调会与 `stopSpeak` 的 `gen += 1` /
+     *      `synth.cancel()` 抢帧。
+     * 既有 `stopSpeak` 与卸载清理已经会 clearTimeout(restartTimerRef)，
+     * 所以复用它不会残留幽灵定时器；另起新 ref 就会。
+     */
+    const restartFromIndex = React.useCallback((index) => {
+      stopSpeak();
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = 0;
+        speakFromRef.current(index);
+      }, 30);
+    }, [stopSpeak]);
+
+    /** T2 / T11：「从头读」= 从**整本书**第一段念起（与 `startSpeakHere` 语义不同）。 */
+    const speakFromStart = React.useCallback(() => {
+      const list = speechParagraphs();
+      // 空段落表：与既有 startSpeakHere 一样静默不开始。
+      if (!list.length) return;
+      restartFromIndex(0);
+    }, [restartFromIndex, speechParagraphs]);
+
+    /** T7 / T9：「上一段」。永不 disabled —— at-1 < 0 时重念第 0 段。 */
+    const speakPrev = React.useCallback(() => {
+      const at = paused ? pausedRef.current.pausedAt : currentSpeakIndex();
+      if (at < 0) {
+        // 异常态降级为停止，不抛错、不弹提示。
+        stopSpeak();
+        return;
+      }
+      restartFromIndex(Math.max(0, at - 1));
+    }, [currentSpeakIndex, paused, restartFromIndex, stopSpeak]);
+
+    /** T8 / T10：「下一段」。永不 disabled —— 越界即停止，与读到书末一致。 */
+    const speakNext = React.useCallback(() => {
+      const list = speechParagraphs();
+      const at = paused ? pausedRef.current.pausedAt : currentSpeakIndex();
+      if (at < 0) {
+        stopSpeak();
+        return;
+      }
+      if (at + 1 >= list.length) {
+        stopSpeak();
+        return;
+      }
+      restartFromIndex(at + 1);
+    }, [currentSpeakIndex, paused, restartFromIndex, speechParagraphs, stopSpeak]);
+
+    /**
+     * T4：暂停（双轨，【裁定 Q-06 / Q10】）。
+     *
+     * 【硬约束 H-11】remote 引擎**绝不能** `gen += 1` —— `speakRemote` 的
+     * `pending[]` 预取缓存是闭包局部变量，只在 gen 不变时存活；gen 变了恢复后会
+     * 把已取到的音频重新向宿主要一遍，违反「不新增任何宿主请求」。
+     * system 引擎同样禁止 `gen += 1` / `synth.cancel()` / `dropAudio()` /
+     * `setSpeaking(false)` —— 保持 speaking === true，u.onend 链不被打断。
+     */
+    const pauseSpeak = React.useCallback(() => {
+      const at = currentSpeakIndex();
+      if (at < 0) {
+        // §5.3：at < 0 一律降级为 stopSpeak()。
+        stopSpeak();
+        return;
+      }
+      pausedRef.current.pausedAt = at;
+      pausedRef.current.pausedAtMs = Date.now();
+      const remote = cfgRef.current.engine !== 'system';
+      pausedRef.current.pausedEngine = remote ? 'remote' : 'system';
+      // R258：记住暂停时停在段内的哪一块；同一段可能由好几块音频接起来。
+      pausedRef.current.pausedUnit = remote ? speakRef.current.unitNow : -1;
+      if (remote) {
+        const el = speakRef.current.audio;
+        if (el) {
+          try { el.pause(); } catch (err) { /* 已经停了 */ }
+        }
+      } else {
+        const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        if (synth) {
+          try { synth.pause(); } catch (err) { /* 引擎不支持就算了，继续走状态 */ }
+        }
+      }
+      setPaused(true);
+    }, [currentSpeakIndex, stopSpeak]);
+
+    /**
+     * T5：继续（双轨）。
+     * system 引擎有三条兜底（【裁定 Q-06 + Q10】），兜底一律是「从 pausedAt 段重念」：
+     *   1. 引擎不支持 resume（`typeof synth.resume !== 'function' || !synth.paused`）
+     *   2. 暂停已超 SPEAK_PAUSE_MAX_MS
+     *   3. 【裁定 Q10】resume() 后 SPEAK_RESUME_WATCHDOG_MS 内
+     *      `synth.speaking === false && synth.pending === false` → 判定 Chromium 卡死
+     * remote 引擎直接 play()，不做 10 分钟兜底、不做看门狗（Audio.pause/play 可靠）。
+     */
+    const resumeSpeak = React.useCallback(() => {
+      const at = pausedRef.current.pausedAt;
+      const engine = pausedRef.current.pausedEngine;
+      const stamp = pausedRef.current.pausedAtMs;
+      const unit = pausedRef.current.pausedUnit;
+
+      if (engine === 'remote') {
+        const el = speakRef.current.audio;
+        setPaused(false);
+        pausedRef.current.pausedAt = -1;
+        pausedRef.current.pausedAtMs = 0;
+        pausedRef.current.pausedEngine = '';
+        pausedRef.current.pausedUnit = -1;
+        if (!el) {
+          // 音频元素没了（异常态）→ 从暂停段兜底重念。
+          if (at >= 0) restartFromIndex(at);
+          return;
+        }
+        // R247/R258：按「块」判断。段内分块后 audioAt 是段落下标，同一段的
+        // 前一块已经放完时 audioAt 仍等于 at；必须确认 el 里装的正是暂停的
+        // 那一块（unitAt === unit）才能 play()。暂停时请求还没回来（unitAt 不
+        // 是这一块）——别对着空 src play()，那会 reject 并触发 stopSpeak；请求
+        // 还在飞（unitLoading 是这一块）时，上面已清掉暂停态，job.then 落地后
+        // 会自动开播；只有连请求都丢了才从暂停段兜底重念。
+        if (unit < 0 || speakRef.current.unitAt !== unit || el.ended) {
+          if (speakRef.current.unitLoading !== unit && at >= 0) restartFromIndex(at);
+          return;
+        }
+        const started = el.play();
+        if (started && typeof started.catch === 'function') {
+          started.catch((err) => {
+            setSpeakError(err && err.message ? err.message : '音频播放失败');
+            stopSpeak();
+          });
+        }
+        return;
+      }
+
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      const supported = !!synth && typeof synth.resume === 'function' && synth.paused === true;
+      const expired = Date.now() - stamp >= SPEAK_PAUSE_MAX_MS;
+      if (!supported || expired || at < 0) {
+        // 兜底：从 pausedAt 段重念（不是「从下一段继续」—— 重念会丢掉暂停那段的
+        // 已读部分，这是可接受的代价，换来不丢段下标）。
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
+      try {
+        synth.resume();
+      } catch (err) {
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
+      setPaused(false);
+      pausedRef.current.pausedAt = -1;
+      pausedRef.current.pausedAtMs = 0;
+      pausedRef.current.pausedEngine = '';
+      // 【裁定 Q10 · H-7】看门狗：resume() 后 SPEAK_RESUME_WATCHDOG_MS 内若引擎
+      // 既没在说也没在排队 → 判定 Chromium 卡死 → 从 pausedAt 段兜底重念。
+      if (resumeWatchdogRef.current) window.clearTimeout(resumeWatchdogRef.current);
+      resumeWatchdogRef.current = window.setTimeout(() => {
+        resumeWatchdogRef.current = 0;
+        const current = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        if (!current) return;
+        let speakingNow = false;
+        let pendingNow = false;
+        try {
+          speakingNow = current.speaking === true;
+          pendingNow = current.pending === true;
+        } catch (err) {
+          return;
+        }
+        if (speakingNow || pendingNow) return;
+        // 卡死：兜底重念。注意这里不能只看 speakRef.current.gen —— gen 在暂停
+        // 期间没有变（这正是 H-11 的要求），所以「是否还在这一轮」用 speaking 判。
+        if (!speaking) return;
+        if (at >= 0) restartFromIndex(at);
+      }, SPEAK_RESUME_WATCHDOG_MS);
+    }, [restartFromIndex, speaking, stopSpeak]);
+
+    /** T4 / T5 的单一入口：暂停·继续按钮。 */
+    const togglePause = React.useCallback(() => {
+      if (paused) resumeSpeak();
+      else pauseSpeak();
+    }, [pauseSpeak, paused, resumeSpeak]);
+
     const changeRate = React.useCallback((next) => {
       const value = Number(next);
       if (!Number.isFinite(value)) return;
       setSpeakRate(value);
       writeSpeakPref('rate', value);
+      // R241 · T13：playing 态走既有 restartAt()，行为不变（重念当前段）。
+      // R241 · T14：paused 态**视为「继续」** —— 从 pausedAt 段重念（用新语速）。
+      // 暂停态下「当前段」= pausedAt；不能走 restartAt()，因为它会读 DOM 里的
+      // is-speaking，而暂停期间我们刻意没有清掉那个类（保持 onend 链）。
+      if (paused) {
+        const at = pausedRef.current.pausedAt;
+        if (at >= 0) restartFromIndex(at);
+        else stopSpeak();
+        return;
+      }
       if (speaking) restartAt();
-    }, [restartAt, speaking]);
-
+    }, [paused, restartAt, restartFromIndex, speaking, stopSpeak]);
     const changeEngine = React.useCallback((next) => {
       const value = engineOf(next);
       if (value === speakEngine) return;
       setSpeakEngine(value);
       writeSpeakPref('engine', value);
       setSpeakError('');
+      setSpeakNote('');
       if (speaking) stopSpeak();
     }, [speakEngine, speaking, stopSpeak]);
+
 
 
     // ---- 选字 → 标注 --------------------------------------------------------
@@ -2750,7 +3285,9 @@
       }
       if (!st.dirty || !st.id) return;
       st.dirty = false;
-      const body = String(st.body || '').trim();
+      // R247：输入侧已经 maxLength 拦住；这里是最后一道闸，保证写进 db 的绝不会
+      // 超过它悄悄 slice 的长度，也就不会再出现「界面说存了、刷新后少了半截」。
+      const body = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
       if (body === st.saved) return;
       st.saved = body;
       if (typeof p.onNote === 'function') p.onNote(st.id, body);
@@ -2758,8 +3295,21 @@
 
     const scheduleNote = React.useCallback((id, body) => {
       const st = noteSaveRef.current;
-      st.id = String(id);
-      st.body = body;
+      const nextId = String(id);
+      // R247：saved 是「当前这一条批注已经落盘的文字」，绝不能跨批注沿用。id 变了
+      // 先把上一条补存，再把 saved 清空——否则另一条无字标注写同一段文字时，
+      // flushNote 会拿上一条的 saved 判成「已保存过」而静默丢掉。
+      if (st.id !== nextId) {
+        if (st.dirty) flushNote();
+        st.saved = '';
+        st.dirty = false;
+        if (st.timer) {
+          window.clearTimeout(st.timer);
+          st.timer = 0;
+        }
+      }
+      st.id = nextId;
+      st.body = String(body == null ? '' : body).slice(0, READ_NOTE_MAX);
       st.dirty = true;
       if (st.timer) window.clearTimeout(st.timer);
       st.timer = window.setTimeout(() => {
@@ -2788,7 +3338,7 @@
         window.clearTimeout(st.timer);
         st.timer = 0;
       }
-      const body = String(st.body || '').trim();
+      const body = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
       if (st.id) {
         if (body === st.saved) return;
         st.saved = body;
@@ -2820,7 +3370,7 @@
           if (created && created.id != null) {
             st.id = String(created.id);
             // 建行期间又打的字：现在有 id 了，补一次真正的写入。
-            const latest = String(st.body || '').trim();
+            const latest = String(st.body || '').slice(0, READ_NOTE_MAX).trim();
             if (latest && latest !== st.saved) {
               st.saved = latest;
               if (typeof p.onNote === 'function') p.onNote(st.id, latest);
@@ -2844,7 +3394,7 @@
 
     const scheduleComposer = React.useCallback((body) => {
       const st = composerSaveRef.current;
-      st.body = body;
+      st.body = String(body == null ? '' : body).slice(0, READ_NOTE_MAX);
       if (st.timer) window.clearTimeout(st.timer);
       st.timer = window.setTimeout(() => {
         st.timer = 0;
@@ -3426,10 +3976,15 @@
         const key = row && row.id != null ? String(row.id) : '';
         const el = key ? marksRef.current[key] : null;
         if (!el) continue;
-        const at = step > 0 ? Math.floor(el.offsetLeft / step) : 0;
+        // R247：对开时 page 只停在一张纸的起点（偶页号）。章若从右页（奇数页）起头，
+        // 目录的 scrollToPage 会落回同一跨的左页——starts.page 必须按同一个 snap
+        // 规则对齐后再参与比较，否则跳转落点、目录高亮和 chapterAtPage /
+        // onChapterChange 各说各话（点目录后仍高亮前一章）。
+        const rawAt = step > 0 ? Math.floor(el.offsetLeft / step) : 0;
+        const at = snap(rawAt);
         starts.push({
           id: key,
-          page: Math.max(0, Math.min(at, total - 1)),
+          page: at,
           // 一章的左边界（px）：翻页时纸上那份副本要用它把 scrollLeft
           // 换算成「副本里的偏移」——读一次量好，翻页就不用再碰 DOM。
           left: el.offsetLeft || 0,
@@ -3670,13 +4225,17 @@
       // 点在标注、工具条或批注面板上时，这一下是给它们的，不是翻页的。
       // 记下来在 pointerup 里用：一次点击会先 pointerup 再 click，如果 up 里
       // 就翻了页，等 click 打开批注时书已经跳到下一页了。
-      const onSomething = !!(node && typeof node.closest === 'function'
-        && node.closest('.nw-mark[data-mark], .nw-mark-bar, .nw-mark-pop, .nw-mark-side, .nw-read-gutter'));
+      // R247：拆开「标注本体」与「工具条 / 弹层 / 页边签 / 按钮」——双击已有标注上
+      // 的词同样要能选词标批注（onMark），但点在面板或按钮上时（onChrome）不能
+      // 拿纸上残留的旧选区重新把工具条叫出来，也不该拖动翻页。
+      const onMark = !!(node && typeof node.closest === 'function'
+        && node.closest('.nw-mark[data-mark]'));
       // 指针监听挂在整个舞台上（纸边、栏间空档也能起手拖），所以一切按钮
       // 和输入框都得先摘出去，否则点工具条/便签会连带翻一页。
       const onChrome = !!(node && typeof node.closest === 'function'
-        && node.closest('button, a, input, textarea, select'));
-      pointerRef.current = { x: ev.clientX, y: ev.clientY, onSomething: onSomething || onChrome };
+        && node.closest('.nw-mark-bar, .nw-mark-pop, .nw-mark-side, .nw-read-gutter, button, a, input, textarea, select'));
+      const onSomething = onMark || onChrome;
+      pointerRef.current = { x: ev.clientX, y: ev.clientY, onSomething: onSomething, onChrome: onChrome };
       dragRef.current = null;
       if (onSomething || onChrome) return;
       if (ev.pointerType === 'touch' || ev.button !== 0) return;
@@ -3816,12 +4375,29 @@
         }
         return;
       }
+      // R247：点在工具条、弹层、页边签或按钮上的这一下只归它们。纸上可能还留着
+      // 上一次选区的非折叠范围，这里不能拿旧选区重新把工具条叫出来。
+      if (down.onChrome) return;
+      // R247：没动不等于没有选区——双击选词、三击选段都不产生位移，选区却已经
+      // 在纸上了。只要选区两端仍落在这本书的正文段落里（readSelection 能给出
+      // 区间），同样亮出标注工具条；有选区的这一下不算翻页（沿用旧行为）。
+      // 空白处点击时选区是折叠的，仍走下面的清除 + 翻页，互不干扰。
+      const s0 = typeof window.getSelection === 'function' ? window.getSelection() : null;
+      if (s0 && String(s0.toString() || '').length > 0) {
+        const hit = readSelection();
+        if (hit) {
+          if (composer) {
+            setComposer(null);
+            setComposerNote('');
+          }
+          setSel(hit);
+        }
+        return;
+      }
       // 没动 = 一次点击。点在标注、工具条或批注面板上时这一下是给它们的，
       // 不是翻页的：一次点击会先 pointerup 再 click，若在 up 里就翻了页，
       // 等 click 打开批注时书已经跳到下一页了。
       if (down.onSomething) return;
-      const s0 = typeof window.getSelection === 'function' ? window.getSelection() : null;
-      if (s0 && String(s0.toString() || '').length > 0) return;
       // 便签还开着时点正文这一下已经在 pointerdown 里收起（并保存）了，不再翻页。
       setSel(null);
       const flow = flowRef.current;
@@ -4229,29 +4805,21 @@
         ),
     );
 
-    // R156: 一张纸只有两面。正面印离开的那页，背面印翻到的那页；每面都是
-    // 一份整页副本 + 一道贴在折线上的渐变，浏览器负责 3D 旋转与背面裁剪。
-    const renderLeafFace = (face, folio, key, copyRef, shadeRef, faceRef) => h(
+    // R245：纸面仍是一整张刚体的纸——一面印离开的那页（正面），一面印翻到
+    // 的那页（背面）。分条带会在纸面留下竖缝，已撤回；弯曲感由折痕明暗、
+    // 卷边与高光来画。
+    const renderLeafFace = (which, folio, copyRef) => h(
       'div',
-      { className: 'nw-read-face', 'data-face': face, key: key, ref: (el) => { faceRef.current = el; } },
-      h('div', {
-        className: 'nw-read-copy',
-        ref: (el) => { copyRef.current = el; },
-        style: flowStyle,
-      }, mirrorTailed),
-      h('span', {
-        className: 'nw-read-shade',
-        ref: (el) => { shadeRef.current = el; },
-        'aria-hidden': 'true',
-      }),
-      // R160：自由边的卷边（三层条带，见 CSS）。放在页脚之前，让页码压在
-      // 卷边上面——页码永远要看得清，纸的边可以是软的。
-      h('div', { className: 'nw-read-roll', 'data-roll': face, 'aria-hidden': 'true' },
+      { className: 'nw-read-face', 'data-face': which, key: which },
+      h('div', { className: 'nw-read-copy', ref: copyRef, style: flowStyle }, mirrorTailed),
+      h('span', { className: 'nw-read-shade', 'aria-hidden': 'true' }),
+      h('i', { className: 'nw-read-sheen', 'aria-hidden': 'true' }),
+      h('div', { className: 'nw-read-roll', 'data-roll': which, 'aria-hidden': 'true' },
         h('i', { 'data-seg': '1', key: 's1' }),
         h('i', { 'data-seg': '2', key: 's2' }),
         h('i', { 'data-seg': '3', key: 's3' })),
-      faceFoot(face + '-foot', folio),
-      faceHead(face + '-head', folio),
+      faceFoot(which + '-foot', folio),
+      faceHead(which + '-head', folio),
     );
 
     // —— 眉题与页脚 ---------------------------------------------------------
@@ -4412,6 +4980,20 @@
               // 不调 closeMark()：那会顺手把刚刚点亮的标注也熄灭，而编辑框还开着，
               // 亮着才对得上「我在改这一条」。
               const at = picked;
+              // R247：这条标注还没有字。noteSaveRef 里若还留着上一条批注的
+              // saved（刚才改成 X 的那条），写同样的 X 会被 flushNote 的
+              // 「body === saved」当成已存过而不落盘。进「写批注」时按当前 mark
+              // 重置 id/body/saved/dirty，先补存上一条没落库的字。
+              flushNote();
+              const st = noteSaveRef.current;
+              if (st.timer) {
+                window.clearTimeout(st.timer);
+                st.timer = 0;
+              }
+              st.id = String(at.mark.id);
+              st.body = String(at.mark.note || '');
+              st.saved = String(at.mark.note || '').trim();
+              st.dirty = false;
               setPicked(null);
               setNoteDraft(String(at.mark.note || ''));
               setEditing({ mark: at.mark, x: at.x, y: at.y });
@@ -4435,11 +5017,14 @@
           className: 'nw-mark-pop-note',
           value: noteDraft,
           rows: 1,
+          maxLength: READ_NOTE_MAX,
           'aria-label': NW.t('批注'),
           autoFocus: true,
           // R53g：没有保存键。打字即存（700ms 合并一次），收起时补最后一次。
           onChange: (ev) => {
-            const body = ev.target.value;
+            // R247：超过 400 字的那部分 db 不会收（slice(0,400)）——在输入这一层
+            // 就截住，界面上的字始终与能存下去的一致，不静默丢后半截。
+            const body = String(ev.target.value || '').slice(0, READ_NOTE_MAX);
             setNoteDraft(body);
             scheduleNote(editing.mark.id, body);
           },
@@ -4453,6 +5038,12 @@
             }
           },
         }),
+        // R247：字数计数；到上限变红，并明说再打字也放不进去——不静默截断。
+        h('div', {
+          className: 'nw-mark-pop-count',
+          'data-over': noteDraft.length >= READ_NOTE_MAX ? '1' : '0',
+          'aria-live': 'polite',
+        }, noteDraft.length + '/' + READ_NOTE_MAX + (noteDraft.length >= READ_NOTE_MAX ? ' · ' + NW.t('已达 400 字上限') : '')),
         h(
           'div',
           { className: 'nw-mark-pop-acts' },
@@ -4494,10 +5085,11 @@
           className: 'nw-mark-pop-note',
           value: composerNote,
           rows: 1,
+          maxLength: READ_NOTE_MAX,
           'aria-label': NW.t('批注'),
           autoFocus: true,
           onChange: (ev) => {
-            const body = ev.target.value;
+            const body = String(ev.target.value || '').slice(0, READ_NOTE_MAX);
             setComposerNote(body);
             const st = composerSaveRef.current;
             st.draft = {
@@ -4518,6 +5110,11 @@
             }
           },
         }),
+        h('div', {
+          className: 'nw-mark-pop-count',
+          'data-over': composerNote.length >= READ_NOTE_MAX ? '1' : '0',
+          'aria-live': 'polite',
+        }, composerNote.length + '/' + READ_NOTE_MAX + (composerNote.length >= READ_NOTE_MAX ? ' · ' + NW.t('已达 400 字上限') : '')),
       )
       : null;
 
@@ -4538,6 +5135,7 @@
     return h(
       'div',
       {
+        ref: readBoxRef,
         className: 'nw-read nw-surface',
         'data-theme': themeKey,
         'data-read': '1',
@@ -4791,6 +5389,72 @@
         h(
           'div',
           { className: 'nw-read-speakbar' },
+          // R241 · F3 · 朗读播放控制组（契约 §5.6）。
+          // 并入既有 .nw-read-speakbar（inline-flex，gap:2px），**不新增顶栏 /
+          // 底栏 / 新容器类**。idle 时整组不渲染（speaking || paused）。
+          // 顺序：从头读 / 上一段 / 暂停·继续 / 下一段 /（既有喇叭）/（既有小三角）。
+          // 按钮一律既有 .nw-read-bar-btn + data-narrow="1"（22px 宽）。
+          // 【硬约束】前进 / 后退**永不 disabled** —— 越界行为已定义（上一段在
+          // 第一段时重念第 0 段；下一段在末段时停止）。因此不触碰既有
+          // `.nw-read-bar-btn:disabled` 规则，也不需要新增 CSS。
+          speaking || paused
+            ? [
+                h(
+                  'button',
+                  {
+                    key: 'restart',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('从头读'),
+                    title: NW.t('从头读'),
+                    onClick: speakFromStart,
+                  },
+                  NW.icon('refresh', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'prev',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('上一段'),
+                    title: NW.t('上一段'),
+                    onClick: speakPrev,
+                  },
+                  NW.icon('chevleft', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'pause',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'data-on': paused ? '1' : '0',
+                    'aria-pressed': paused ? 'true' : 'false',
+                    'aria-label': paused ? NW.t('继续朗读') : NW.t('暂停朗读'),
+                    title: paused ? NW.t('继续朗读') : NW.t('暂停朗读'),
+                    onClick: togglePause,
+                  },
+                  NW.icon(paused ? 'play' : 'pause', { size: 14 }),
+                ),
+                h(
+                  'button',
+                  {
+                    key: 'next',
+                    type: 'button',
+                    className: 'nw-read-bar-btn',
+                    'data-narrow': '1',
+                    'aria-label': NW.t('下一段'),
+                    title: NW.t('下一段'),
+                    onClick: speakNext,
+                  },
+                  NW.icon('chevright', { size: 14 }),
+                ),
+              ]
+            : null,
           h(
             'button',
             {
@@ -4825,10 +5489,10 @@
                   { className: 'nw-read-speakmenu-row' },
                   h('span', { className: 'nw-read-speakmenu-label' }, NW.t('引擎')),
                   [
-                    ['system', NW.t('系统')],
-                    ['edge', NW.t('微软')],
                     ['baidu', NW.t('百度')],
+                    ['edge', NW.t('微软神经')],
                     ['api', NW.t('自定义')],
+                    ['system', NW.t('系统')],
                   ].map(([value, label]) =>
                     h(
                       'button',
@@ -4896,6 +5560,9 @@
                     ),
                 speakError
                   ? h('div', { className: 'nw-read-speakmenu-note nw-read-speakmenu-error' }, speakError)
+                  : null,
+                speakNote
+                  ? h('div', { className: 'nw-read-speakmenu-note nw-read-speakmenu-hint' }, speakNote)
                   : null,
               )
             : null,
@@ -5002,12 +5669,11 @@
           h(
             'i',
             { className: 'nw-read-leaf', ref: leafRef },
-            // R156: 一张纸，两面。正面印离开的那页，背面印翻到的那页；
-            // 弧度不再由几何产生，而是每面一道贴在折线上的渐变。
+            // 一张纸，两面：正面印旧页、背面印新页；几何与姿态在 poseFlip 里。
             mirrorBody
               ? [
-                renderLeafFace('front', frontFolio, 'front', frontCopyRef, frontShadeRef, frontFaceRef),
-                renderLeafFace('back', backFolio, 'back', backCopyRef, backShadeRef, backFaceRef),
+                renderLeafFace('front', frontFolio, frontCopyRef),
+                renderLeafFace('back', backFolio, backCopyRef),
               ]
               : null,
           ),

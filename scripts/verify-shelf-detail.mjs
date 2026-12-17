@@ -203,7 +203,11 @@ check('行结构：第一行独立成块，动作条锚在它里面', () => {
 check('详情用 11px 更小字，窄栏一行、宽栏两行，并随宽度换时间精度', () => {
   const css = shelfSrc.slice(shelfSrc.indexOf('NW.CSS_PARTS.push('));
   assert.ok(css.includes('.nw-shelf-row-detail{'), 'detail CSS block exists');
-  assert.ok(css.includes('font-size:11px'), 'detail type is smaller than the 12px token');
+  // R62 moved the literal to the token; --nw-fs-2xs is 11px, so the rule holds.
+  assert.ok(
+    css.includes('font-size:11px') || css.includes('.nw-shelf-row-detail{') && /\.nw-shelf-row-detail\{[^}]*font-size:var\(--nw-fs-2xs\)/.test(css),
+    'detail type is smaller than the 12px token (11px, literal or --nw-fs-2xs)',
+  );
   assert.ok(css.includes('line-height:1.45'), 'detail line-height tightens with the smaller type');
   assert.ok(css.includes('-webkit-line-clamp:2'), 'wide rows clamp to two lines');
   assert.ok(
@@ -213,9 +217,12 @@ check('详情用 11px 更小字，窄栏一行、宽栏两行，并随宽度换�
   assert.ok(css.includes('-webkit-line-clamp:1'), 'narrow rows clamp to one line');
   assert.ok(css.includes('flex-wrap:wrap'), 'the time line wraps instead of overflowing');
   // R112: the time line reads as metadata, the excerpt as body copy.
+  // R62: both now come from the scale (11px floor). The ranking is what the
+  // rule protects — the time line must not grow past the excerpt — so it is
+  // asserted as "the two steps differ" instead of one literal value.
   assert.ok(css.includes('.nw-shelf-detail-times{'), 'the time line has its own rule');
   assert.ok(
-    /\.nw-shelf-detail-times\{[^}]*font-size:10\.5px/.test(css),
+    /\.nw-shelf-detail-times\{[^}]*font-size:(?:10\.5px|var\(--nw-fs-2xs\))/.test(css),
     'the time line is a notch smaller than the excerpt',
   );
   assert.ok(

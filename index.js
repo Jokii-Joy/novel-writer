@@ -16,6 +16,7 @@
  * the carrier is ever replaced. Verified against a live `dsh web` process.
  */
 import { registerRoutes } from './lib/routes.js';
+import { setDataRoot } from './lib/paths.js';
 
 export const name = 'novel-writer';
 // Kept in step with package.json by hand: `ping` reports this, and a stale value
@@ -26,7 +27,15 @@ export const version = '1.10.0';
 const state = { registered: false, error: null, mountedAt: 0 };
 
 export function apply(ctx, config) {
+  // `dataDir` — absolute directory for the plugin's own data files (settings,
+  // secrets, client state, LAN sync). Empty/omitted = `<DSH_HOME>/novel-writer`.
+  // `maxImportBytes` — largest decoded manuscript file `import.parse` accepts
+  // (the HTTP body itself stays capped at MAX_BODY_BYTES).
   const options = { dataDir: undefined, maxImportBytes: 64 * 1024 * 1024, ...(config || {}) };
+
+  // R247: actually honour `dataDir` — every host module resolves its paths
+  // through `lib/paths.js`, so one call covers settings, secrets and mirrors.
+  setDataRoot(options.dataDir && String(options.dataDir).trim() ? options.dataDir : null);
 
   // `webServer` is a hard-ish dependency: available on a web host, absent in CLI
   // one-shot runs. `ctx.inject` keeps the plugin mounted in both cases.

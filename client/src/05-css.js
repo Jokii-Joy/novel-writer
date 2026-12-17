@@ -33,15 +33,23 @@
   --nw-fs-second:14px;
   --nw-fs-micro:13px;
   --nw-fs-tiny:12px;
+  /* 11px is the floor. It exists for tabular badges and page-margin numbers
+     (mark tags), which used to be 9px and unreadable at 1x. Anything smaller
+     than this is a bug, not a size. */
+  --nw-fs-2xs:11px;
   --nw-fs-title:17px;
   --nw-lh-base:1.55;
 
   /* radii */
   --nw-r-hair:2px;
+  --nw-r-chip:6px;
   --nw-r-card:12px;
   --nw-r-control:10px;
   --nw-r-modal:16px;
   --nw-r-pill:999px;
+
+  /* focus — one ring for every focusable thing (buttons, inputs, cards). */
+  --nw-focus:2px solid color-mix(in srgb, var(--nw-brand) 70%, transparent);
 
   /* metrics */
   --nw-h-btn:36px;
@@ -103,6 +111,13 @@
      as paper on a desk without turning the writing surface into a card. */
   --nw-shadow-paper:0 1px 1px color-mix(in srgb, var(--nw-fg) 5%, transparent),
                     0 12px 32px color-mix(in srgb, var(--nw-fg) 8%, transparent);
+  /* Shared card language: outline nodes, character cards and log cards all
+     resolve to these three, so one pass on a token moves every card together. */
+  --nw-card-r:var(--nw-r-card);
+  --nw-card-line:1px solid var(--nw-line);
+  --nw-card-shadow:var(--nw-shadow-1);
+  --nw-card-pad:12px;
+  --nw-meta-size:11px;--nw-meta-lh:15px;
   --nw-ring:0 0 0 2px var(--nw-bg), 0 0 0 4px color-mix(in srgb, var(--nw-brand) 55%, transparent);
   --nw-ring-soft:0 0 0 3px color-mix(in srgb, var(--nw-brand) 16%, transparent);
 
@@ -199,10 +214,26 @@
   min-height:var(--nw-h-status);
   border-top:1px solid var(--nw-line-soft);
   background:var(--nw-bg);
-  color:var(--nw-fg-soft);font-size:var(--nw-fs-micro);letter-spacing:.01em;
+  /* Was --nw-fg-soft, which lands at ~3.1:1 on the cream paper — under the 4.5:1
+     the rest of the chrome holds to, and this is the one strip the writer reads
+     without aiming at it. Mixing toward the paper keeps the same "quiet" rank
+     while clearing ~5:1, and inverts correctly on the dark palettes. */
+  color:color-mix(in srgb, var(--nw-fg) 78%, var(--nw-bg));
+  font-size:var(--nw-fs-micro);letter-spacing:.01em;
   font-variant-numeric:tabular-nums;
 }
 .nw-status > span{display:inline-flex;align-items:center;gap:var(--nw-sp-0);min-width:0;white-space:nowrap;}
+.nw-status > .nw-status-main{flex:0 0 auto;max-width:56%;overflow:hidden;text-overflow:ellipsis;}
+.nw-status > .nw-status-mid{gap:var(--nw-sp-4);overflow:hidden;text-overflow:ellipsis;}
+.nw-status > .nw-status-sec{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;}
+/* Phone width: one number of the three, then drop the rest. 本章 is the one the
+   writer is looking at; 本书 / 全部 are a directory-level fact. */
+@container nw (max-width: 720px){
+  .nw-status{gap:var(--nw-sp-3);}
+  .nw-status > .nw-status-sec{display:none;}
+  .nw-status-mid{gap:var(--nw-sp-3);}
+  .nw-status-mid [data-w]{display:none;}
+}
 .nw-status .nw-dot{
   width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:2px;flex:0 0 auto;
   background:var(--nw-idle);
@@ -250,6 +281,19 @@
   background:var(--nw-fg-soft);
 }
 
+/* ---------------------------------------------------------- shared empty -- */
+/* 空态只有一种排版：一句说明 + 一个主行动。大纲、人物、筛选结果共用。 */
+.nw-emptycard{
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;
+  max-width:520px;padding:26px 28px;
+  border:var(--nw-card-line);border-radius:var(--nw-card-r);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--nw-fg) 2.4%,transparent),transparent 62%),var(--nw-bg);
+  box-shadow:var(--nw-card-shadow);
+}
+.nw-emptycard strong{font-family:var(--nw-reading-font);font-size:20px;font-weight:600;line-height:1.45;}
+.nw-emptycard p{margin:0;color:var(--nw-fg-soft);font-size:var(--nw-fs-tiny);line-height:1.8;}
+.nw-emptycard-acts{display:flex;align-items:center;gap:8px;margin-top:4px;}
+
 @media (prefers-reduced-motion: reduce){
   /* 根节点自己的背景/墨色过渡不在这条 * 选择器的覆盖范围里，主题慢速过渡
      （data-theme-slow）因此会在减弱动效时仍然拖 1.2 秒。把根节点也列进来。 */
@@ -271,12 +315,16 @@
     return h(
       'div',
       { className: 'nw-status', role: 'status', 'aria-live': 'polite' },
-      h('span', null, h('i', { className: 'nw-dot', 'data-state': s.saveState || 'idle' }), s.saveText || ''),
+      h('span', { className: 'nw-status-main' }, h('i', { className: 'nw-dot', 'data-state': s.saveState || 'idle' }), s.saveText || ''),
       h('span', { className: 'nw-spacer', style: { flex: 1 } }),
       s.middle || null,
-      h('span', null, s.syncText || ''),
-      h('span', null, s.wordText || ''),
-      h('span', null, s.counterText || ''),
+      // Priority order for the squeeze at the bottom of this comment: what the
+      // writer needs most is 保存状态, then 字数. Sync and the character counter
+      // are the first to go when the column is phone-wide — before R62 they all
+      // stayed and simply printed over each other at 540px.
+      h('span', { className: 'nw-status-sec', 'data-sec': 'sync' }, s.syncText || ''),
+      h('span', { className: 'nw-status-sec' }, s.wordText || ''),
+      h('span', { className: 'nw-status-sec', 'data-sec': 'chars' }, s.counterText || ''),
     );
   };
 

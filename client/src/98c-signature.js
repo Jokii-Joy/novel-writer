@@ -139,7 +139,10 @@
 }
 
 /* A section head in this product is a *kicker*: small, spaced, quiet, with a
-   short brand rule in front of it. Applied to the heads that already exist. */
+   short rule in front of it. Applied to the heads that already exist.
+   R62: four of these stacked on the home screen in brand terracotta made the
+   page look like it was covered in red ink underlines. The rule stays as a
+   gesture, in hairline ink — the cards' own titles carry the hierarchy. */
 .nw-welcome-cardtitle{
   color:var(--nw-ink-faint);
   font-family:var(--nw-ui-font);
@@ -148,8 +151,8 @@
 }
 .nw-welcome-cardtitle::before{
   content:'';display:inline-block;vertical-align:middle;
-  width:18px;height:2px;margin-right:10px;border-radius:1px;
-  background:var(--nw-accent);
+  width:12px;height:1px;margin-right:8px;
+  background:color-mix(in srgb, var(--nw-fg) 28%, transparent);
 }
 .nw-welcome-title{
   font-family:var(--nw-reading-font);
@@ -229,12 +232,21 @@
 
 /* Today's goal: the arc finally turns green when it is done, and the whole cell
    answers on hover, because this is the one number meant to pull you back. */
-/* The stats card is a grey tray; its four cells are paper slips sitting in
-   it, which gives the numbers a surface to sit on instead of floating. */
+/* R62: the stats card used to hold four white paper slips with their own
+   rounded corners and inset hairlines — boxes inside a box inside a page. A
+   ledger reads better: the four numbers are one table, divided by hairlines
+   that run the full height of the cell, and the card's own surface shows
+   through. */
 .nw-welcome-stat{
-  background:var(--nw-bg);
-  box-shadow:inset 0 0 0 1px var(--nw-hair);
+  background:none;
+  box-shadow:none;
+  border-radius:0;
+  padding:9px 0 10px;
+  border-top:1px solid var(--nw-hair);
 }
+.nw-welcome-stats > .nw-welcome-stat:nth-child(odd){padding-right:14px;border-right:1px solid var(--nw-hair);}
+.nw-welcome-stats > .nw-welcome-stat:nth-child(even){padding-left:14px;}
+.nw-welcome-stats.is-goalonly > .nw-welcome-stat{padding-left:0;padding-right:0;border-right:0;}
 .nw-welcome-stat dt{
   font-size:var(--nw-fs-micro);letter-spacing:.09em;text-transform:uppercase;
   color:var(--nw-ink-faint);
@@ -403,12 +415,16 @@
 }
 
 /* Desk and sheet. The palette paints both white, so a page on it has no edge
-   at all; a 3% ink wash on the pane is enough to make the paper a sheet again,
-   and it costs nothing in the dark themes because the wash follows --nw-fg.
-   The grain follows the paper, not the desk — noise under a sheet is just dirt. */
+   at all; an ink wash on the pane makes the paper a sheet again, and it costs
+   nothing in the dark themes because the wash follows --nw-fg.
+   95% was too timid: measured #FAF4E9 paper on #EFEAE0 desk is a 1.09:1
+   luminance step, which reads as one flat field with a smudge under it. 88%
+   puts the desk a clear step below the paper (>=1.18:1) while staying paper,
+   not grey. The grain follows the paper, not the desk — noise under a sheet is
+   just dirt. */
 .nw-surface:not(.nw-read){
   background-image:none;
-  background-color:color-mix(in srgb, var(--nw-bg) 95%, var(--nw-fg));
+  background-color:color-mix(in srgb, var(--nw-bg) 88%, var(--nw-fg));
 }
 .nw-page{background-image:var(--nw-texture,none);}
 /* On a dark palette the desk must sit *below* the sheet, not above it: mixing
@@ -501,13 +517,15 @@
   box-shadow:var(--nw-rise-2);
 }
 
-/* The acts capsule in the corner of the sheet (immersive hides it to 28%). */
+/* The acts capsule in the corner of the sheet (immersive hides it to 28%).
+   R252: square and flat, but it keeps the sheet's own hairline — a paper-coloured
+   block with no edge at all just floats over the desk. No shadow, no blur. */
 .nw-surface-acts{
-  border-radius:var(--nw-r-pill);
-  border:1px solid var(--nw-hair);
-  background:color-mix(in srgb, var(--nw-surface-overlay) 88%, transparent);
-  box-shadow:var(--nw-rise-2);
-  backdrop-filter:blur(6px);
+  border-radius:0;
+  border:1px solid var(--nw-line);
+  background:var(--nw-panel);
+  box-shadow:none;
+  backdrop-filter:none;
 }
 .nw-actbtn,.nw-homebtn{color:var(--nw-ink-quiet);}
 .nw-actbtn:hover,.nw-homebtn:hover{color:var(--nw-accent);}
@@ -579,12 +597,15 @@
   border:1px solid var(--nw-hair);
   box-shadow:var(--nw-rise-3), var(--nw-lit-edge);
 }
-/* The headband becomes one short editorial tick sitting inside the corner,
-   instead of a 2px colour bar stretching across the whole dialog. */
+/* One short editorial tick inside the corner rather than a 2px colour bar
+   across the dialog. R62: it was drawn in --nw-accent — a third accent colour
+   next to the brand and the red used for errors, sitting right above the
+   title. The gesture (a rule that opens the sheet) is worth keeping; the
+   colour is not, so it is the same ink as a hairline. */
 .nw-modal::before{
-  left:22px;right:auto;width:34px;
-  background:var(--nw-accent);
-  opacity:.85;
+  left:22px;right:auto;width:28px;height:1px;
+  background:color-mix(in srgb, var(--nw-fg) 26%, transparent);
+  opacity:1;
 }
 .nw-modal-head h2{
   font-family:var(--nw-reading-font);
@@ -679,14 +700,18 @@
    across the section, like a magazine standfirst. */
 .nw-settings-section > h3{position:relative;}
 .nw-settings-section > h3::before{display:none;}
+/* R62: the 30px brand-red head on this rule was the third place a terracotta
+   dash appeared (dialog corner, panel head, section head). A section head does
+   not need to shout in the brand colour — the hairline alone carries it, and
+   the brand is left to mean "this is clickable / this is yours". */
 .nw-settings-section > h3::after,
 .nw-root[data-theme="magazine"] .nw-settings-section > h3::after{
   content:'';
   position:absolute;left:0;right:0;bottom:-7px;
   width:auto;height:1px;border-radius:0;
   background:linear-gradient(90deg,
-    var(--nw-accent) 0 30px,
-    var(--nw-hair) 30px 100%);
+    color-mix(in srgb, var(--nw-fg) 30%, transparent) 0 24px,
+    var(--nw-hair) 24px 100%);
 }
 .nw-settings-pane h4{color:var(--nw-ink-quiet);letter-spacing:.02em;}
 .nw-row{border-bottom-color:var(--nw-hair);}
@@ -731,9 +756,12 @@ aside.nw-suggest:hover{box-shadow:none;}
   font-family:var(--nw-reading-font);
   font-size:calc(var(--nw-fs-base) + 1px);font-weight:600;letter-spacing:-.004em;
 }
+/* Same reasoning as the dialog tick above: the panel head keeps its opening
+   rule, but in hairline ink instead of the red accent. */
 .nw-suggest-title::before{
   content:'';display:inline-block;vertical-align:middle;
-  width:18px;height:2px;margin-right:10px;border-radius:1px;background:var(--nw-accent);
+  width:14px;height:1px;margin-right:8px;
+  background:color-mix(in srgb, var(--nw-fg) 30%, transparent);
 }
 .nw-suggest-count{
   color:var(--nw-ink-faint);

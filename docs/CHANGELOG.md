@@ -1,5 +1,86 @@
 # 精神空间 · 开发日志与详细文档
 
+- 第二百六十七轮（R267）**微软被拒时不卡死：默认朗读改回百度，客户端再兜一道底**：
+  - 起因：读者反馈「微软在线语音拒绝了。你还有其他能用的吗」。检查发现正在运行的 DSH 宿主进程 10:41 启动，早于 11:27 对 `lib/tts.js` 的 R266 修复——它载入的还是旧握手代码，所以选微软仍直接回 403，也没有宿主侧回退。
+  - 默认引擎：`62-read.js` 的 `engineOf` 缺省由 `'edge'` 改回 `'baidu'`（百度朗读，免密钥、国内直连）；引擎 chip 顺序改为「百度 / 微软神经 / 自定义 / 系统」，旧偏好里明确存过的引擎仍尊重。实测百度 `fanyi.baidu.com/gettts` 可用（`audio/mpeg` 85536 bytes / 681ms）。
+  - 客户端兜底：`speakRemote` 的预取请求记住 `fellBack`——宿主已回 `fallback:'edge'` 时后续块直接走百度；旧宿主直接拒绝（403 / 断网）时当场改请 `engine:'baidu'` 重试，并提示「微软语音暂时不可用，本次已改用百度朗读」；两条都失败才报错（保留微软原因并附百度失败原因）。同一次朗读不会逐块重试微软。
+  - 探测过但未接入：有道 `dictvoice` 对中文返回 500 `returned null audio`（英文词可用）；`tts.youdao.com/fanyivoice` 688 空响应；Google Translate TTS 连接超时；`tsn.baidu.com/text2audio` 无签名 502 `Invalid param pdt`；搜狗返回 HTML；StreamElements 需 API Key（401）。
+  - 验证：`node --check` 通过；`verify-read-tts` 更新并通过；`build-client` 138 通过 0 失败；`verify-all` 44 个检查全过（17.0s）；`real-read.html` 预览默认高亮「百度」，截图 `docs/screenshots/r267-speakmenu.png`。
+  - 生效方式：纯客户端改动，**刷新面板**即可用上百度默认；要让「微软神经」的 v2 握手修复与宿主侧回退生效，仍需**重启 DSH**。
+
+- 第二百六十六轮（R266）**朗读默认改走微软神经语音，修好微软在线朗读 403 与音频帧解析，失败自动退百度**：
+  - 起因：读者反馈阅读页朗读「本地的太烂了，不好用，换个」——默认引擎一直是系统 `speechSynthesis`（机械音），而可选里的微软在线朗读此前被端点 403 拒绝，等于没有更好的一档可用。
+  - 根因 ①：`62-read.js` 的 `engineOf` 缺省回 `system`。现在默认 `'edge'`（微软自然音色：晓晓 / 云希等 10 个中文神经音，声音下拉里可选），引擎 chip 重排为「微软神经 / 百度 / 自定义 / 系统」；旧偏好里明确存过 `'system'` 的仍尊重读者选择，不强行覆盖。
+  - 根因 ②（微软 403）：微软 readaloud 端点升级到 v2 `Sec-MS-GEC` token（`<cs64>-<sha256>` 形式）。新增 `lib/edge-drm.js`（移植自 rany2/edge-tts 的 v2 token 算法与自定义 SHA-256 状态）；`lib/tts.js` 握手改用 `Sec-MS-GEC-Version: 2-143.0.3650.75`、UA 带 `Chrome/143 Edg/143`、带 `Cookie: muid=…;`。
+  - 根因 ③（静音）：音频二进制帧的头部是「2 字节大端 header 长度 + `X-RequestId…\r\nPath:audio\r\n` + MP3」，头只以单个 `\r\n` 结尾；旧代码找 `\r\n\r\n` 永远找不到边界，所有 chunk 被丢弃。现在按长度前缀解析 `Path:audio` 后的音频字节。实测 `zh-CN-XiaoxiaoNeural` 24912 bytes / 1.1s，`zh-CN-YunxiNeural`（1.2×）8496 bytes 均返回 `audio/mpeg`。
+  - 兜底：`synthesize()` 在 edge 网络类失败（403 / 超时 / 连不上 / 无音频）时自动改走百度朗读，并在结果里带 `note`「微软语音暂时不可用，本次已改用百度朗读」；`handleTts` 透传 `note`，阅读页朗读设置浮层里以一行小字提示；空文本等输入错误不退回，两条都失败时保留原始微软错误并附百度失败原因。
+  - 细节：朗读设置浮层加宽到 292px，引擎 4 个 chip 与「微软神经」一行放得下；真实 `real-read.html` 预览确认默认选中「微软神经」+「晓晓 · 女声」，截图 `docs/screenshots/r266-speakmenu.png`。
+  - 验证：`node --check` 通过；`verify-read-tts` 通过；`build-client` 138 通过 0 失败；`verify-all` 44 个检查全过（16.8s）；直连 `synthesize({engine:'edge'})` 返回 `edge audio/mpeg 24912`；临时注入模拟 403 后 `synthesize` 自动返回 `baidu … 37728 bytes`、`fallback: 'edge'`。
+  - 生效方式：客户端改动**刷新面板**即可；宿主 `lib/tts.js` / `lib/routes.js` 的改动需**重载插件或重启 DSH** 后才生效。
+
+- 第二百六十五轮（R265）**灯下书案：大纲页顶栏与「节点内容」面板重做**：
+  - 起因：98f 给大纲页铺好了底色，但顶栏仍是「回到写作 + 标题 + 一串统计数字」，右侧「节点内容」还是 label + 输入框平铺再加一段脚注；第一眼看到的是表单，不是一本书的骨架。
+  - 改法（纯客户端）：`client/src/95-dialogs.js` 把「节点内容」拆成有标题行的字段块（`nw-omp-field-head`：标签 + 字数 / 模式计数），标题框用阅读衬线，类型 / 写作状态变成整行等分的胶囊分段；绑定关系放进独立状态卡（`nw-outline-bind[data-state]`：未绑定中性、已绑定绿、章节已删除红）并挂 `nw-omp-bindchip` 状态签；长说明收进 `<details class="nw-omp-helpbox">`「操作提示」。面板头部改为吸顶信笺头：kicker「节点内容」、节点名（省略号）、类型 / 状态 / 字数标签。顶栏统计拆成胶囊 chip（卷、章、已写、在写、总字数）和「本章 x / y」；面包屑去掉前导「·」。`96-outline-canvas.js`：状态图例从工具条挪到舞台左下角并加题签，工具条主按钮加 `nw-omp-primary` 与 `plus` 图标，卷卡片 meta 改「卷 · N 章」，空态文案引导用全书卡「＋」/「新建顶层章」。
+  - 样式：新增 `client/src/98g-desk.js`（纯 CSS，新类名一律 `nw-omp-*`，不改任何被 47-outline-layout / verify-r241-outline 量测的节点几何）。顶栏 60px、暖色光池与 accent 渐隐发丝线、accent 药丸 kicker、胶囊统计与作用域切换、圆形幽灵按钮；舞台 22px 圆角 + 自上光池 + 边缘渐晕 + 20px 点阵；工具条 / 图例浮成玻璃胶囊，主按钮是全页唯一的实心 accent（字色用 `--nw-on-brand`，夜间自动为深字）。面板 348px、20px 圆角、`nw-omp-sheet-in` 入场、吸顶头部（纸色 + blur）、标题 44px 衬线输入、摘要 132px 阅读衬线、状态卡配色、`+ / −` 圆标的操作提示；容器 ≤820px 时用 `@container nw` 让面板落回画布下方（`max-height:44%`），夜间单独压深面板与输入底。
+  - 验证：`node --check` 通过；`build-client` 138 通过 0 失败；`verify-all` 44 个检查全过（24.2s）；真实 `real-read.html` 预览截图：`docs/screenshots/r265-insp-volume.png`、`r265-insp-chapter.png`、`r265-outline-book.png`、`r265-insp-night.png`、`r265-narrow.png`（760px 窄屏堆叠，统计与图例自动隐藏）。
+  - 生效方式：纯客户端改动，**刷新面板**即可。
+
+- 第二百六十四轮（R264）**卷不是必须的：全书卡自己也有加号，直接在根上新建顶层章**：
+  - 起因：R263 把章卡片上的加号收掉后，画布上只剩卷卡片有加号，不用卷、只写顶层章的书没有加号可点。模型本来就允许根上直接放章（`parentId: null, kind: 'chapter'`），缺的是入口。
+  - 改法：`96-outline-canvas.js` 给中心「全书」卡挂一条 `nw-outline-actions`（悬停 / 键盘聚焦展开，点完即收），里面的 `data-act="add-root"` 加号（aria-label「在全书下新建一章」）调 `onCreateRoot` → `createNode(null)` → 根上新建一章。`46-outline-css.js`：`.nw-outline-root` 的 `overflow:hidden` 改 `visible`，root 的 hover / focus-within 提升层级并复用 `.nw-outline-actions` 的显隐；`.nw-outline-empty` 加 `pointer-events:none`，空态时全书卡也能悬停。`95-dialogs.js` 脚注与空态文案同步说明「全书卡加号 = 顶层章，卷卡加号 = 卷内章」。
+  - 验证：`verify-r241-outline` 新增 2 项（全书卡有加号；点它 → parentId=null、kind=chapter 的顶层章），138 项通过 0 失败；`verify-all` 44 个脚本全过；真实预览点全书卡「＋」后节点数 6 → 7 且新顶层章进入起标题状态（截图 `docs/screenshots/r264-root-hover.png`、`r264-root-plus.png`）。
+  - 生效方式：纯客户端改动，**刷新面板**即可。
+
+- 第二百六十三轮（R263）**加号只加子节点：章卡片不再挂「下一章」的加号**：
+  - 起因：卡片操作条的按钮文字被 `.nw-outline-act span{display:none}` 隐藏，R261 给章卡片的「下一章」（同级）也画成了同一颗加号——点上去长出的是同级章，与「加号 = 添加子节点」的直觉不符。
+  - 改法：`96-outline-canvas.js` 的卡片操作条只为「卷」渲染加号（`data-act="add"`，在卷下新建一章）；章是叶子，章卡片不再有 add / add-next，只剩关联章节 / 删除。同级「下一章」仍走顶部工具条的「新建下一章」按钮（`onAddNext` 保留）；`95-dialogs.js` 脚注改为说明加号只在卷上出现。
+  - 验证：`verify-r241-outline` 的 §5.3 / §5.3b 改为断言章卡片没有加号、卷卡片有加号；`build-client` 136 通过 0 失败，`verify-all` 44 项全过。
+  - 生效方式：纯客户端改动，**刷新面板**即可。
+
+- 第二百六十二轮（R262）**修掉大纲验证 U-5 的偶发失败：重复的 30ms 自动适配可能在拖拽中途改掉视口**：
+  - 根因：`96-outline-canvas.js` 的「初始自适应」在 `ready` 后已经居中过一次，`[p.scoped, p.ready, fitView]` 的副作用又无条件排了一支 `setTimeout(() => fitView(), 30)`。测试桩的假舞台有 800×600 的尺寸，这支定时器会偶尔落在某次拖拽的 `pointermove` 与 `pointerup` 之间；`setView` 改掉视口后 `toCanvasPoint` 反算的落点与 `pointOn` 给的屏幕坐标不再对应，`hitTest` 落到 `__keep__`，「不能把节点拖进它自己的分支里」的提示偶发缺失（`verify-all` 里失败、单独重跑又通过）。
+  - 修法：用 `lastScopedRef` 记住上一次的 `scoped`，首帧 / 首次就绪时跳过这支重复的 30ms 自适应；只有真的在「全书 ↔ 只看本章」之间切换时才重新居中。
+  - 验证：`verify-r241-outline` 连续 20 次 137 通过 0 失败；`build-client` 137 通过 0 失败；`verify-all` 44 项全过。
+
+- 第二百六十一轮（R261）**大纲只分两级：卷下面只能放章，章是叶子**：
+  - 起因：章节点之后还能继续「加子节点」，但一章之后已无可分。规则收拢为：只有「卷」能收子节点，卷下面只能挂「章」；「章」是叶子；卷只放在最外层（旧数据里「章 → 场景 / 章」的父子关系不自动迁移，同级里挪顺序仍放行）。
+  - 数据层 `10-db.js`：新增 `outlineKindOf` / `outlineParentOk` 统一校验（自父、跨书、成环、父类型、子类型）；`createOutline` 支持 `afterId` 插到指定兄弟后面；`updateOutline` 未改类型时钉住读时推断出的 kind、只有结构真的变了才走校验；`bindOutlineChapter` 遇到「卷下面还挂着章」拒绝把卷改成章；`importChaptersToOutline` 一律平铺到根上、每条都是章；`createChapterFromOutline` / `deleteOutline` / `moveOutline` 同步规则。
+  - 画布 `96-outline-canvas.js` + `47-outline-layout.js`：`childHostIds` 只把「卷」当可收子节点的主机传给 `hitTest`，落在不能收子节点的卡片右半边 → 取消；拖到不能收的卷 / 类型不符 → 提示「这个位置放不下，节点已回到原处」，不写盘。卷卡片提供「加章」，章卡片提供「下一章」（同级插在该章后面；R263 起章卡片的加号已移除）。
+  - 页面 `95-dialogs.js`：`createNode` 按父级决定归属（卷下 → 卷；章上的「下一章」→ 同父兄弟；根 → 根）；检查器只给卷「在卷下新建一章」、给章「新建下一章」；「只看本章」只剩一个节点时显示本章工作台卡（字数 / 目标 / 状态 / 简介 + 去全书画布编辑 / 回正文写这一章），不再画「书名 → 孤零零一张卡」。
+  - 验证：`verify-r241-outline` 137 项改写到两级语义后全过；`verify-all` 44 项全过。
+
+- 第二百六十轮（R260）**灯下工坊：大纲页 / 节点卡 / 本章骨架卡 / 首页的纯 CSS 视觉收束**：
+  - 新增 `client/src/98f-atelier.js`（纯 CSS，不改 DOM / 类名 / 布局几何），全部用既有 `--nw-*` 令牌，浅色与夜间自动跟随。
+  - 大纲页：工作区加暖色光池 + 18px 点阵地板、内阴影与发丝边；工具条与作用域切换的受光面、hover / focus-visible 状态；节点卡改纸面渐变 + 受光边 + accent 悬停描边、当前章保留暖色环，**卷节点左侧 3px accent 色带**，标题改用阅读衬线；折角 / 操作按钮 / 拖拽把手 hover 细节；右侧检查器加渐变底与基本受光边。
+  - 本章骨架卡：右下角加「纲」朱印（`::after`，-4° 旋转），卡面暖色渐变双釉、统计格渐变；首页卡片下方加一盏「花形收尾线」（中心 accent 圆点 + 两端渐隐的发丝线）。
+  - 验证：`build-client` 137 通过 0 失败，`verify-all` 44 项全过；真实预览截图在 `docs/screenshots/r260-*.png`（含前后对照与夜间）。
+
+- 第二百五十九轮（R259）**编辑页左右页角双签：修掉左上角按钮底座失效的 CSS 注释 bug，重画两处按钮为同材质胶囊**：
+  - 根因：`60-editor.js` 的 `.nw-surface-acts` 规则里，R27/R30/R33 的段注释在 R248 说明前就被 `*/` 提前闭合（1206 行末的 `*/`），1207–1211 行的中文说明变成了裸 CSS 文本，解析器整条丢弃了该规则的 `padding` / `border` / `box-shadow`——三个按钮贴着纸边、没有底座。删掉多余的 `*/` 并把 R248/R252 说明收回注释内；同时新增 `client/src/98e-corners.js`（纯 CSS，不改 DOM 和类名）统一两处页角的形。
+  - 左上（大纲 / 书架 / 锁）与右上（完稿 / 稿数）统一为 32px 高的纸色胶囊：`top:12px`、距边 14px，同一条 `--nw-line` 发丝边、`--nw-r-pill` 圆角（报纸主题 2px 照旧）、一层纸影加受光边；内部 26px 按钮是对称圆井，hover / focus 给 accent 淡釉与强调字，`:active` 收 6%，焦点环内缩 2px 不溢出；分隔线从 16px 收到 14px 的 `--nw-hair`；大纲标签改用 UI 字体并加 `.06em` 字距。1080px 以下标签依旧折成三图标。
+  - 右上合成一个 `[✓ 完稿 | 0 稿]` 场景签：发丝线分开动作与计数，hover 各半边独立着色（抵消了原来整组 hover 把完稿半边染色的规则）；完稿文字用把 brand 压向墨色 18% 的 `--nw-folio-ink`（原 11px 小字对比度约 4.3:1，不足 AA，现约 5.5:1）；零稿数字降为 `--nw-ink-quiet`，`has-final` 保留计数半边 accent 淡釉并给胶囊描边染 26% brand；禁用 / 按下 / focus-visible 均有对应样式；过渡走既有 `--nw-t-fast` / `--nw-e-out`，减少动态效果由 `96-motion.js` 统一关闭。
+  - 验证：`build-client` 125 通过 0 失败，`verify-all` 44 项全过；以真实 `real-read.html` 预览截得浅色 / 夜间 / 860px 窄屏与两处 hover 态六张图（`docs/screenshots/r259-*.png`）。不改宿主，**刷新面板**即可生效。
+
+- 第二百五十八轮（R258）**在线朗读的长段落不再被悄悄截在 1200 字**：
+  - 根因：`lib/tts.js` 的 edge / baidu / 通用 api 三条在线合成路径都会 `trimmed.slice(0, TTS_MAX_CHARS)`（1200 UTF-16 码元），客户端 `62-read.js` 又把整段原文一次性发给宿主——超过上限的段落后面直接没有声音，还可能把代理对切成半个。
+  - 现在 `62-read.js` 新增 `splitSpeechText(text, max)`：超限时在窗口后 40% 处优先找句末标点（。！？!?…；;），其次找逗号 / 顿号 / 冒号 / 空格，都没有才按上限硬切；硬切若正好落在高代理上会退一格，绝不拆开 emoji。每块剥掉首尾空白，空串不产生块。
+  - `speakRemote` 把从当前段落起的整章内容展开成「块队列」（`{ para, text }`），按块顺序合成、显示 loading、预取下一块、`ended` 后续播；暂停 / 继续 / 卸载 / 切章都按块下标（`unitAt` / `unitNow` / `unitLoading` / `pausedUnit`）对齐。界面上的段落高亮、翻页与「本章第几段」不变，朗读仍以段落为可见单位。
+  - 护栏：`verify-read-audit` 新增 R258 检查——句末优先、emoji 代理对不拆、无标点时硬切、拼回不丢字（13 项全过）；`verify-read-tts` / `verify-read-book` / `verify-read-spread` / `verify-read-nav` / `verify-read-entry` 均通过；`build-client` 125 通过 0 失败，`verify-all` 44 项全过。
+  - 生效方式：纯客户端改动，**刷新面板**即可；宿主 `lib/tts.js` 的 1200 上限保持原样作为最后一道保险。
+
+- 第二百五十七轮（R257）**全量代码审查（宿主 + 客户端 + 阅读翻页）与「晨光校样」前端收尾，一次修掉数十个确认缺陷**：
+  - 方法：宿主按 routes / library+journals+import / export(tts·qr·epub·zip·docx·pdf) / net(imap·smtp·lansync·secrets) / ai+moyu 分组，客户端按 shell / editor / read 分组做只读审计，lead 复核后逐项修复；原始清单归档在 `docs/AUDIT-R257.md`。
+  - **数据与导入**：`readSnapshot` 先 stat 再分支（`.json`/`.nwe` 结尾的目录不再被当文件），两份快照共存时逐份尝试并选最新有效、`.nwe` 损坏回退明文，`unlink` 不再吞掉非 ENOENT 错误；`mirrorLibrary` 先暂存再统一替换、中途失败回滚，不再出现「保存报错但前面的书已换成新内容」；剪贴板临时文件用随机名 + `wx` 独占创建；期刊 `save`/`remove`/`importEmails` 整段读-改-写进入同一把锁；Markdown 链接/图片剥离改为线性扫描（50 万个 `[` 不再冻结宿主）；严格 UTF-8 解码成功即采用，带字面 U+FFFD 的合法 UTF-8 不再被误判成 GB18030 整篇乱码。
+  - **路由与配置**：投稿队列 `append`/`update`/`merge` 串行化、临时文件名加随机量、`readSubmissions` 只把 ENOENT 当空、坏 JSON 备份 `.bak` 并拒绝覆盖；`readBody` 超限先排空再回 413，客户端能收到 JSON 信封；`decryptTo` 用 `path.relative` 判断越界（盘符根与 Windows 大小写不再误判）；新增 `lib/paths.js`，`index.js` 的 `dataDir` / `maxImportBytes` 真正生效（`setDataRoot` 在启动时接线，`secrets` / `moyu` 共用同一根），自检不再假绿。
+  - **邮件与局域网**：IMAP/SMTP 的 socket timeout 监听补上并销毁、隐式 TLS 握手有上限；`htmlToText` 去正则改线性扫描；IMAP 嵌套 multipart（mixed 包 alternative）递归取正文；LAN 请求签名覆盖 时间戳 + nonce + path + deviceId，服务端窗口校验并按 peer 去重，旧签名请求不能重放；`secrets` 读取/解密失败时中止写入而不是用 `{}` 覆盖凭据库；长主题按 UTF-8 边界折成 ≤75 字符的 encoded-word；无 UIDPLUS 时 UID EXPUNGE 失败按部分成功返回；附件 `mime` 严格校验，挡住 CRLF 注入。
+  - **导出**：二维码格式信息第一份坐标修正；EPUB 的 href 逐段 percent-decode、OPF 支持单引号属性、修正 `<h1>`-`<h6>` 正则并去掉重复段落、空章节跳过；ZIP 读取校验 CRC32、ZIP64 extra 按字段顺序解析；DOCX 封面按图片真实宽高比计算高度；客户端封面选择器收窄为 JPG / PNG / GIF，不再宣传导出端不支持的格式。
+  - **AI 与摸鱼**：模型返回非空但解析不出建议时计入 `badReplies`，单条路径抛 `bad-model-reply`、流式发 error 事件，输出撞长度上限报 `model-truncated`，不再假装「没有问题」、也纠正了不回退模型的问题；重复引文 `locateQuote` 返回全部候选（`ambiguous:true`、`start/end:-1`），客户端把它们计为无法定位、不再硬改第一处，去重键含位置/上下文；`moyu` 的 PowerShell 参数对 `-` 开头 ID 也做前缀保护，等待启动有真正结果。
+  - **客户端交互**：无密码时自动锁屏不再布防 6 秒看门狗导致永久锁死（先判 `hasPassword`）；`ModalShell` 与模型选择器接入 `useDialogFocus`；LAN 拉取在 `getChapter` 返回后重新校验保存状态，不覆盖 await 期间的输入；改密码各中止路径统一恢复加密、备份开关失败回滚；窄屏抽屉打开时不再吞掉章节菜单的 Esc；导出前 `flushEditor()` 失败即报错；设置保存失败按乐观更新的键回滚；编辑器保存串行化并区分 attempted/persisted（未确认时不丢离开提示、草稿 base 用已确认文本），草稿时间统一 `Date.now`；恢复完稿每一步 await 后校验章节未切换；人物页跳转先 `confirmDiscard`、过期响应不覆盖当前人物；全书搜索快捷键不再被沉浸模式吞掉；一键排版等待写盘完成再刷新；含换行的引文定位恢复正常。
+  - **阅读页**：修复长段跨页 `startAt` 落点、新批注沿用上一条 saved 导致不保存、在线 TTS pending 时暂停/继续、批注长度上限、奇数起始页对开、对话框焦点、handler 等 8 项阅读审计问题；翻页复核后保留 R246 的「整张刚体纸绕书脊 180°」方案（此前一轮条带式卷曲实验在实测中出现重复文字/错位，已放弃并回退），`verify-read-book` / `verify-read-spread` / `verify-read-audit` 的断言同步到当前实现。
+  - **前端美化（晨光校样）**：新增 `client/src/98d-finish.js`——首页恢复台灯光场、标题旁朱红「稿」印章与副标题层级、卡片标题橙点与悬浮抬起、主按钮受光面与按压、输入框内凹边、模态顶部晕光、章节分隔线两端渐隐、侧栏书/章两级选中态、夜间高点降亮、窄屏目标环「0 / 500 字」不折行；全用现有设计令牌，不引入新资源，组件挂载不放动画，避免首页轮询刷新时卡片反复闪入。
+  - 护栏：新增 `scripts/verify-io-sync.mjs`（15 项），`verify-read-audit` 增到 13 项，`verify-draft-guard` / `verify-read-book` / `verify-read-spread` 同步新契约；`build-client` **125 通过 0 失败**，`verify-all` **44 项全过**。
+  - 生效方式：客户端改动**刷新面板**即可；`lib/`、`index.js` 改动需要**重载插件或重启 DSH 宿主**后生效。
+
 - 第二百四十轮（R240）**锁屏密码框不再画聚焦外框**：
   - 去掉 `45-dialogs-css.js` 里锁屏输入框的 `2px outline`：那圈框在浅色主题里像贴了张便签，而且 Chromium 对文本输入框在鼠标点击时也会命中 `:focus-visible`，点一下就会冒出来。
   - 焦点提示只保留下划线变品牌色，鼠标与键盘看到的是同一种安静样式；`verify-lock-screen` 与 `verify-dialogs-audit` 的断言同步改成「没有外框」。

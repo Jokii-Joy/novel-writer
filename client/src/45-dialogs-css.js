@@ -1107,5 +1107,39 @@
 .nw-picker-tried > li{display:flex;gap:var(--nw-sp-2);align-items:baseline;font-size:var(--nw-fs-micro);line-height:1.6;}
 .nw-picker-triedname{flex:0 0 auto;color:var(--nw-fg);font-weight:600;}
 .nw-picker-triedmsg{flex:1 1 auto;min-width:0;color:var(--nw-fg-soft);overflow-wrap:anywhere;}
+
+/* ------------------------------------------------------ R241 人物日志 --- */
+/* 设定集右栏里新增的一段，只有 kind === 'character' 才渲染。刻意不做成卡片墙：
+   日志是「按时间倒着读」的一列流水，卡片墙会把先后顺序读没了。 */
+.nw-journal{
+  display:flex;flex-direction:column;gap:var(--nw-sp-2);
+  margin:var(--nw-sp-3) 0 var(--nw-sp-2);padding-top:var(--nw-sp-3);
+  border-top:1px solid var(--nw-line-soft);
+}
+.nw-journal-head{display:flex;align-items:center;gap:var(--nw-sp-2);}
+.nw-journal-title{font-size:var(--nw-fs-second);font-weight:600;color:var(--nw-fg);}
+.nw-journal-count{font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);font-variant-numeric:tabular-nums;}
+.nw-journal-count[data-full="1"]{color:var(--nw-danger);font-weight:600;}
+.nw-journal-head > .nw-btn{margin-left:auto;}
+/* 满了不许静默 disabled：按钮仍然可点，只是把「为什么不行」写在脸上。 */
+.nw-btn[data-blocked="1"]{opacity:.6;}
+.nw-journal-hint{font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);padding:6px 2px;line-height:1.6;}
+.nw-journal-items{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,320px);overflow-y:auto;}
+.nw-journal-item{
+  display:flex;flex-direction:column;gap:4px;padding:8px 10px;
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-control);background:var(--nw-sunken);
+}
+.nw-journal-item[data-editing="1"]{border-color:var(--nw-brand);}
+.nw-journal-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--nw-fs-micro);}
+.nw-journal-at{color:var(--nw-fg);font-weight:600;font-variant-numeric:tabular-nums;}
+.nw-journal-chapter{color:var(--nw-fg-soft);overflow-wrap:anywhere;}
+.nw-journal-chapter[data-state="gone"]{color:var(--nw-danger);}
+.nw-journal-text{font-size:var(--nw-fs-base);line-height:1.7;color:var(--nw-fg);white-space:pre-wrap;overflow-wrap:anywhere;}
+.nw-journal-acts{display:flex;gap:4px;justify-content:flex-end;}
+.nw-journal-form{
+  display:flex;flex-direction:column;gap:var(--nw-sp-1);padding:10px;
+  border:1px dashed var(--nw-line);border-radius:var(--nw-r-control);
+}
+.nw-journal-formacts{display:flex;gap:6px;justify-content:flex-end;}
 `);
 })();

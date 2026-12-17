@@ -327,16 +327,21 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-advice-kind[data-sev="low"]{opacity:.72;}
 .nw-advice-foot{display:flex;align-items:center;gap:var(--nw-sp-0);flex-wrap:wrap;}
 /* Ten dimensions do not fit one segmented control, and a <select> would hide
-   nine tenths of them behind a click. Chips wrap onto as many rows as needed. */
+   nine tenths of them behind a click. Chips wrap onto as many rows as needed.
+   R62: at the default 300–560px column the eleventh chip sat alone on a second
+   row, which reads as a broken layout rather than a wrap. Tightening the
+   padding and the gap lets all eleven hold one line down to ~560px; below that
+   they wrap in twos and threes, which still looks like a wrapped row. */
 .nw-advice-focus{
-  flex:0 0 auto;display:flex;flex-wrap:wrap;gap:var(--nw-sp-0);
+  flex:0 0 auto;display:flex;flex-wrap:wrap;gap:5px;
   padding:8px 12px 9px;border-bottom:1px solid var(--dsw-alias-border-l1);
 }
 .nw-advice-chip{
-  height:24px;padding:0 10px;border-radius:var(--nw-r-pill);
+  height:22px;padding:0 8px;border-radius:var(--nw-r-pill);
   border:1px solid var(--dsw-alias-border-l1);
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);
-  font-family:inherit;font-size:12px;line-height:22px;cursor:pointer;
+  font-family:inherit;font-size:var(--nw-fs-2xs);line-height:20px;cursor:pointer;
+  white-space:nowrap;
   transition:background var(--nw-dur) ease,border-color var(--nw-dur) ease,color var(--nw-dur) ease;
 }
 .nw-advice-chip:hover:not(:disabled){border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);}
@@ -370,17 +375,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-advice-notebar{display:flex;align-items:center;gap:var(--nw-sp-0);margin-top:var(--nw-sp-0);}
 .nw-advice-notehint{font-size:var(--nw-fs-tiny);color:var(--nw-fg-soft);opacity:.85;}
 /* R85：粘贴其他 AI 建议的入口。做成文字按钮而不是第二个输入框，平时收起来，
-   不跟「补充要求」抢视线。 */
+   不跟「补充要求」抢视线。
+   R62：虚线胶囊改成一行静字。虚线在全球范围内都是「拖到这里」的意思，而这里
+   只是打开一块粘贴区；放在输入框右下角时，它还像是这个框自己的角标。 */
 .nw-advice-paste-toggle{
-  border:1px dashed color-mix(in srgb,var(--nw-brand) 32%,var(--nw-line));
-  background:none;padding:2px 9px;border-radius:999px;cursor:pointer;
-  color:var(--nw-brand);font:inherit;font-size:var(--nw-fs-tiny);
+  border:0;background:none;padding:1px 0;margin:0;cursor:pointer;
+  color:var(--nw-fg-soft);font:inherit;font-size:var(--nw-fs-tiny);
+  line-height:1.6;border-radius:0;
+  transition:color var(--nw-dur) ease;
 }
-.nw-advice-paste-toggle:hover{
-  color:var(--nw-brand-strong,var(--nw-brand));
-  background:color-mix(in srgb,var(--nw-brand) 7%,transparent);
+.nw-advice-paste-toggle:hover{color:var(--nw-fg);}
+.nw-advice-paste-toggle:focus-visible{
+  outline:var(--nw-focus);outline-offset:2px;border-radius:2px;color:var(--nw-fg);
 }
-.nw-advice-paste-toggle:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;border-radius:2px;}
 /* R85/R87/R88：粘贴面板是一张独立的导入卡：标题 + 格式说明 + 一个复制入口 +
    输入框。等宽格式块限高，面板整体限高，避免把下面的建议卡片挤没。 */
 .nw-advice-paste{
@@ -465,10 +472,28 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   flex:1 1 100%;font-size:10.5px;line-height:1.5;color:var(--nw-fg-soft);opacity:.75;
 }
 .nw-suggest-empty{
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--nw-sp-2);
-  flex:1 1 auto;padding:24px 18px;text-align:center;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  flex:1 1 auto;padding:32px 22px;text-align:center;
   color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7;
 }
+/* The plate gives the empty state a centre of gravity; without it the icon and
+   the button floated in the middle of a mostly blank column. */
+.nw-suggest-empty-glyph{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:44px;height:44px;border-radius:50%;
+  background:color-mix(in srgb, var(--nw-brand) 8%, transparent);
+  color:color-mix(in srgb, var(--nw-brand) 78%, var(--nw-fg));
+  margin-bottom:2px;
+}
+.nw-suggest-empty-title{
+  font-size:14px;font-weight:600;color:var(--nw-fg);letter-spacing:.01em;
+}
+.nw-suggest-empty-hint{
+  max-width:24em;font-size:var(--nw-fs-2xs);line-height:1.7;
+  color:color-mix(in srgb, var(--nw-fg) 62%, var(--nw-panel));
+}
+.nw-suggest-empty > .nw-inline,
+.nw-suggest-empty > button{margin-top:4px;}
 .nw-suggest-foot{
   flex:0 0 auto;display:flex;align-items:center;gap:var(--nw-sp-1);flex-wrap:wrap;
   padding:9px 12px;border-top:1px solid var(--dsw-alias-border-l1);
@@ -734,20 +759,30 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-shelfrestore{
   position:absolute;z-index:var(--nw-z-float);left:0;top:50%;transform:translateY(-50%);
   display:inline-flex;flex-direction:column;align-items:center;gap:var(--nw-sp-1);
-  padding:10px 6px;border-radius:0 10px 10px 0;
-  border:1px solid var(--dsw-alias-border-l1);border-left:none;
-  background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base));
-  color:var(--dsw-alias-label-secondary);
-  cursor:pointer;opacity:.5;font-size:12px;line-height:1;
-  transition:opacity var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             color var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease),
-             padding var(--nw-dur,var(--nw-dur)) var(--nw-ease,ease);
+  padding:9px 5px;border-radius:0 var(--nw-r-chip) var(--nw-r-chip) 0;
+  border:1px solid var(--nw-line);border-left:none;
+  /* R62: host aliases (bg-overlay / label-secondary) only resolve inside the
+     host shell, so on the plugin's own palette this handle was a white tab with
+     grey text lying on the paper's edge. It now speaks the same language as the
+     paper: panel colour, hairline, quiet ink. */
+  background:var(--nw-panel);
+  color:var(--nw-fg-soft);
+  cursor:pointer;opacity:.66;font-size:var(--nw-fs-tiny);line-height:1;
+  box-shadow:var(--nw-shadow-1);
+  transition:opacity var(--nw-dur) var(--nw-ease,ease),
+             color var(--nw-dur) var(--nw-ease,ease),
+             padding var(--nw-dur) var(--nw-ease,ease);
 }
 .nw-shelfrestore:hover,.nw-shelfrestore:focus-visible{
-  opacity:1;color:var(--dsw-alias-label-primary);padding-left:var(--nw-sp-2);
+  opacity:1;color:var(--nw-fg);padding-left:var(--nw-sp-2);
 }
-.nw-shelfrestore-txt{writing-mode:vertical-rl;letter-spacing:.2em;max-height:72px;overflow:hidden;}
+.nw-shelfrestore-txt{writing-mode:vertical-rl;letter-spacing:.14em;max-height:72px;overflow:hidden;}
 .nw-shelfrestore-ico{display:inline-flex;flex:0 0 auto;}
+/* Phone width already has a 目录 key in the bottom bar; this tab would be a
+   second door to the same room, standing on the paper. */
+@container nw (max-width: 720px){
+  .nw-shelfrestore{display:none;}
+}
 /* ---- 浮动坞（R61）--------------------------------------------------------
    R57 把它摊成五枚常驻单字，R58 给它一块玻璃板，R59 才发现「点了没反应」
    的病灶根本不在按钮上——是坞自己的 padding 在子元素之间留了一圈可命中的
@@ -854,10 +889,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
    四字行 8.21em、三字行 7.21em、两字行 6.21em（14px 字号下量出来的），各加 0.5em
    余量就成了下面几个数。上一版顶层给到 10.4em 而那一行只有四字，左边空出一大块。
    R118：AI 校对并入 AI建议，菜单从五行变四行，「AI建议」是三字行，阶梯整体收紧。 */
-.nw-dock-menu .nw-dock-btn:nth-child(1){--nw-dock-w:8.7em;--nw-dock-h:46px;}
-.nw-dock-menu .nw-dock-btn:nth-child(2){--nw-dock-w:8em;--nw-dock-h:44px;}
-.nw-dock-menu .nw-dock-btn:nth-child(3){--nw-dock-w:7.7em;--nw-dock-h:42px;}
-.nw-dock-menu .nw-dock-btn:nth-child(4){--nw-dock-w:6.7em;--nw-dock-h:40px;}
+/* R62（本轮）：阶梯撤掉。R67 给四行各配了一级宽度（8.7 / 8 / 7.7 / 6.7em），
+   结果每行的左缘都多出一段与字无关的空白，四个按钮看着像一块歪掉的积木；
+   R66 当时用户说的是「每个按钮只长得像它自己的字，右缘对齐圆钮」。现在宽度
+   回到内容本身，高度统一 40px，右缘仍然齐着圆钮，左缘随字走——长短不一，
+   但每一级的差别都是字给的，不是尺子给的。 */
+.nw-dock-menu .nw-dock-btn{--nw-dock-h:40px;}
 .nw-dock-btn::before{
   content:'';position:absolute;inset:4px 0;z-index:-1;
   border-radius:calc(var(--nw-r-control) + 2px);
@@ -927,7 +964,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-dock-fab{
   position:relative;isolation:isolate;
   display:flex;align-items:center;justify-content:center;
-  width:52px;height:52px;padding:0;flex:0 0 auto;
+  /* 52px 实心品牌圆压在纸角，是屏幕上第二重的物体（仅次于标题），而它只是
+     一个工具栏的把手。46px 仍然好点，但不再抢正文。 */
+  width:46px;height:46px;padding:0;flex:0 0 auto;
   border-radius:0;border:0;background:transparent;
   color:var(--nw-on-brand,#fff);
   cursor:pointer;
@@ -938,9 +977,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   pointer-events:none;
   background:var(--nw-brand);
   box-shadow:
-    0 8px 20px -8px color-mix(in srgb, var(--nw-brand) 60%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--nw-fg) 16%, transparent);
-  opacity:.9;
+    0 6px 16px -8px color-mix(in srgb, var(--nw-brand) 52%, transparent),
+    0 1px 4px -1px color-mix(in srgb, var(--nw-fg) 14%, transparent);
+  opacity:.86;
   transition:opacity .2s var(--nw-ease, ease),
     box-shadow .2s var(--nw-ease, ease),
     filter .2s var(--nw-ease, ease);
@@ -952,9 +991,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 .nw-dock-fab:focus-visible{outline:none;}
 .nw-dock-fab:focus-visible::before{
   box-shadow:
-    0 8px 20px -8px color-mix(in srgb, var(--nw-brand) 60%, transparent),
-    0 2px 6px -1px color-mix(in srgb, var(--nw-fg) 16%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--nw-brand) 40%, transparent);
+    0 6px 16px -8px color-mix(in srgb, var(--nw-brand) 52%, transparent),
+    0 1px 4px -1px color-mix(in srgb, var(--nw-fg) 14%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--nw-brand) 38%, transparent);
 }
 .nw-dock-fab > *{pointer-events:none;}
 .nw-dock-fabicon{
@@ -1289,6 +1328,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     return { theme: mapped };
   }
 
+  /**
+   * 收件箱读失败时的中文说法。这里的失败来自宿主取信（IMAP / fetch），
+   * 和模型服务无关，所以不能直接套 NW.errText（那会把「连不上模型服务」
+   * 指到错的地方）；又不能把 err.message 原样糊上去——浏览器给的是
+   * "Failed to fetch"，Node 给的是 "ECONNREFUSED 127.0.0.1:993"。
+   */
+  function inboxErrorText(err) {
+    const raw = err && err.message ? String(err.message) : '';
+    const low = raw.trim().toLowerCase();
+    if (!low) return '收件箱暂时读不出来，稍后再试一次。';
+    if (/failed to fetch|networkerror|network error|load failed|econnrefused|enotfound|econnreset|etimedout|timed? ?out|socket/.test(low)) {
+      return '连不上邮件服务器：检查设置里的服务器地址、端口和网络。';
+    }
+    if (/auth|401|403|login|password|credential|invalid user|授权/.test(low)) {
+      return '邮箱登录被拒：检查账号和授权码是否还有效。';
+    }
+    return '收件箱读取失败，稍后再试一次。';
+  }
+
   NW.App = function App() {
     const [ready, setReady] = useState(false);
     const [bootError, setBootError] = useState('');
@@ -1300,6 +1358,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // instead of one per chapter.
     const [marks, setMarks] = useState([]);
     const [settings, setSettings] = useState(() => NW.db.DEFAULT_SETTINGS || {});
+    // F8：applySettings 失败回滚要拿到「这次保存前」的值，并判断某个键之后
+    // 有没有被更新的保存接管——用镜像 ref（同步读最新值）+ 每键递增序号。
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    const settingsSeqRef = useRef({});
     const [activeNovelId, setActiveNovelId] = useState(null);
     const [activeChapterId, setActiveChapterId] = useState(null);
     const [chapter, setChapter] = useState(null);
@@ -1354,6 +1417,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const modelPickerRef = useRef(null);
     const [toasts, setToasts] = useState([]);
     const [locked, setLocked] = useState(false);
+    // F1：锁屏必须知道「到底有没有设置过密码」。无密码时进入的是设置密码
+    // 的引导态，可以返回书房；只有真正有 verifier 时才显示密码解锁表单。
+    const [lockHasPassword, setLockHasPassword] = useState(true);
     // R238: sealing a library takes I/O (flush + snapshot + encryptAll). The
     // lock screen used to wait for that whole chain, so on wake the writer saw
     // the manuscript for a second or two before it appeared. A curtain paints
@@ -1498,6 +1564,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     /** R81: last mirrored note/submission signatures (they are snapshot-only). */
     const mirrorMetaRef = useRef({ note: '', submission: '' });
     /**
+     * R241: 任何一次写库都要能叫醒自动保存。
+     *
+     * 大纲和人物日志不在 `novels` / `chapters` 里，只靠那两份签名，它们改完目录里
+     * 还是旧的。这里让 `NW.db` 的通知把一次渲染叫起来；「到底要不要写盘」由下面
+     * 那个 effect 用 `NW.db.folderMetaRevision()` 做最终判断——版本历史、回收站
+     * 这类不在快照里的桶即使响了钟，也不会真去重写快照。
+     */
+    const [dbTick, setDbTick] = useState(0);
+    useEffect(() => {
+      if (!NW.db || typeof NW.db.subscribe !== 'function') return undefined;
+      return NW.db.subscribe(() => setDbTick((tick) => tick + 1));
+    }, []);
+    /**
      * R77 (B2): 跟随系统深浅色。`prefers-color-scheme` 是唯一可靠的信号；
      * 老浏览器没有 matchMedia 时永远算「亮」，行为退回手动主题。
      */
@@ -1531,6 +1610,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      * exactly where the writer left them when they close it.
      */
     const [readOpen, setReadOpen] = useState(false);
+    // R243：方案 A 的大纲工作台（目录树 + 大纲卡）。和阅读页一样是一层覆盖，
+    // 不改路由，关掉之后写作面原样还在。
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [outlineAt, setOutlineAt] = useState(null);
+    // R246 · C2：人物档案整屏页。和阅读页 / 大纲页一样是一层覆盖，不改路由。
+    const [charactersOpen, setCharactersOpen] = useState(false);
+    const [charactersAt, setCharactersAt] = useState(null);
     // R137：从目录点进来的那一章（「读这一章」）。null = 接着编辑器当前章。
     const [readAt, setReadAt] = useState(null);
     const [readPageAt, setReadPageAt] = useState(null);
@@ -1572,6 +1658,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R227: the chapter whose last write failed, so a chapter switch can stop
     // instead of replacing a buffer that never reached IndexedDB.
     const saveErrorRef = useRef(null);
+    // G5：每章一个递增的保存序号。每次保存（含 no-op）都推进它；保存完成
+    // 时只有仍是最新的那一次才允许把结果写回 App 状态，过期完成一律丢弃。
+    const saveSeqRef = useRef({});
     // R184: native document strip. `armed` stays true while the Electron window
     // is open; `revision` is the last poll result the client has applied.
     const moyuRef = useRef({ armed: false, revision: 0, chapterId: null, novelId: null });
@@ -1662,6 +1751,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (ev.defaultPrevented) return;
         if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
         if (document.querySelector('.nw-modal-mask')) return;
+        // 书架菜单/工具菜单开着时，Esc 先让给菜单自己的关闭监听：抽屉的
+        // window 捕获监听比菜单的 document 捕获监听先跑，这里不放手的话
+        // 菜单会被留在原地，只关了抽屉。
+        if (document.querySelector('.nw-shelf-menu, .nw-shelf-toolmenu')) return;
         const t = ev.target;
         if (t && typeof t.closest === 'function' && t.closest('.nw-shelf-menu,[role="menu"],input,textarea,[contenteditable="true"]')) {
           return;
@@ -1746,6 +1839,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // nothing unsaved in it.
     const saveStateRef = useRef('saved');
     saveStateRef.current = saveState;
+    // F3：编辑器自己报告的「有未保存输入」。状态栏的 saveState 在保存中会停在
+    // 'saving'，而用户在这期间敲的字只会体现在 Editor 的 onDirty(true) 上；
+    // 单独镜像一份，adoptRemoteChapter 在 await 之后用它判断缓冲区是否还干净。
+    const editorDirtyRef = useRef(false);
 
     // ------------------------------------------------------------- toasts ----
     /**
@@ -1960,6 +2057,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           } catch (err) {
             /* a missing settings row must never block the lock screen */
           }
+          setLockHasPassword(true);
           setLocked(true);
           setReady(true);
           return;
@@ -2186,7 +2284,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setInbox((prev) =>
           Object.assign({}, prev, {
             status: 'error',
-            error: err && err.message ? String(err.message) : '读取收件箱失败',
+            // R62: err.message here is a fetch/IMAP failure — "Failed to fetch"
+            // on a blocked host, "ECONNREFUSED" on a wrong port. Neither is a
+            // sentence, and NW.errText's model-service wording ("连不上模型服务")
+            // would point at the wrong thing. The mailbox gets its own words.
+            error: inboxErrorText(err),
             hint: '',
             at: Date.now(),
           }),
@@ -2442,6 +2544,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           marks: snapshot.marks || [],
           lore: snapshot.lore || [],
           revisions: snapshot.revisions || [],
+          // R241: 书籍大纲同理论证——它不属于任何一本书，漏了就是「目录里的备份
+          // 没有大纲」，换机器恢复时大纲整棵消失。
+          outlines: snapshot.outlines || [],
           encrypt: cfg.encrypt === true || settings.libraryEncrypt === true,
           // R78: undefined = 「整库重写」(first save of the session, encryption
           // toggled, or an old caller); an array = only these books changed.
@@ -2493,8 +2598,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       return (
         novelPart + '|' + chapterPart + '|' + submissionPart
         + '|' + String(settings.libraryEncrypt === true)
+        // R241: 大纲 / 人物日志（以及任何一次写库）都要能响钟，否则只改它们时
+        // 目录里永远是旧的那份。
+        + '|' + String(dbTick)
       );
-    }, [novels, chapters, submissions, settings.libraryEncrypt, library.dir, library.mirror]);
+    }, [novels, chapters, submissions, settings.libraryEncrypt, library.dir, library.mirror, dbTick]);
 
     useEffect(() => {
       if (!ready || locked || !autosaveSignature) return undefined;
@@ -2522,7 +2630,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           .map((row) => [row && row.id, row && (row.status || row.updatedAt || row.at)].join(':'))
           .join(',');
         const metaRef = mirrorMetaRef.current;
-        const metaChanged = metaRef.submission !== submissionSig;
+        // R241: 大纲 / 人物日志的写盘计数同理——它们变了就重写快照（`changed` 为
+        // 空数组时宿主只重写快照，不碰任何 .docx）。
+        const metaTick = NW.db && typeof NW.db.folderMetaRevision === 'function'
+          ? NW.db.folderMetaRevision()
+          : 0;
+        const metaChanged = metaRef.submission !== submissionSig || metaRef.metaTick !== metaTick;
         let changed = null;
         if (seen.size > 0 && !encryptChanged) {
           // R82: do not fall back to "rewrite every book" when the count changes.
@@ -2546,7 +2659,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             if (!ok) return;
             mirrorSeenRef.current = next;
             mirrorEncryptRef.current = encryptNow;
-            mirrorMetaRef.current = { submission: submissionSig };
+            mirrorMetaRef.current = { submission: submissionSig, metaTick: metaTick };
           });
         }
       }, 1200);
@@ -2693,6 +2806,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         const targetId = chapterId != null ? chapterId : current && current.id;
         if (targetId == null) return;
         const text = content == null ? '' : String(content);
+        // G5：先发本次保存的序号。后面所有「保存完成」的采纳（清错误、刷新
+        // 最后保存时间/字数、patchChapterInList、setChapter）都先验这张票；
+        // 较旧的保存在较新的保存发起之后才回来时，不能拿旧文本盖掉新状态。
+        const seqKey = String(targetId);
+        const seq = (saveSeqRef.current[seqKey] || 0) + 1;
+        saveSeqRef.current[seqKey] = seq;
+        const isLatestSave = () => saveSeqRef.current[seqKey] === seq;
         const known =
           current && String(current.id) === String(targetId)
             ? current
@@ -2718,6 +2838,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         dirtyDuringSaveRef.current = false;
         try {
           await NW.db.saveChapterContent(targetId, text);
+          // G5：过期完成直接丢弃——不 setChapter、不 patchChapterInList、
+          // 不刷新 savedAt/saveState，也不动 saveErrorRef。
+          if (!isLatestSave()) return;
           if (saveErrorRef.current && String(saveErrorRef.current.id) === String(targetId)) {
             saveErrorRef.current = null;
           }
@@ -2767,6 +2890,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             );
           }
         } catch (err) {
+          // G5：过期失败的完成同样不能覆盖更新的保存状态（错误标记、状态栏、
+          // toast 都只属于最新那次）；但仍把失败回给调用方，让 Editor 的保存
+          // 队列知道这一趟没写成。
+          if (!isLatestSave()) throw err;
           saveErrorRef.current = { id: targetId, err: err };
           if (aliveRef.current) {
             setSaveState('error');
@@ -2795,10 +2922,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // fast 首页 → 继续写 reopened the chapter before the unmount write landed
       // and the final sentence was missing until something forced a repaint.
       const pending = pendingSaveRef.current;
+      // R247: api.flush() now resolves to true/false (G6). A bare `false` must
+      // count as a failed write even when saveErrorRef was never set.
+      let ok = true;
       try {
-        if (api && typeof api.flush === 'function') await api.flush();
+        if (api && typeof api.flush === 'function') {
+          const flushed = await api.flush();
+          if (flushed === false) ok = false;
+        }
       } catch (err) {
-        /* saveChapter already surfaced the error */
+        ok = false;
       }
       if (pending) {
         try {
@@ -2811,8 +2944,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // replace the buffer (chapter switch / new chapter / delete).
       const failed = saveErrorRef.current;
       const active = chapterRef.current;
-      if (!failed || !active) return true;
-      return String(failed.id) !== String(active.id);
+      if (!failed || !active) return ok;
+      return ok && String(failed.id) !== String(active.id);
     }, []);
 
     // R184: apply a committed draft from the native document strip. The window
@@ -3271,12 +3404,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // -------------------------------------------------- chapter selection ----
     const selectChapter = useCallback(
       async (id) => {
-        if (id == null) return;
+        // R247: callers (人物页 jumpChapter) rely on true/false to know whether
+        // the switch really happened and only close their overlay on success.
+        if (id == null) return false;
         if (activeChapterId != null && String(id) === String(activeChapterId)) {
           // B38: 点的是当前章。以前这里直接 return，于是从首页目录点回来时
           // 页面停在首页 —— 内容早就在，用户却以为按钮坏了。同章也回到写作面。
           if (view !== 'write') setView('write');
-          return;
+          return true;
         }
         // R82: two opens can be in flight (shelf search calls "select novel" and
         // "select chapter" back to back). The later request wins; an earlier one
@@ -3291,15 +3426,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           if (aliveRef.current) {
             pushToast('正文还没有保存成功，已留在当前章。请检查存储空间后重试。', 'error');
           }
-          return;
+          return false;
         }
         await snapshotVersion();
         try {
           const record = await NW.db.getChapter(id);
-          if (!aliveRef.current || chapterOpenSeqRef.current !== seq) return;
+          if (!aliveRef.current || chapterOpenSeqRef.current !== seq) return false;
           if (!record) {
             pushToast('章节不存在或已被删除', 'error');
-            return;
+            return false;
           }
           setActiveChapterId(record.id);
           setActiveNovelId(record.novelId == null ? null : record.novelId);
@@ -3308,8 +3443,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           setSelection(null);
           // Opening a chapter is the "continue writing" gesture: leave home.
           setView('write');
+          return true;
         } catch (err) {
           pushToast(errText(err, '打开章节失败'), 'error');
+          return false;
         }
       },
       [activeChapterId, flushEditor, snapshotVersion, pushToast, view],
@@ -3345,12 +3482,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     // 全书替换会写到别的章；只有「正好是打开着的这一章」需要把纸面同步成新
     // 文本，否则编辑器下一次自动保存会用旧缓冲把它盖回去。
-    const bookChapterRewritten = useCallback((chapterId, text) => {
+    const bookChapterRewritten = useCallback(async (chapterId, text) => {
       const current = chapterRef.current;
       if (!current || current.id == null || String(current.id) !== String(chapterId)) return;
       const api = editorRef.current;
-      if (api && typeof api.setContent === 'function') api.setContent(String(text == null ? '' : text));
-    }, []);
+      if (api && typeof api.setContent === 'function') {
+        // R247: the rewrite is already in the DB; if syncing the live editor fails
+        // say so instead of leaving the old buffer to be autosaved back.
+        const applied = await api.setContent(String(text == null ? '' : text));
+        if (applied === false) pushToast('全书替换已写入，但当前编辑器没能同步保存，请刷新后重试', 'error');
+      }
+    }, [pushToast]);
 
     // R103: "继续写" flips the pane back while the editor is still mounting.
     // Ask it to reveal the caret across the next frames — it focuses the
@@ -3591,6 +3733,25 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     const closeFolio = useCallback(() => setFolioOpen(false), []);
 
+    // R241 · F2：AI 打分。面板本身在 `NW.FolioScorePanel` 里；这里只管
+    // 「点版本行的『AI 打分』→ 打开预览并展开面板」。
+    const [folioScoreOpen, setFolioScoreOpen] = useState(false);
+    const openFolioScore = useCallback(
+      async (row) => {
+        if (!row || row.id == null) return;
+        try {
+          const full = await NW.db.getVersion(row.id);
+          if (!full) throw new Error('这一版已经不存在');
+          setFolioPreview(Object.assign({}, row, full));
+          setFolioOpen(false);
+          setFolioScoreOpen(true);
+        } catch (err) {
+          pushToast(errText(err, '读取完稿失败'), 'error');
+        }
+      },
+      [pushToast],
+    );
+
     /** Read one archived version in place. The body is decrypted only now. */
     const openFolioPreview = useCallback(
       async (row) => {
@@ -3635,21 +3796,37 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const restoreFolioVersion = useCallback(
       async (row) => {
         const current = chapterRef.current;
-        if (!current || current.id == null || !row || row.id == null) return;
+        const chapterId = current && current.id;
+        if (chapterId == null || !row || row.id == null) return;
+        // G3：发起时捕获章节 id，每个 await 之后都确认还停在同一章。以前只看
+        // 开头那一眼：确认框/快照/读版本期间切了章，旧完稿会被 setContent
+        // 灌进新章并被自动保存覆盖掉。
+        const stillSameChapter = () => {
+          const live = chapterRef.current;
+          return !!(live && live.id != null && String(live.id) === String(chapterId));
+        };
         try {
           const ok = await NW.ui.confirm(
             '编辑器里的当前正文会先自动留作历史版本，再把「' + (row.label || '这一稿') + '」放回正文。',
             { title: '恢复这版完稿？', okText: '恢复' },
           );
-          if (!ok) return;
+          if (!ok || !stillSameChapter()) return;
           await snapshotVersion(true);
+          if (!stillSameChapter()) return;
           // The drawer only holds metadata (`content: ''`), so always ask the
           // store for the sealed body instead of trusting the row's shape.
           const full = await NW.db.getVersion(row.id);
+          if (!stillSameChapter()) return;
           if (!full || typeof full.content !== 'string') throw new Error('这一版已经不存在');
           const api = editorRef.current;
           if (!api || typeof api.setContent !== 'function') throw new Error('编辑器还没有准备好');
-          api.setContent(full.content);
+          // R247: wait for the save and never claim success when the write failed.
+          const applied = await api.setContent(full.content);
+          if (!stillSameChapter()) return;
+          if (applied === false) {
+            pushToast('这一稿已放进编辑器，但没能保存成功，请重试', 'error');
+            return;
+          }
           setFolioPreview(null);
           setProofPair(null);
           setFolioOpen(false);
@@ -3911,6 +4088,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const adoptRemoteChapter = useCallback(async (books) => {
       const current = chapterRef.current;
       if (!current || current.id == null) return false;
+      const targetId = current.id;
       if (!Array.isArray(books) || !books.length) return false;
       const mine = books.find(
         (book) => book && book.id != null && String(book.id) === String(current.novelId),
@@ -3918,24 +4096,40 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // A deleted book is the shelf's business, not the editor's.
       if (!mine || mine.deleted === true) return false;
       if (saveStateRef.current === 'dirty' || saveStateRef.current === 'saving') return false;
+      if (editorDirtyRef.current) return false;
+      // F3：记下 await 之前编辑器里的实时文本。getChapter 期间用户只要敲了字，
+      // 返回后读到的实时文本就会和这里不同（或 onDirty 已经把它标脏）。
+      const readLive = () => {
+        try {
+          const api = editorRef.current;
+          return api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
+        } catch (err) {
+          return '';
+        }
+      };
+      const beforeText = readLive();
       let record = null;
       try {
-        record = await NW.db.getChapter(current.id);
+        record = await NW.db.getChapter(targetId);
       } catch (err) {
         return false;
       }
       if (!record || record.id == null) return false;
-      const next = typeof record.content === 'string' ? record.content : '';
-      const api = editorRef.current;
-      let shown = '';
-      try {
-        shown = api && typeof api.getContent === 'function' ? String(api.getContent() || '') : '';
-      } catch (err) {
-        shown = '';
-      }
-      if (!shown) shown = String(current.content || '');
-      if (next === shown) return false;
+      // F3：getChapter 是 await——期间可能切了章、又开始了新一次保存、或者
+      // 用户只是敲了一两个字。返回后必须重新核对：还活着、仍是发起时那一章、
+      // 状态栏与 Editor 脏标记都干净、实时文本自 await 前起没有变过。任何
+      // 一项不一致都放弃这次 adopt，保留用户输入，不把旧快照灌进编辑器。
       if (!aliveRef.current) return false;
+      const live = chapterRef.current;
+      if (!live || live.id == null || String(live.id) !== String(targetId)) return false;
+      if (saveStateRef.current !== 'saved' || editorDirtyRef.current) return false;
+      const afterText = readLive();
+      if (afterText !== beforeText) return false;
+      const next = typeof record.content === 'string' ? record.content : '';
+      let shown = afterText;
+      if (!shown) shown = String(live.content || '');
+      if (next === shown) return false;
+      if (String(record.id) !== String(targetId)) return false;
       setChapter(record);
       return true;
     }, []);
@@ -4341,28 +4535,63 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // --------------------------------------------------------- settings -----
     const applySettings = useCallback(
       async (patch) => {
+        const asked = patch || {};
+        const keys = Object.keys(asked);
+        // F8：乐观更新之前先记下每个键的原值，并给每个键发一个递增序号。
+        // 失败时只回滚「本次写入、且之后没有被更新的保存接管」的键，避免
+        // 并发保存（例如主题轮换与字号滑块）互相把对方的修改回滚掉。
+        const before = {};
+        const tokens = {};
+        const prevSettings = settingsRef.current || {};
+        keys.forEach((key) => {
+          before[key] = {
+            has: Object.prototype.hasOwnProperty.call(prevSettings, key),
+            value: prevSettings[key],
+          };
+          const seq = (settingsSeqRef.current[key] || 0) + 1;
+          settingsSeqRef.current[key] = seq;
+          tokens[key] = seq;
+        });
+        const optimistic = Object.assign({}, prevSettings, asked);
+        settingsRef.current = optimistic;
+        setSettings(optimistic);
         try {
-          const asked = patch || {};
-          setSettings((prev) => Object.assign({}, prev, asked));
           const saved = await NW.db.saveSettings(asked);
           // R228: merge back only the keys this call owns. The old code replaced
           // the whole settings object with the server snapshot, so two overlapping
           // writes (e.g. a half-hour theme rotation and a font-size slider) could
           // let the slower answer rewind the other one.
           if (aliveRef.current && saved) {
-            setSettings((prev) => {
-              const next = Object.assign({}, prev);
-              Object.keys(asked).forEach((key) => {
-                if (Object.prototype.hasOwnProperty.call(saved, key)) next[key] = saved[key];
-              });
-              return next;
+            const next = Object.assign({}, settingsRef.current || optimistic);
+            Object.keys(asked).forEach((key) => {
+              // 这个键已被更晚的保存接管：旧响应不能把它倒回去。
+              if (settingsSeqRef.current[key] !== tokens[key]) return;
+              if (Object.prototype.hasOwnProperty.call(saved, key)) next[key] = saved[key];
             });
+            settingsRef.current = next;
+            setSettings(next);
           }
           // R80: keep the host copy current; a host reinstall replaces the WebView
           // profile, not DSH_HOME, so this is the copy that brings settings back.
           pushSettingsSoon();
         } catch (err) {
-          pushToast(errText(err, '保存设置失败'), 'error');
+          // F8：保存失败不能只 toast——乐观更新要按 asked 回滚到保存前的值。
+          // 序号已被更新保存接管的键不动，交给那一次保存自己收尾。
+          if (aliveRef.current) {
+            const cur = settingsRef.current || optimistic;
+            let next = cur;
+            keys.forEach((key) => {
+              if (settingsSeqRef.current[key] !== tokens[key]) return;
+              if (next === cur) next = Object.assign({}, cur);
+              if (before[key].has) next[key] = before[key].value;
+              else delete next[key];
+            });
+            if (next !== cur) {
+              settingsRef.current = next;
+              setSettings(next);
+            }
+            pushToast(errText(err, '保存设置失败'), 'error');
+          }
         }
       },
       [pushToast],
@@ -4370,6 +4599,22 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
 
     // ----------------------------------------------------------- locking ----
     const doLock = useCallback(async () => {
+      // F1：先确认是否真的设置过密码，再决定要不要布防看门狗、进入哪一种
+      // 锁定态。没有任何 verifier 时 Lock 的 unlock 恒为 false、onClose 又是
+      // null，一旦被看门狗 setLocked(true) 就是永久锁死只能刷新。密码探测
+      // 本身只是本地读取，所以放在 flush/snapshot 这些可挂起的 I/O 之前。
+      let hasPassword = false;
+      try {
+        hasPassword = !!(NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword()));
+      } catch (err) {
+        hasPassword = false;
+      }
+      if (!hasPassword) {
+        setLockHasPassword(false);
+        setDialog({ kind: 'lockSetup' });
+        return;
+      }
+      setLockHasPassword(true);
       // Order matters: flush (writes plaintext), snapshot (needs plaintext),
       // encrypt every stored body while the key is still in hand, THEN drop the
       // key. Calling lock() first would leave plaintext on disk for good.
@@ -4388,6 +4633,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         if (done) return;
         done = true;
         clearTimeout(bail);
+        // 走到这里时上面的 hasPassword 必为真；这里再守一道，任何调用方都
+        // 不该在无密码时落进只认密码的 Lock（无密码时改为设置密码对话框）。
+        if (!hasPassword) {
+          setDialog({ kind: 'lockSetup' });
+          return;
+        }
         try {
           if (NW.crypto && NW.crypto.lock) NW.crypto.lock();
         } catch (err) {
@@ -4428,12 +4679,6 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       try {
         await flushEditor();
         await snapshotVersion();
-        const hasPassword = !!(NW.crypto && NW.crypto.hasPassword && (await NW.crypto.hasPassword()));
-        if (!hasPassword) {
-          clearTimeout(bail);
-          setDialog({ kind: 'lockSetup' });
-          return;
-        }
         let sealed = 0;
         let sealFailed = 0;
         if (settings.encryption && NW.crypto.isUnlocked && NW.crypto.isUnlocked()) {
@@ -4490,6 +4735,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         setChapters((list) => list.map((row) => (row ? Object.assign({}, row, { content: '' }) : row)));
         setChapter(null);
         NW.crypto.lock();
+        setLockHasPassword(true);
         setLocked(true);
         setDialog(null);
         return sealed;
@@ -4559,6 +4805,32 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       },
       [loadAll, pickInitial, pushToast],
     );
+
+    // F1：无密码时的锁屏引导态用到的出口。doLock 正常情况下已经在前面
+    // 分流到「设置密码」对话框，这里兜底：返回书房（重新载入正文），或者
+    // 先离开引导态再打开设置密码对话框。
+    const leavePasswordlessLock = useCallback(async () => {
+      setLockHasPassword(true);
+      try {
+        const data = await loadAll();
+        if (data) {
+          const initial = pickInitial(data);
+          setActiveNovelId(initial.novelId == null ? null : initial.novelId);
+          setActiveChapterId(initial.chapter ? initial.chapter.id : null);
+          setChapter(initial.chapter || null);
+          setSaveState('saved');
+        }
+      } catch (err) {
+        pushToast(errText(err, '重新载入失败'), 'error');
+      }
+      setLocked(false);
+      setImmersive(false);
+    }, [loadAll, pickInitial, pushToast]);
+
+    const setupPasswordFromLock = useCallback(async () => {
+      await leavePasswordlessLock();
+      setDialog({ kind: 'lockSetup' });
+    }, [leavePasswordlessLock]);
 
     // R206: the idle scheduler reads settings through a ref and the lock routine
     // through another one, so the timer is built once per unlocked session. The
@@ -4741,7 +5013,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // Immersive has no visible chrome by design, so the way out is announced
       // once through the existing toast channel instead of a permanent bar.
       // R43 ②: name the new chord too — Esc was the only way out before.
-      pushToast('已进入沉浸模式 · Esc 或 Ctrl+Shift+F 退出', 'info');
+      pushToast('已进入沉浸模式 · Esc 或 Ctrl+Shift+M 退出', 'info');
     }, [applySettings, enterFullscreen, pushToast, settings.typewriter]);
 
     const exitImmersive = useCallback(() => {
@@ -4768,6 +5040,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      */
     const openRead = useCallback((startId, startPage) => {
       setDockOpen(false);
+      // 大纲页和阅读页互斥：两套整屏覆盖叠在一起，Esc 归属和滚动都会被抢。
+      setOutlineOpen(false);
+      setOutlineAt(null);
+      setCharactersOpen(false);
+      setCharactersAt(null);
       // R174：先把宿主顶上那一条量下来写进 CSS 变量——此刻 root 还在正常
       // 布局里，rect.top 就是宿主给面板留的位置；等类加上再量就只剩 0 了。
       const rootEl = rootRef.current;
@@ -4799,6 +5076,120 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         readImmersiveRef.current = false;
         setImmersive(false);
       }
+    }, []);
+
+    /**
+     * R243：开大纲工作台（方案 A）。
+     *
+     * `novelId` 缺省 = 当前打开的书；`chapterId` 缺省 = 不定位，给了就把那一条
+     * 大纲选中、祖先全展开——「从正文进大纲」要落在正在写的这一章上，否则
+     * 「大纲」和「正文」还是两套互不相干的目录。
+     *
+     * 和开卷一样先量宿主顶上那一条再挂类：`.nw-root` 平时是宿主塞给它的那一列，
+     * 直接 fixed inset:0 会钻到宿主菜单栏底下。
+     */
+    const openOutline = useCallback((novelId, chapterId) => {
+      setDockOpen(false);
+      setOutlineOpen(false); // 先落一次，避免同一帧里带着旧 key 重挂
+      setCharactersOpen(false);
+      setCharactersAt(null);
+      const rootEl = rootRef.current;
+      if (rootEl) {
+        try {
+          rootEl.style.setProperty('--nw-chrome-top', hostChromeTop(rootEl) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      }
+      const target = novelId == null ? activeNovelId : novelId;
+      // 大纲是「一本书的」，书都没有就没有可画的树；比起开一张空页面，
+      // 直接说清楚缺什么。
+      if (target == null) {
+        pushToast('先打开一本书，再看它的大纲', 'warn');
+        return;
+      }
+      setOutlineAt({
+        novelId: String(target),
+        chapterId: chapterId == null ? null : String(chapterId),
+      });
+      setOutlineOpen(true);
+    }, [activeNovelId, pushToast]);
+
+    const closeOutline = useCallback(() => {
+      setOutlineOpen(false);
+      setOutlineAt(null);
+    }, []);
+
+    /**
+     * R246 · C2：开人物档案整屏页。
+     *
+     * `chapterId` 是从某一章的编辑页进来时带的那一章：列表可以筛「本章出场」，
+     * 新日志默认记在这一章上。和别的整屏层互斥，理由同 openRead。
+     */
+    const openCharacters = useCallback((novelId, chapterId, novelTitle) => {
+      setDockOpen(false);
+      const target = novelId == null ? activeNovelId : novelId;
+      if (target == null) {
+        pushToast('先打开一本书，再看它的人物', 'warn');
+        return;
+      }
+      setReadOpen(false);
+      setReadAt(null);
+      setReadPageAt(null);
+      setOutlineOpen(false);
+      setOutlineAt(null);
+      // 和开大纲一样：挂 fixed 之前先量宿主顶上那一条，否则会钻到菜单栏底下。
+      const rootEl = rootRef.current;
+      if (rootEl) {
+        try {
+          rootEl.style.setProperty('--nw-chrome-top', hostChromeTop(rootEl) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      }
+      setCharactersAt({
+        novelId: String(target),
+        chapterId: chapterId == null ? null : String(chapterId),
+        title: novelTitle == null ? '' : String(novelTitle),
+      });
+      setCharactersOpen(true);
+    }, [activeNovelId, pushToast]);
+
+    const closeCharacters = useCallback(() => {
+      setCharactersOpen(false);
+      setCharactersAt(null);
+    }, []);
+
+    /**
+     * R243：把「宿主顶上那一条」常驻写进 `--nw-chrome-top`。
+     *
+     * 以前只有开卷那一刻量一次，于是任何别的整屏层（并排校样）都拿不到这个值，
+     * 只能写 inset:0，结果盖住宿主的顶栏。这里在挂载、窗口尺寸变化、以及宿主
+     * 外壳晚一帧落位之后各量一次；root 自己已经是 fixed（正在读 / 正在看大纲）
+     * 时不回写——那一刻 rect.top 就是变量本身，再量会把旧值锁死。
+     */
+    useEffect(() => {
+      const apply = () => {
+        const el = rootRef.current;
+        if (!el) return;
+        try {
+          if (getComputedStyle(el).position === 'fixed') return;
+        } catch (err) {
+          /* 读不到样式就照常量，反正 hostChromeTop 自己会兜底 */
+        }
+        try {
+          el.style.setProperty('--nw-chrome-top', hostChromeTop(el) + 'px');
+        } catch (err) {
+          /* 量不到就不设，CSS 回落 0 */
+        }
+      };
+      apply();
+      const timer = window.setTimeout(apply, 400);
+      window.addEventListener('resize', apply);
+      return () => {
+        window.removeEventListener('resize', apply);
+        window.clearTimeout(timer);
+      };
     }, []);
 
     // Escape leaves immersive mode (and the browser's own fullscreen Esc works
@@ -4873,14 +5264,18 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     //
     // Two spellings on purpose. F11 is what every fullscreen thing uses, but a
     // browser owns that key and never lets a page cancel it, so it only works
-    // when the host swallows the press first; Ctrl/Cmd+Shift+F sits next to the
+    // when the host swallows the press first; Ctrl/Cmd+Shift+M sits next to the
     // existing Ctrl+Shift+L (lock) and Ctrl+\ (shelf) and is the one that is
-    // guaranteed to arrive. Leaving is never blocked on a chapter being open —
-    // otherwise a closed chapter would strand the user in a chrome-less room.
+    // guaranteed to arrive. G7：这里以前是 Ctrl/Cmd+Shift+F，但那是编辑器
+    // 「全书搜索」的快捷键（60-editor 的 onKeyDown）；window 捕获阶段先
+    // preventDefault+stopPropagation 会把它整个吞掉，所以沉浸模式改用 M，
+    // 把 Ctrl/Cmd+Shift+F 完整留给全书搜索。Leaving is never blocked on a
+    // chapter being open — otherwise a closed chapter would strand the user in
+    // a chrome-less room.
     useEffect(() => {
       const onKey = (ev) => {
         const chord = (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey
-          && String(ev.key || '').toLowerCase() === 'f';
+          && String(ev.key || '').toLowerCase() === 'm';
         const plain = ev.key === 'F11' && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
         if (!chord && !plain) return;
         // P2-9: 先判断能不能进 / 退，再吞键。以前先 preventDefault 再在锁屏或
@@ -5027,7 +5422,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           // R99: the autosave debounce means the chapter row can lag the buffer
           // by a second; exporting without this produced files missing the last
           // sentence the author typed.
-          await flushEditor();
+          // F7：flushEditor 返回 false 表示当前章的保存失败，库里还是旧内容；
+          // 这时必须中止导出并说明原因，不能继续导出旧文再提示「导出完成」。
+          const flushed = await flushEditor();
+          if (!flushed) {
+            pushToast('正文还没有保存成功，已停止导出，请稍后重试', 'error');
+            return;
+          }
           // A2: 章节目标可能来自另一本书，而导出对话框只回传 {kind,id,title}。
           // 用它自己的行把 novelId 纠正回来，否则会拿当前书去查、查不到就报
           // 「找不到要导出的章节」。
@@ -5103,7 +5504,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // chapter here, and that is where the wait actually is.
         reportProgress('正在读取 0 / ' + books.length + ' 部', 0, books.length);
         try {
-          await flushEditor();
+          // F7：同上，当前章没保存成功时不能拿旧文导出全部作品。
+          const flushed = await flushEditor();
+          if (!flushed) {
+            pushToast('正文还没有保存成功，已停止导出，请稍后重试', 'error');
+            return;
+          }
           const payloads = [];
           for (const novel of books) {
             const rows = await NW.db.listChaptersForOutput(novel.id);
@@ -5558,9 +5964,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           'data-theme': lockNight ? 'night' : themeSettings.theme || 'claude',
         },
         h(NW.dialogs.Lock, {
-          hasPassword: true,
+          // F1：无密码时 Lock 显示「设置密码/返回书房」的引导态，而不是
+          // 一个永远解不开的密码表单。
+          hasPassword: lockHasPassword !== false,
+          onLockSetup: lockHasPassword === false ? setupPasswordFromLock : undefined,
           onUnlock: unlock,
-          onClose: null,
+          onClose: lockHasPassword === false ? leavePasswordlessLock : null,
           night: lockNight,
         }),
         h(Toasts, { toasts: toasts, onDismiss: dismissToast }),
@@ -5573,16 +5982,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // R9: the status bar reports the local save folder, not a cloud account.
     // 「自动保存」 is the honest word here — every edit rewrites the encrypted
     // file in place, so there is no pending sync state to report.
-    const syncText = !library.dir
-      ? '未选保存文件夹'
-      : library.mirror !== true
-        ? '自动保存未开启'
-        : '自动保存' + (library.encrypt === true ? '（加密）' : '') + (library.lastMirrorAt ? ' · ' + NW.fmtDate(library.lastMirrorAt) : '');
+    // R251: 右侧原来挂「自动保存（加密）」和镜像时间。加密只是保存方式，不是
+    // 写作者要盯的状态；开没开镜像左边那颗点已经答了。栏位留白即可。
+    const syncText = '';
     const counterText = selection && (selection.selected || selection.selectionLength)
       ? '选中 ' + (selection.selected || selection.selectionLength) + ' 字'
-      : selection && selection.line
-        ? '第 ' + selection.line + ' 行 · 第 ' + (selection.col || 1) + ' 列'
-        : '';
+      : '';
 
     const DialogHost = NW.dialogs[cap(dialog && dialog.kind)] || null;
 
@@ -5669,7 +6074,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         className: 'nw-root'
           + (immersive ? ' nw-immersive' : '')
           // R137：开卷时整块面板提到视口上，阅读页才有整扇窗那么宽。
-          + (readOpen && activeNovelId ? ' nw-reading' : ''),
+          + (readOpen && activeNovelId ? ' nw-reading' : '')
+          // R243：大纲工作台是第二块整屏面板，理由同上。
+          + (outlineOpen && outlineAt && outlineAt.novelId ? ' nw-outlining' : '')
+          // R246：人物档案是第三块整屏面板。
+          + (charactersOpen && charactersAt && charactersAt.novelId ? ' nw-charactering' : ''),
         ref: rootRef,
         'data-immersive': immersive ? '1' : undefined,
         // The shell follows the reading theme (see 98-shell-theme.js) so the
@@ -5758,6 +6167,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 onChapterInfo: (id, title) => openDialog('chapterInfo', { chapterId: id, title: title }),
                 // R77: 设定集（人物 / 地点 / 道具 / 设定），按书打开。
                 onLore: (id) => openDialog('lore', { novelId: id }),
+                onCharacters: (id, title) => openCharacters(id, null, title),
+                // R243：书架行「书籍大纲」→ 大纲工作台（方案 A 的目录树 + 大纲卡）。
+                // 思维导图仍从这一页右上角的「导图」进。
+                onOutline: (id) => openOutline(id, null),
                 onSearch: () => {},
                 onImport: importNow,
                 onExport: exportTarget,
@@ -5915,6 +6328,14 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                         setView('home');
                         setShelfOpen(true);
                       },
+                      // R244: 纸面左上角那颗「大纲」——只看这一章，开的是整屏思维导图。
+                      onOutline: () => openOutline(activeNovelId, chapter.id),
+                      // R246 · C2：同一排的「人物」，开整屏人物档案，并默认筛本章。
+                      onCharacters: () => openCharacters(
+                        activeNovelId,
+                        chapter.id,
+                        activeNovel && activeNovel.title,
+                      ),
                       // R33: the 目录 toggle is gone (首页 now restores the
                       // shelf). Lock stays so the writing surface keeps its own
                       // controls even when DSH chrome is hidden.
@@ -5947,6 +6368,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                       onRenameTitle: (id, next) =>
                         renameChapterTitle(id != null ? id : chapter.id, next),
                       onDirty: (dirty) => {
+                        editorDirtyRef.current = !!dirty;
                         if (dirty) dirtyDuringSaveRef.current = true;
                         setSaveState((prev) => {
                           if (prev === 'saving') return prev;
@@ -6012,10 +6434,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                           chapterTitle: chapter.title,
                           finalId: chapter.finalVersionId,
                           settings: themeSettings,
-                          onClose: () => setFolioPreview(null),
+                          onClose: () => {
+                            setFolioPreview(null);
+                            setFolioScoreOpen(false);
+                          },
                           onSetFinal: setFolioFinal,
                           onCompare: openProof,
                           onRestore: restoreFolioVersion,
+                          // R241 · F2：AI 打分
+                          onScore: () => setFolioScoreOpen((v) => !v),
+                          scoreOpen: folioScoreOpen,
+                          novelTitle: activeNovel ? activeNovel.title : '',
+                          scoreProvider: settings.submitProvider || '',
+                          scoreModel: settings.submitModel || '',
                         })
                       : null,
                   ),
@@ -6098,10 +6529,46 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 onCompare: openProof,
                 onRestore: restoreFolioVersion,
                 onDelete: deleteFolioVersion,
+                // R241 · F2：版本行「AI 打分」→ 打开预览并展开打分面板。
+                onScore: openFolioScore,
               })
             : null,
         ),
       ),
+      // R243：大纲工作台 — 方案 A。整屏覆盖，和阅读页同一层；编辑器留在下面，
+      // 关掉就回到原来的光标位置。key 用书名，换书时不会带着上一本的选中项。
+      outlineOpen && outlineAt && outlineAt.novelId
+        ? h(NW.OutlinePage, {
+            key: String(outlineAt.novelId),
+            novelId: outlineAt.novelId,
+            focusChapterId: outlineAt.chapterId,
+            chapters: chapters,
+            onClose: closeOutline,
+            onToast: pushToast,
+            onSelectChapter: selectChapter,
+            // R248：大纲页顶上的「人物」→ 同一本书、同一章的人物档案。
+            // openCharacters 自己会关掉大纲层，不需要这里先 closeOutline。
+            onOpenCharacters: () => openCharacters(outlineAt.novelId, outlineAt.chapterId),
+            onChanged: () => {
+              refreshNovels();
+              refreshChapters();
+            },
+          })
+        : null,
+      // R246 · C2：人物档案 — 整屏覆盖，三栏（列表 / 档案与关系 / 日志）。
+      // 同样不改路由；关掉回到写作，光标与未保存的缓冲都还在下面。
+      charactersOpen && charactersAt && charactersAt.novelId
+        ? h(NW.CharactersPage, {
+            key: String(charactersAt.novelId),
+            novelId: charactersAt.novelId,
+            novelTitle: String(charactersAt.title || (activeNovel && activeNovel.title) || ''),
+            focusChapterId: charactersAt.chapterId,
+            chapters: chapters,
+            onClose: closeCharacters,
+            onToast: pushToast,
+            onSelectChapter: selectChapter,
+          })
+        : null,
       // R44: 读一遍 — the book laid out as pages, covering the whole panel.
       //
       // It is an overlay, not a route: the editor stays mounted underneath, so
@@ -6191,10 +6658,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             saveText: statusText + (savedAt ? ' · ' + NW.fmtDate(savedAt) : ''),
             middle: settings.showWordCount === false ? null : h(
               'span',
-              { className: 'nw-status-mid', style: { display: 'inline-flex', gap: '14px', alignItems: 'center' } },
-              h('span', null, '本章 ' + NW.fmtWords(chapterWords) + ' 字'),
-              h('span', null, '本书 ' + NW.fmtWords(wordCounts.novel) + ' 字'),
-              h('span', null, '全部 ' + NW.fmtWords(wordCounts.book) + ' 字'),
+              { className: 'nw-status-mid' },
+              // R251: 状态栏只留此刻真要看的两件事 —— 这一章多少字、今天写了多少。
+              // 「本书」和「全部」是同一堆字的另外两种算法，读起来要换算，
+              // 已经挪到书架/目录里按书看；这里删掉，栏位重新变干净。
+              h('span', { className: 'nw-status-w' }, '本章 ' + NW.fmtWords(chapterWords) + ' 字'),
               // R77: 今日 + 连续。负数也照实说（改稿删字也是当天的账）。
               h(
                 'span',
@@ -6278,7 +6746,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               // id change, so push the restored text into the live buffer.
               const api = editorRef.current;
               if (api && typeof api.setContent === 'function' && typeof loaded.content === 'string') {
-                api.setContent(loaded.content);
+                // R247: setContent resolves true/false; say so when the restored
+                // text could not be written back.
+                const applied = await api.setContent(loaded.content);
+                if (applied === false && aliveRef.current) {
+                  pushToast('恢复的内容已经载入编辑器，但保存没有成功', 'error');
+                }
               }
             },
             onSetBusy: setBusy,
@@ -6825,6 +7298,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const req = p.req || {};
     const list = req.models || null;
     const picked = req.preferred || {};
+    // F2：换模型面板也是独立遮罩，和普通对话框共用同一套键盘规则（打开时聚焦
+    // 第一个可操作控件、Tab 锁在面板内、关闭后把焦点还给触发它的控件）。
+    const boxRef = NW.useDialogFocus();
     const options = useMemo(() => {
       const seen = new Set();
       const rows = [];
@@ -6875,7 +7351,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       { className: 'nw-modal-mask', role: 'presentation' },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': NW.t('换个模型重试') },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': NW.t('换个模型重试') },
         h('div', { className: 'nw-modal-head' }, h('h2', null, NW.t('换个模型重试'))),
         h(
           'div',

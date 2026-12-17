@@ -246,24 +246,62 @@
     return null;
   }
 
-  function locate(quote, source) {
-    if (!source || !quote) return { start: -1, end: -1 };
-    let at = source.indexOf(quote);
-    if (at >= 0) return { start: at, end: at + quote.length };
-    // A model sometimes hard-wraps a long quote. The manuscript has no newline
-    // there, so retry with line breaks folded into spaces; if that also misses,
-    // the card stays importable with start:-1 and says it cannot locate.
-    const folded = quote.replace(/\s*\n+\s*/g, ' ');
-    if (folded !== quote) {
-      at = source.indexOf(folded);
-      if (at >= 0) return { start: at, end: at + folded.length };
+  /**
+   * G9: 把一段文字按「连续空白折成一个空格」摊平，同时记下折后每个字符来自
+   * 原文的哪一段 [start, end)。模型硬换行时的引文定位要靠它映射回原文偏移。
+   */
+  function foldWithMap(text) {
+    let out = '';
+    const starts = [];
+    const ends = [];
+    let i = 0;
+    while (i < text.length) {
+      const ch = text.charAt(i);
+      if (/\s/.test(ch)) {
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text.charAt(j))) j += 1;
+        out += ' ';
+        starts.push(i);
+        ends.push(j);
+        i = j;
+      } else {
+        out += ch;
+        starts.push(i);
+        ends.push(i + 1);
+        i += 1;
+      }
     }
-    return { start: -1, end: -1 };
+    return { text: out, starts, ends };
+  }
+
+  /**
+   * 在正文里给引文定位。先按原样找；找不到再把两边按空白折平（模型的硬换行
+   * 在正文里可能是空格，或正文自己也有换行），命中后用折字时的映射换回原文
+   * 偏移。两样都找不到返回 null，由调用方记成未定位——绝不返回对不上的区间。
+   */
+  function locate(quote, source) {
+    if (!source || !quote) return null;
+    // A model sometimes hard-wraps a long quote. An exact match wins; otherwise
+    // both sides are folded so line breaks and runs of spaces line up.
+    const at = source.indexOf(quote);
+    if (at >= 0) return { start: at, end: at + quote.length };
+    const foldedSource = foldWithMap(source);
+    const foldedQuote = foldWithMap(quote).text;
+    if (!foldedQuote) return null;
+    const hit = foldedSource.text.indexOf(foldedQuote);
+    if (hit < 0) return null;
+    const last = hit + foldedQuote.length - 1;
+    const start = foldedSource.starts[hit];
+    const end = foldedSource.ends[last];
+    if (!(start >= 0) || !(end > start) || end > source.length) return null;
+    return { start: start, end: end };
   }
 
   function normalise(entry, source) {
     if (!entry || typeof entry !== 'object') return null;
-    const quote = textOf(entry.quote).replace(/\s*\n+\s*/g, ' ');
+    // G9: 保留引文原样（含模型硬换行）。折行匹配只在 locate 里做；卡片上展示的、
+    // 去重用的仍是模型给的那段原文，不再先把它改写成另一串字。
+    const quote = textOf(entry.quote);
     if (!quote) return null;
     const issue = textOf(entry.issue);
     const why = textOf(entry.why);
@@ -279,8 +317,8 @@
       example,
       kind: canonicalKind(entry.kind),
       severity: canonicalSeverity(entry.severity),
-      start: span.start,
-      end: span.end,
+      start: span ? span.start : -1,
+      end: span ? span.end : -1,
     };
   }
 

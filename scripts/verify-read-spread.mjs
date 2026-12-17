@@ -261,11 +261,17 @@ for (const c of cases) {
 
   // 1) 一张纸，一个平面。没有关节、没有分段、没有逐段弯曲。
   must(/\.nw-read-flip\{[^}]*position:absolute/, '缺少掀页层（.nw-read-flip）');
-  must(/\.nw-read-flip\{[^}]*perspective:none/, '翻页还带透视：turn.js 的纸是正交的，一有透视纸就会被放大、看着往上挪');
+  // R213 / R243：turn.js 的正交投影让空中的纸永远是一个等宽矩形，读成「卡片在
+  // 转」。现在带透视（1800px）——纸宽 665px，55° 时张开约 20%，落定时 z=0 不受
+  // 影响。这一条从「必须正交」改成「必须有透视，而且落定仍然严丝合缝」。
+  must(/\.nw-read-flip\{[^}]*perspective:7200px/, '翻页没有透视：空中的纸是一个等宽矩形，读成卡片');
   must(/\.nw-read-flip\{[^}]*overflow:hidden/, '翻页层没有裁在书框里：纸会越出书沿（turn.js 把纸放在 overflow:hidden 的 wrapper 里）');
   must(/\.nw-read-leaf\{[^}]*transform-style:preserve-3d/, '纸不是三维空间：背面翻不出来');
-  must(/\.nw-read-leaf\{[^}]*top:var\(--nw-read-air, ?18px\)/, '纸的顶边必须到整张纸的上沿');
-  must(/\.nw-read-leaf\{[^}]*bottom:var\(--nw-read-air, ?18px\)/, '纸的底边必须到整张纸的下沿');
+  // R243：裁剪框收到纸上之后，纸自己回到 top:0/bottom:0（与旧版绝对位置一致，
+  // 父层下移了 --nw-read-air）。这里守的是「纸仍旧长满整页」。
+  must(/\.nw-read-flip\{[^}]*top:var\(--nw-read-air, ?18px\)/, '翻页层的顶沿必须就是纸的上沿');
+  must(/\.nw-read-flip\{[^}]*bottom:var\(--nw-read-air, ?18px\)/, '翻页层的底沿必须就是纸的下沿');
+  must(/\.nw-read-leaf\{[^}]*top:0;bottom:0/, '纸没有长满裁剪框：落定时会和书页差一条边');
   const leafRule = (src.match(/\.nw-read-leaf\{[^}]*\}/) || [''])[0].replace(/\/\*[\s\S]*?\*\//g, '');
   if (/overflow:hidden/.test(leafRule)) {
     problems.push('叶子自己 overflow:hidden 会把 preserve-3d 压平：裁剪必须在外层 .nw-read-flip');
@@ -284,7 +290,7 @@ for (const c of cases) {
     problems.push('poseFlip 里在转纸面（rotateZ）：纸只在 .nw-read-face 上做静态倾斜');
   }
   must(/\.nw-read-face\{[^}]*backface-visibility:hidden/, '纸的两面各要藏自己的背面');
-  must(/\.nw-read-face\[data-face="back"\]\{\s*transform:[\s\S]{0,120}?rotateY\(180deg\)/, '缺纸背那一面');
+  must(/\.nw-read-face\[data-face="back"\]\{[\s\S]{0,400}?transform:rotateY\(180deg\)/, '缺纸背那一面');
   must(/\.nw-read-face\{[^}]*overflow:hidden/, '纸面不裁副本：半页纸会把整对开的字悬在纸外');
   must(/\.nw-read-face \.nw-read-copy\{[^}]*top:calc\(var\(--nw-read-band-top, ?64px\) - var\(--nw-read-air, ?18px\)\)/, '正文副本没有从整页纸的顶边缩回正文带');
   must(/\.nw-read-face \.nw-read-copy\{[^}]*bottom:calc\(var\(--nw-read-band-bottom, ?58px\) - var\(--nw-read-air, ?18px\)\)/, '正文副本没有从整页纸的底边缩回正文带');
@@ -304,27 +310,34 @@ for (const c of cases) {
   if (/flex-direction:row-reverse/.test(src)) problems.push('页脚又倒序了：回翻落地的纸会印出另一槽的页码（R159 删掉的那条）');
   must(/const faceFoot = \(key, folio\) => h\(/, '没有渲染纸上的页脚');
   must(/const faceHead = \(key, folio\) => h\(/, '没有渲染纸上的眉题');
-  must(/faceFoot\(face \+ '-foot', folio\)/, '纸面没有带上页脚');
-  must(/faceHead\(face \+ '-head', folio\)/, '纸面没有带上眉题');
+  must(/faceFoot\(which \+ '-foot', folio\)/, '纸面没有带上页脚');
+  must(/faceHead\(which \+ '-head', folio\)/, '纸面没有带上眉题');
+  must(/renderLeafFace\('front', frontFolio, frontCopyRef\)/, '纸面正面没有印离开的那页');
+  must(/renderLeafFace\('back', backFolio, backCopyRef\)/, '纸面背面没有印翻到的那页');
 
   // 3) 弧度是 turn.js 的渐变：gradientSize = 纸宽 * sin(角度)，正面黑 0.2 + 白 0.2，
   //    背面黑 0.3。不是整页 box-shadow，也不是第二张纸。
-  must(/\.nw-read-shade\{[\s\S]*?transform:scaleX\(0\)/, '缺折线渐变带（.nw-read-shade）');
-  must(/\.nw-read-shade\{[^}]*opacity:0/, '渐变带默认必须不可见');
+  // R245：渐变带改由 leaf 上的 --nw-swing 驱动（CSS 读变量，poseFlip 每帧
+  // 只写一次），不再逐条带写 style；强度仍是 sin(角度)，贴平/落定时为 0。
+  must(/\.nw-read-shade\{[\s\S]*?transform:scaleX\(var\(--nw-swing, ?0\)\)/, '缺折线渐变带（.nw-read-shade）');
+  must(/\.nw-read-shade\{[^}]*opacity:var\(--nw-swing, ?0\)/, '渐变带默认必须不可见');
   must(/\.nw-read-face\[data-face="front"\] \.nw-read-shade\{[\s\S]*?rgba\(255,255,255,0\.2\)/, '正面折线没有 turn.js 的亮边 0.2');
   must(/\.nw-read-face\[data-face="front"\] \.nw-read-shade\{[\s\S]*?rgba\(0,0,0,0\.2\)/, '正面折线没有 turn.js 的暗带 0.2');
   must(/\.nw-read-face\[data-face="back"\] \.nw-read-shade\{[\s\S]*?rgba\(0,0,0,0\.3\)/, '背面折线没有 turn.js 的暗带 0.3');
+  must(/transform:scaleX\(calc\(var\(--nw-swing, ?0\) \* -1\)\)/, '折线在右边的摆法没有把渐变带镜像压出来');
   must(/const swing = Math\.sin\(Math\.PI \* rise\);/, '缺 sin 包络：折线渐变不会随纸立起来变宽、贴平时消失');
-  must(/frontShade\.style\.transform = 'scaleX\(' \+ \(gmirrorF \* swing\)\.toFixed\(4\) \+ '\)';/, '折线暗带没有按 sin(角度) 与折线方向压出来');
+  must(/leaf\.style\.setProperty\('--nw-swing', swing\.toFixed\(3\)\);/, 'poseFlip 没有把 sin 包络写给渐变带');
   if (/--nw-gsize|frontShade\.style\.width/.test(src)) problems.push('折线暗带又在写宽度了：每帧重排两列正文，翻页会卡');
-  must(/frontShade\.style\.opacity = swing\.toFixed\(3\)/, '正面渐变没有随角度显隐');
-  must(/backShade\.style\.opacity = swing\.toFixed\(3\)/, '背面渐变没有随角度显隐');
+  must(/leaf\.style\.setProperty\('--nw-curl', swing\.toFixed\(3\)\);/, '卷边与高光没有随角度显隐');
+  must(/leaf\.style\.setProperty\('--nw-roll-o', \(0\.92 \* swing\)\.toFixed\(3\)\);/, '卷边没有按 sin 包络浮起来');
+  must(/leaf\.style\.setProperty\('--nw-sheen-o', \(0\.52 \* swing\)\.toFixed\(3\)\);/, '高光没有按 sin 包络显隐');
 
   // 4) 纸是刚体：只绕书脊转，不 translateZ/rotateX，不逐段转。
   must(/const poseGeomRef = React\.useRef\(null\);/, '缺 poseGeomRef（摆纸时的纸宽/方向）');
   must(/poseGeomRef\.current = \{[\s\S]{0,400}?dir: side,[\s\S]{0,80}?leafW: leafW,/, '摆纸没有记住方向与纸宽');
-  must(/mirrorFront: side < 0,/, '摆纸没有记住正面折线在左还是在右');
-  must(/leaf\.style\.transform = 'rotateY\(' \+ angleDeg\.toFixed\(2\) \+ 'deg\)';/, '纸不是绕书脊的一整片 rotateY');
+  must(/hingeX: single \? -sheet \/ 2 : 0,/, '摆纸没有记住书脊相对纸幅的位置（单栏时半页偏移）');
+  // R245：整张纸只有一次 rotateY，角度变量在 poseFlip 里叫 angle。
+  must(/leaf\.style\.transform = 'rotateY\(' \+ angle\.toFixed\(2\) \+ 'deg\)';/, '纸不是绕书脊的一整片 rotateY');
   if (/translateZ|rotateX/.test(poseBody)) {
     problems.push('poseFlip 里还有 translateZ/rotateX：纸被抬起或前后推，书页对不上');
   }
@@ -334,15 +347,24 @@ for (const c of cases) {
   must(/const backLeft = spreadFwd \? pad : \(single \? pad : -spineAt\);/, '背面副本原点没有按方向镜像：落页会偏 30px 或偏半页');
   must(/leafRef\.current\.style\.setProperty\('--nw-foot-front', \(frontLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px'\);/, '页脚没有和正面副本共用原点');
   must(/leafRef\.current\.style\.setProperty\('--nw-foot-back', \(backLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px'\);/, '纸背页脚没有和背面副本共用镜像原点');
-  must(/fc\.style\.left = \(frontLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px';/, '正面副本没有按整张纸的原点摆');
-  must(/bc\.style\.left = \(backLeft \+ 0\.35\)\.toFixed\(3\) \+ 'px';/, '背面副本没有按镜像原点摆');
+  // R245：副本的横向原点改由 CSS 读 --nw-foot-front / --nw-foot-back，
+  // armFlip 只写 leaf 上的两个变量（不再逐面写 style.left）。
+  must(/\.nw-read-face \.nw-read-copy\{[\s\S]*?left:var\(--nw-foot-front, ?0\)/, '正面副本没有按整张纸的原点摆');
+  must(/\.nw-read-face\[data-face="back"\] \.nw-read-copy\{left:var\(--nw-foot-back, ?0\);\}/, '背面副本没有按镜像原点摆');
   must(/syncCopies = React\.useCallback\(\(frontAt, backAt\)/, 'syncCopies 只同步了一面');
   must(/armFlip\(dir, cur, backAt\)/, '摆纸时没有把「翻到哪一页」交给背面');
 
-  // 6) 过 90° 换面：和 turn.js 换 fpage 一样，不让两面共面出重影。
-  must(/const over = abs > 90;/, '缺 90° 换面');
-  must(/ff\.style\.visibility = over \? 'hidden' : 'visible';/, '过了 90° 正面没有关掉：纸背会透出正面的字');
-  must(/bf\.style\.visibility = over \? 'visible' : 'hidden';/, '过了 90° 纸背没有打开：后半程看不到落下的那一页');
+  // 6) 过 90° 换面：不让两面共面出重影。
+  // R245/R246：JS 交叉淡化（feather/frontT/backT）随分条带一起撤回；现在
+  // 两张面各自 backface-visibility:hidden，纸转过去的瞬间由合成器换面。
+  must(/\.nw-read-face\{[\s\S]*?backface-visibility:hidden/, '缺 backface 换面：过了 90° 会两面同时可见');
+  if (/frontT|backT|ff\.style\.opacity|bf\.style\.opacity/.test(src)) {
+    problems.push('源码里还有 JS 交叉淡化：换面应交给 backface-visibility');
+  }
+  // 弯曲感（R245）改由卷边、高光、落影与切口承担，且都吃同一个 sin 包络。
+  must(/\.nw-read-roll\{[\s\S]*?width:calc\(16px \+ var\(--nw-curl, ?0\) \* 26px\)/, '缺卷边：纸只剩一块平色');
+  must(/\.nw-read-sheen\{[\s\S]*?opacity:var\(--nw-sheen-o, ?0\)/, '缺会走的高光');
+  must(/cast\.style\.setProperty\('--nw-cast-spread', swing\.toFixed\(3\)\)/, '落影没有跟着 sin 包络呼吸');
 
   // 7) 交互与时长不变。
   const armAt = src.indexOf('const armed = !still && armFlip(dir, cur, backAt);');
@@ -374,28 +396,72 @@ for (const c of cases) {
   must(/if \(armColsRef\.current !== layout\.cols\) \{/, '落定没有校验摆纸时的栏数');
   must(/flow\.scrollLeft = landed;/, '重排后没有把正文重新对到页边界');
   must(/const armColsRef = React\.useRef\(0\);/, '缺 armColsRef');
-  must(/const edgeX = Math\.cos\(base\) \* side \* leafW;/, '落影没有跟着自由边移动');
-  must(/translateX\(' \+ edgeX\.toFixed\(2\)/, '落影没有摆到自由边的投影上');
+  // R243：影子的锚点改成「自由边投影的绝对位置」（相对书脊的像素），不再是
+  // 660px 半宽 + 一个 ±1 的符号——那个落点和纸真正的投影差着几十像素。
+  must(/const edgeX = halfW \+ side \* leafW \* cosA \* mag;/, '落影没有跟着自由边移动');
+  must(/cast\.style\.setProperty\('--nw-cast-x', edgeX\.toFixed\(1\)/, '落影没有摆到自由边的投影上');
+  must(/hingeX: single \? -sheet \/ 2 : 0/, '单栏时书脊在整页左缘，影子的锚点必须补这个偏移');
   // R213：影从一层 300px 模糊带拆成两层（接触影 + 余影），曲线也换了——
-  // 低角度就该看见影，所以用 pow(swing, 0.7) 而不是线性的 swing。
-  must(/const shade = Math\.pow\(Math\.max\(0, swing\), 0\.7\);/, '影的强度没有随抬升变化');
-  must(/cast\.style\.opacity = \(0\.78 \* shade\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
+  // 低角度就该看见影，所以用 pow(swing, 0.7x) 而不是线性的 swing。
+  must(/const shade = Math\.pow\(Math\.max\(0, swing\), 0\.75\);/, '影的强度没有随抬升变化');
+  must(/cast\.style\.opacity = \(0\.82 \* shade\)\.toFixed\(3\)/, '落影没有随抬升强度变化');
   must(/\.nw-read-cast::before\{[\s\S]*?background:linear-gradient\(to right,/, '落影必须有一层贴着自由边的接触影');
   must(/\.nw-read-cast::after\{[\s\S]*?filter:blur\(/, '落影必须有柔边（blur），不能是硬边');
   must(/\.nw-read-cast\{[^}]*z-index:2/, '落影被 cover 挡住');
-  must(/const turnCurve = \(t\) =>/, '缺手感曲线');
-  must(/1 - Math\.pow\(1 - Math\.min\(1, t\), 1\.8\)/, '翻页曲线不是 1-(1-t)^1.8');
+  // R243：手感曲线换成「手 → 空气 → 重力」的速度积分（查表插值）。守的不是某
+  // 个公式，而是这三条性质：起点 0、终点 1、单调；中段不挤在起手半秒；末段速度
+  // 回升（真纸是砸下去的，不是被气垫放下去的）。
+  must(/const turnCurve = \(\(\) => \{/, '缺手感曲线');
+  must(/f\[i\] \/= total;/, '手感曲线没有归一化：终点不会是 180°');
   {
-    const curve = (t) => 1 - Math.pow(1 - Math.min(1, t), 1.8);
-    let prev = -1;
-    for (let i = 0; i <= 100; i += 1) {
-      const v = curve(i / 100);
-      if (!(v >= prev)) problems.push('手感曲线在第 ' + i + '% 处回摆了');
-      if (v > 1) problems.push('手感曲线越过了 1（纸会翻过对侧）');
-      prev = v;
+    const num = (re) => {
+      const m = src.match(re);
+      return m ? Number(m[1]) : NaN;
+    };
+    const ramp = num(/const ramp = ([0-9.]+);/);
+    const airN = num(/const air = ([0-9.]+);/);
+    const gravityN = num(/const gravity = ([0-9.]+);/);
+    const dropN = num(/const drop = ([0-9.]+);/);
+    if (!(ramp > 0 && ramp < 0.2)) problems.push('手感曲线的起手段不是 8% 左右');
+    if (!(airN > 0 && airN < 0.6)) problems.push('手感曲线的中段没有吃到空气');
+    if (!(gravityN > 0)) problems.push('手感曲线的末段没有重力');
+    if (!(dropN > 0.5 && dropN < 0.95)) problems.push('重力接手的时刻不在末段');
+    const speedAt = (u) => Math.min(1, u / ramp) * (1 - airN * u * u)
+      + gravityN * Math.pow(Math.max(0, u - dropN), 2);
+    // 和源码里同一套算法：速度按中点法积成位移，再归一化、查表线性插值。
+    const N = 96;
+    const speeds = [];
+    for (let i = 0; i <= N; i += 1) speeds.push(Math.max(0.2, speedAt(i / N)));
+    const cum = [0];
+    let acc = 0;
+    for (let i = 1; i <= N; i += 1) {
+      acc += (speeds[i - 1] + speeds[i]) * 0.5;
+      cum.push(acc);
     }
-    if (Math.abs(curve(0)) > 1e-9) problems.push('手感曲线起点不是 0°');
-    if (Math.abs(curve(1) - 1) > 1e-9) problems.push('手感曲线终点不是 180°');
+    const total = cum[N];
+    const f = (t) => {
+      const x = Math.max(0, Math.min(1, t)) * N;
+      const i = Math.min(N - 1, Math.floor(x));
+      const a = cum[i] / total;
+      const b = cum[i + 1] / total;
+      return a + (b - a) * (x - i);
+    };
+    let prevV = -1;
+    for (let i = 0; i <= 100; i += 1) {
+      const v = f(i / 100);
+      if (!(v >= prevV - 1e-9)) problems.push('手感曲线在第 ' + i + '% 处回摆了');
+      if (v > 1 + 1e-9) problems.push('手感曲线越过了 1（纸会翻过对侧）');
+      prevV = v;
+    }
+    if (Math.abs(f(0)) > 1e-9) problems.push('手感曲线起点不是 0°');
+    if (Math.abs(f(1) - 1) > 1e-6) problems.push('手感曲线终点不是 180°');
+    const half = f(0.5);
+    if (half < 0.44 || half > 0.58) {
+      problems.push(`半程只走了 ${(half * 180).toFixed(0)}°：前半程挤成一团`);
+    }
+    if (!(speedAt(1) > speedAt(dropN) * 1.02)) {
+      problems.push('末段速度没有回升：纸还是被气垫放下去的');
+    }
   }
   must(/const k = turnCurve\(t\);/, '两个方向应当走同一条手感曲线');
   const toAngle = src.match(/const to = dir > 0 \? (-?\d+) : (-?\d+);/);

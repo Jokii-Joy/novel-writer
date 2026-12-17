@@ -275,7 +275,9 @@ const SEL_EMIT_MS = 120;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.text !== 'string') return null;
       const at = Number(parsed.at) || 0;
-      if (!at || nowMs() - at > DRAFT_MAX_AGE_MS) {
+      // G2: 草稿时间与 chapter.updatedAt 一样都是 Date.now() 的墙钟，
+      // 这里不能再拿 performance.now()（页面刚开时只有几十毫秒）来比。
+      if (!at || Date.now() - at > DRAFT_MAX_AGE_MS) {
         window.localStorage.removeItem(key);
         return null;
       }
@@ -379,7 +381,10 @@ const SEL_EMIT_MS = 120;
   function mkBtn(opts) {
     const o = opts || {};
     const ui = NW.ui;
-    if (ui && typeof ui.btn === 'function') {
+    // Ghost buttons are a look the host wrapper cannot produce, so they always
+    // take the local path — otherwise 替换/全部替换 would come back with a
+    // border while 上一个/下一个 stayed flat.
+    if (!o.ghost && ui && typeof ui.btn === 'function') {
       try {
         return ui.btn({
           children: o.children,
@@ -397,7 +402,9 @@ const SEL_EMIT_MS = 120;
       'button',
       {
         type: 'button',
-        className: 'nw-ebtn' + (o.kind === 'primary' ? ' is-primary' : ''),
+        className: 'nw-ebtn'
+          + (o.kind === 'primary' ? ' is-primary' : '')
+          + (o.ghost ? ' is-ghost' : ''),
         title: o.title,
         'aria-label': o.ariaLabel || o.title,
         disabled: !!o.disabled,
@@ -412,6 +419,13 @@ const SEL_EMIT_MS = 120;
 .nw-surface{
   position:relative;display:flex;flex-direction:column;flex:1 1 auto;
   height:100%;min-height:0;min-width:0;overflow:hidden;
+  /* The writing column is squeezed by two different things — the shelf
+     splitter and the notes lane / folio drawer — so "how wide is the paper"
+     cannot be asked of the window (container "nw" on .nw-root). This local
+     container answers it, which is what the findbar docking and the corner
+     labels below key off. */
+  container-type:inline-size;
+  container-name:nws;
   background:var(--nw-bg);color:var(--nw-fg);
   /* R6: paper grain. A palette may set --nw-texture; every shipped palette
      leaves it unset (backgrounds are plain colour since R10 ⑧), so this
@@ -439,8 +453,12 @@ const SEL_EMIT_MS = 120;
      paper colour keeps every theme consistent — moon/night themes fade towards
      a dark ink instead of washing the text to white. R54: unchanged on purpose.
      The writer asked for "that kind of effect" in normal mode too, so the wash
-     strength has to be the one they already liked in immersive mode. */
-  --nw-veil-ink:color-mix(in srgb, var(--nw-bg) 72%, transparent);
+     strength has to be the one they already liked in immersive mode.
+     R62: 72% turned the rest of the sheet into a grey slab the moment a
+     selection existed — it read as "the page is disabled", not "the eye is
+     here". 58% still lifts the current paragraph by ~1.4:1 yet leaves the other
+     paragraphs legible enough to re-read one while writing. */
+  --nw-veil-ink:color-mix(in srgb, var(--nw-bg) 58%, transparent);
   /* R46: the feather softens the band edge so it does not read as a cut-out.
      R71d: it used to be a FULL line (size * line-height), which meant the fade
      bled one whole line above and one below — a one-line paragraph then looked
@@ -448,7 +466,6 @@ const SEL_EMIT_MS = 120;
      几行」. A small feather keeps the edge at the line box and the paragraph is
      the only thing that stays at full strength. */
   --nw-focus-feather:calc(var(--nw-size) * 0.4);
-}
 }
 /* Small panes: the gutter shrinks, the 88px rule does not (22 + 66 = 88).
    R13: keyed off the plugin's column (container "nw" in 05-css), not the
@@ -563,7 +580,33 @@ const SEL_EMIT_MS = 120;
      frame a line wraps changes the textarea width, re-wraps the text and makes
      the viewport bounce during typing. */
   scrollbar-gutter:stable;overflow-anchor:none;
+  /* R250: 原来这里留 24px「桌面」，纸于是从面板顶上 24px 处开始，纸顶边以上
+     一条暖灰色带 + 纸的圆角描边，看上去就像纸背后还压着一张往上错开的稿纸。
+     纸现在贴着面板顶（左右留白与浮影照旧），一张纸只有一条上边缘，不再有
+     「第二张纸」的错觉。 */
+  padding-top:0px;
 }
+/* R62: below ~1100px the paper grows to the full width of the column and the
+   desk disappears on both sides — the sheet then reads as a full-bleed document
+   rather than paper lying on something. 12px of side air keeps the edge visible
+   at 900 and on a phone, and costs nothing on the wide layout where the paper is
+   narrower than its column anyway.
+   The right side also has to reserve the floating dock's lane: between 720 and
+   1100px the dock is still a FAB in the corner, and with a full-width sheet it
+   landed on the last two characters of every line. 68px puts the paper's text
+   edge clear of it without turning the manuscript into a phone column. */
+@container nws (max-width: 1100px){
+  .nw-scroll{padding-left:12px;padding-right:12px;}
+}
+/* The dock is still a FAB in the corner between 720 and 1100px of *window*
+   width — but this container measures the column, which with the shelf open is
+   already ~620px there. So ask the DOM instead of a breakpoint: wherever the FAB
+   is actually mounted, its lane is reserved. The bottom-bar layout has no
+   .nw-dock-fab and therefore keeps its symmetric air. */
+@container nws (max-width: 1100px){
+  .nw-main:has(.nw-dock-fab) .nw-scroll{padding-right:68px;}
+}
+@container nws (max-width: 720px){.nw-scroll{padding-top:0px;}}
 .nw-scroll::-webkit-scrollbar{width:8px;height:8px;}
 .nw-scroll::-webkit-scrollbar-track{background:transparent;}
 .nw-scroll::-webkit-scrollbar-thumb{
@@ -579,7 +622,10 @@ const SEL_EMIT_MS = 120;
    be clipped by .nw-scroll and leave a smudge on one edge only. */
 .nw-page{
   width:min(var(--nw-width,760px),100%);margin:0 auto;padding:var(--nw-pad-y) 0;
-  border-radius:var(--nw-r-card);
+  /* A sheet of paper has a hard corner. 12px made it read as a card floating on
+     the pane; 6px keeps the edge crisp while still softening the two pixels of
+     antialiasing at 1x. */
+  border-radius:6px;
   transition:box-shadow var(--nw-dur) var(--nw-ease,ease);
 }
 @container nw (min-width: 780px){
@@ -591,6 +637,11 @@ const SEL_EMIT_MS = 120;
        is exactly the difference a sheet of paper has against a desk. */
     background:var(--nw-panel);
     border:1px solid var(--nw-line-soft);
+    /* R250: 纸贴着面板顶，上边缘落在视口外沿——所以上边不给描边、不留圆角，
+       否则那 6px 的弧线会被切出一个豁口，看着又像「一张纸的角」。纸从上面
+       延续下来，只有左右两条边是能看见的。 */
+    border-top:0;
+    border-radius:0 0 6px 6px;
     box-shadow:var(--nw-shadow-paper);
   }
 }
@@ -629,8 +680,11 @@ const SEL_EMIT_MS = 120;
   /* R176：标题的上下留白必须对称。旧版把分隔线做成 ::after 的普通块，线占了
      下半截高度，字就贴在这一行的上沿；现在线绝对定位，不参与行盒，标题在
      自己的那条横带里真正上下居中。 */
-  padding:calc(var(--nw-line) * 0.18em) calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
-  margin:0 0 calc(var(--nw-line) * 0.9em);
+  padding:calc(var(--nw-lh) * 0.18em) calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
+  /* Two body lines of air under the heading (0.9em ≈ 1.1 line read as "the
+     title is part of the first paragraph"). --nw-lh is the unitless leading,
+     so 1.6 ✕ leading ≈ 2.0 body lines at every size. */
+  margin:0 0 calc(var(--nw-lh) * 1.6em);
   font-family:var(--nw-font);
   font-size:calc(var(--nw-size) * 1.22);
   font-weight:600;
@@ -640,13 +694,20 @@ const SEL_EMIT_MS = 120;
   color:var(--nw-fg);
   overflow-wrap:break-word;word-break:break-word;
   cursor:text;
-  transition:box-shadow .12s ease;
+  transition:box-shadow var(--nw-dur) ease, background-color var(--nw-dur) ease;
 }
-.nw-chaptertitle:hover{box-shadow:inset 0 0 0 1px var(--nw-rule);}
+/* Editable, but nothing said so: the heading looked exactly like a line of
+   prose. A 4% wash on hover (no layout cost — it is a background, not a
+   padding change, so chapterTitleH stays identical) is the whole affordance. */
+.nw-chaptertitle:hover{
+  box-shadow:inset 0 0 0 1px var(--nw-rule);
+  background-color:color-mix(in srgb, var(--nw-fg) 4%, transparent);
+  border-radius:var(--nw-r-chip);
+}
 .nw-chaptertitle:focus{outline:none;box-shadow:inset 0 0 0 1px var(--nw-rule);}
 /* Keyboard users still get a visible ring; the mouse-only cue above is the
    hairline. */
-.nw-chaptertitle:focus-visible{outline:2px solid var(--nw-fg);outline-offset:4px;}
+.nw-chaptertitle:focus-visible{outline:var(--nw-focus);outline-offset:4px;}
 .nw-chaptertitle[data-empty="1"]{color:var(--nw-soft);}
 .nw-chaptertitle[data-empty="1"]:empty::before{
   content:attr(data-placeholder);
@@ -656,7 +717,7 @@ const SEL_EMIT_MS = 120;
 .nw-chaptertitle::after{
   content:'';
   position:absolute;left:50%;
-  bottom:calc(var(--nw-line) * 0.05em);
+  bottom:calc(var(--nw-lh) * 0.05em);
   width:36px;height:1px;
   margin:0;transform:translateX(-50%);
   background:var(--nw-rule);
@@ -683,7 +744,7 @@ const SEL_EMIT_MS = 120;
   box-sizing:border-box;display:block;width:100%;margin:0;border:0;
   padding:0 calc(var(--nw-pad-x) + var(--nw-gutter-x,0px));
   font-family:var(--nw-font);font-size:var(--nw-size);font-weight:400;font-style:normal;
-  line-height:var(--nw-line);letter-spacing:0;word-spacing:0;
+  line-height:var(--nw-lh);letter-spacing:0;word-spacing:0;
   text-align:justify;text-align-last:left;text-indent:0;
   text-transform:none;font-variant-ligatures:none;
   white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;
@@ -700,6 +761,12 @@ const SEL_EMIT_MS = 120;
   border-radius:0;
 }
 .nw-ta:focus{outline:none;}
+/* The empty-chapter line. Sits one step under the body ink and never fights the
+   title — this is the only non-authorial text allowed on the paper. */
+.nw-ta::placeholder{
+  color:color-mix(in srgb, var(--nw-fg) 34%, var(--nw-bg));
+  opacity:1;
+}
 .nw-ta::selection{background:var(--nw-sel);color:var(--nw-fg);}
 .nw-ta::-moz-selection{background:var(--nw-sel);color:var(--nw-fg);}
 .nw-surface ::selection{background:var(--nw-sel);color:inherit;}
@@ -809,20 +876,22 @@ const SEL_EMIT_MS = 120;
    它指的那句，序号和句子就配上了。 */
 .nw-mark-side{
   position:absolute;
-  box-sizing:border-box;width:16px;height:16px;padding:0;
+  box-sizing:border-box;width:18px;height:18px;padding:0;
   display:flex;align-items:center;justify-content:center;
-  border:0;border-radius:4px;cursor:pointer;pointer-events:auto;
-  font-family:var(--nw-ui-font);font-size:9px;line-height:1;
+  border:0;border-radius:var(--nw-r-chip);cursor:pointer;pointer-events:auto;
+  /* 9px 是为了塞进 16px 的方块，代价是数字糊成一片；18px + 11px（字号地板）
+     才能一眼前分清第 1 条和第 7 条。 */
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-2xs);font-weight:600;line-height:1;
   font-variant-numeric:tabular-nums;
   color:var(--nw-panel);
   background:var(--nw-mark-comment, var(--nw-brand));
   box-shadow:0 0 0 1px color-mix(in srgb, var(--nw-mark-comment, var(--nw-brand)) 28%, transparent);
-  transition:transform .12s, opacity .12s;
+  transition:transform var(--nw-dur), opacity var(--nw-dur);
   opacity:.9;
 }
-.nw-mark-side:hover{transform:scale(1.14);opacity:1;}
+.nw-mark-side:hover{transform:scale(1.12);opacity:1;}
 .nw-mark-side[data-active="1"]{opacity:1;box-shadow:0 0 0 2px color-mix(in srgb, var(--nw-brand) 40%, transparent);}
-.nw-mark-side:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;opacity:1;}
+.nw-mark-side:focus-visible{outline:var(--nw-focus);outline-offset:1px;opacity:1;}
 /* R191：删除线的签换成正文里那条删除线的颜色，批注仍用批注色——同一列签
    一眼能分出哪种要逐字判断、哪种只是读一句意见。 */
 .nw-mark-side[data-kind="strike"]{
@@ -863,10 +932,23 @@ const SEL_EMIT_MS = 120;
   position:absolute;z-index:var(--nw-z-panel);
   width:min(240px,calc(100% - 24px));
   display:flex;flex-direction:row;align-items:flex-start;gap:8px;
-  padding:6px;border-radius:var(--nw-r-control);
+  padding:7px 8px 7px 9px;border-radius:var(--nw-r-control);
   border:1px solid var(--nw-line);background:var(--nw-panel);box-shadow:var(--nw-shadow-2);
-  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);line-height:1.45;
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);line-height:1.5;
 }
+/* 卡片是谁开的，边就说是谁：左边 3px 取批注 / 下划线 / 删除线各自的颜色。
+   以前三种线弹出的是同一张灰卡片，读的人得先读字才知道点在哪种线上。 */
+/* 卡片浮在字上，没有来处就只是一块贴着字的板子。签永远在纸的右缘、卡永远在
+   签的左边，所以右上角挑一支 8px 的小尖指向签——被它压住的那半行字，一看就
+   知道是「这张卡在说它」。 */
+.nw-mark-view::after{
+  content:"";position:absolute;top:11px;right:-5px;width:8px;height:8px;
+  background:var(--nw-panel);border-top:1px solid var(--nw-line);
+  border-right:1px solid var(--nw-line);transform:rotate(45deg);
+}
+.nw-mark-view[data-kind="comment"]{border-left:3px solid var(--nw-mark-comment,var(--nw-brand));}
+.nw-mark-view[data-kind="underline"]{border-left:3px solid var(--nw-mark-underline,var(--nw-brand));}
+.nw-mark-view[data-kind="strike"]{border-left:3px solid var(--nw-mark-strike,var(--nw-danger));}
 /* R53g：R53g 当时把引文从卡片上撤掉，理由是「那句字就在正文里亮着」；R205 起
    这个理由对删除线/下划线不再成立——被划掉的字在正文里只是一条横线，卡里得
    有那几个字，才知道按「接受」会删掉什么。所以这一段现在同时装着两种字：
@@ -990,13 +1072,15 @@ const SEL_EMIT_MS = 120;
 .nw-selbtn{
   position:absolute;z-index:var(--nw-z-float);
   display:inline-flex;align-items:center;gap:5px;
-  height:28px;padding:0 10px;
-  border-radius:8px;
+  /* R62: 28px/8px 圆角是上一套皮肤的残留；这颗钮浮在正文上，形状越硬越像
+     贴纸。收回 26px 高的胶囊，字号降到 11px，仍保留 12px 的点击热区靠 padding。 */
+  height:26px;padding:0 11px;
+  border-radius:var(--nw-r-pill);
   border:1px solid var(--nw-line-strong);
   background:var(--nw-panel);
   color:var(--nw-fg);
   box-shadow:var(--nw-shadow-2);
-  font-family:var(--nw-ui-font);font-size:var(--nw-fs-tiny);font-weight:600;
+  font-family:var(--nw-ui-font);font-size:var(--nw-fs-2xs);font-weight:600;
   cursor:pointer;white-space:nowrap;
   animation:nw-fade-in .1s var(--nw-ease, ease) both;
   transition:border-color var(--nw-dur) ease, background var(--nw-dur) ease;
@@ -1005,7 +1089,7 @@ const SEL_EMIT_MS = 120;
   border-color:var(--nw-brand);
   background:color-mix(in srgb, var(--nw-brand) 8%, var(--nw-panel));
 }
-.nw-selbtn:focus-visible{outline:2px solid var(--nw-brand);outline-offset:2px;}
+.nw-selbtn:focus-visible{outline:var(--nw-focus);outline-offset:2px;}
 .nw-selbtn .nw-selbtn-txt{line-height:1;}
 
 /* caret measuring mirror: same box, never painted */
@@ -1033,12 +1117,9 @@ const SEL_EMIT_MS = 120;
 
    R54: in normal mode the surface is wider than the paper (shelf + desk
    margins), so a full-bleed veil would dim the desk around the sheet too and
-   the page would look like a hole cut in a grey card. [data-immersive="0"]
-   therefore insets the wash to the page column; immersive mode keeps the
-   full-bleed version it has always had, because there the column nearly IS the
-   pane and the writer already approved that look. --nw-width is the same
-   value .nw-page is sized with (written by the component), so the two edges
-   agree to the pixel. */
+   the page would look like a hole cut in a grey card. R253: 这条 inset 现在只是
+   「第一帧的兜底」——真正的左右边由 syncVeilX() 量着 .nw-page 写进 inline 样式，
+   因为 --nw-width 是「面板正中」的假设，而窄面板里纸其实是偏左的。 */
 .nw-veil{
   position:absolute;left:0;right:0;pointer-events:none;user-select:none;
   z-index:1;display:none;
@@ -1073,10 +1154,35 @@ const SEL_EMIT_MS = 120;
 /* ---- find & replace overlay ---- */
 .nw-findbar{
   position:absolute;top:10px;right:14px;z-index:var(--nw-z-float);
-  width:min(342px,calc(100% - 28px));display:flex;flex-direction:column;gap:var(--nw-sp-0);
-  padding:var(--nw-sp-1);border-radius:var(--nw-r-card);
+  width:min(320px,calc(100% - 28px));display:flex;flex-direction:column;gap:6px;
+  padding:9px 10px 10px;border-radius:var(--nw-r-card);
   background:var(--nw-panel);border:1px solid var(--nw-panel-border);box-shadow:var(--nw-panel-shadow);
   color:var(--nw-btn-fg);font-size:12px;
+}
+/* Dismiss floats on the corner instead of taking a sixth button in the row:
+   as one of six equally-weighted buttons 关闭 competed with 替换, which is the
+   action the writer actually reaches for. */
+.nw-find-x{
+  position:absolute;top:-8px;right:-8px;width:22px;height:22px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  /* R248: 原来里面是一个「×」字。字体自己带基线，13px 的字放进 22px 的圆里，
+     上下各差 1–2px，看着就是「有点偏」。改成 svg 之后，圆和叉都由盒子居中，
+     左右上下一样宽。 */
+  border-radius:var(--nw-r-pill);border:1px solid var(--nw-panel-border);
+  background:var(--nw-panel);color:var(--nw-soft);
+  cursor:pointer;
+  box-shadow:var(--nw-shadow-1);
+  transition:color var(--nw-dur) ease,background-color var(--nw-dur) ease;
+}
+.nw-find-x > svg{display:block;}
+.nw-find-x:hover{color:var(--nw-fg);background:var(--nw-btn-hover);}
+.nw-find-x:focus-visible{outline:var(--nw-focus);outline-offset:1px;}
+/* When the column is narrowed by the notes lane or the folio drawer the bar
+   used to land on the chapter heading. Below 860px it docks to the bottom
+   edge instead — over the tail of the text, never over the title — and stops
+   76px short of the right edge so it clears the floating dock. */
+@container nws (max-width: 860px){
+  .nw-findbar{top:auto;bottom:12px;left:12px;right:76px;width:auto;}
 }
 /* 首页 / 目录 / 锁定 — the corner controls of the writing surface.
    R16: the home button lost its label and this row also hosts the shelf handle
@@ -1096,10 +1202,15 @@ const SEL_EMIT_MS = 120;
      lock — a destructive action — sat one 4px gap away from the shelf toggle.
      They were merged into one segmented capsule.
      R33: the shelf toggle is gone (首页 restores the shelf), so the capsule now
-     holds two things — navigation | a hairline | the lock. */
-  padding:3px;border-radius:var(--nw-r-pill);
-  border:1px solid var(--nw-btn-border);background:var(--nw-panel);
-  box-shadow:var(--nw-shadow-1);
+     holds two things — navigation | a hairline | the lock.
+     R248: 它是纸的一角，不是浮在上面的一枚胶囊。圆角、浮影、毛玻璃全撤掉，
+     只留纸自己的颜色和纸自己的那道细边——远看是稿纸右上角多出的一小块空白，
+     走近才看见字。
+     R252: 细边必须是纸的那一圈（--nw-line-soft），不是信封式的无边框色块：
+     没有这道边，色块在灰色桌面上就悬浮着、没有归属。 */
+  padding:3px;border-radius:0;
+  border:1px solid var(--nw-line);background:var(--nw-panel);
+  box-shadow:none;
 }
 .nw-acts-div{
   width:1px;height:16px;margin:0 var(--nw-sp-0);
@@ -1109,7 +1220,7 @@ const SEL_EMIT_MS = 120;
 .nw-actbtn{
   display:inline-flex;align-items:center;justify-content:center;
   width:26px;height:26px;padding:0;
-  border-radius:var(--nw-r-pill);border:1px solid transparent;
+  border-radius:0;border:1px solid transparent;
   background:transparent;color:var(--nw-btn-fg);
   font-family:inherit;font-size:12px;line-height:1;cursor:pointer;
   /* R21: 0.55 was meant as "quiet until hovered", but on the warm palettes it
@@ -1129,10 +1240,45 @@ const SEL_EMIT_MS = 120;
    was how neighbouring icons ended up 14/15/16px in the same row. */
 .nw-homebtn > svg,
 .nw-actbtn > svg{flex:0 0 auto;}
+/* 大纲 / 人物 get a word next to the glyph. Two bare pictograms in a corner
+   were readable only to whoever drew them: 分支 looked like 目录 and 人形
+   looked like the account menu. The label is 11px, the smallest step on the
+   scale, and disappears below 1080px where the column no longer has desk to
+   spare — the tooltips and aria-labels stay either way. */
+.nw-homebtn.has-lbl{width:auto;gap:5px;padding:0 8px 0 6px;}
+.nw-act-lbl{
+  font-size:var(--nw-fs-2xs);font-weight:500;line-height:1;letter-spacing:.02em;
+  white-space:nowrap;
+}
+@container nws (max-width: 1080px){
+  .nw-homebtn.has-lbl{width:26px;gap:0;padding:0;}
+  .nw-act-lbl{display:none;}
+}
 .nw-surface[data-immersive="1"] .nw-homebtn,
 .nw-surface[data-immersive="1"] .nw-actbtn{opacity:.28;}
 .nw-surface[data-immersive="1"] .nw-homebtn:hover,
 .nw-surface[data-immersive="1"] .nw-actbtn:hover{opacity:1;}
+/* R248：回到本章开头 —— 坞那颗圆钮的正上方，同一条中线、同一套皮。
+   数值是量出来的，不是推的：1440×900 下圆钮落在 [1370,752,46,46]，
+   屏面底边 866，所以 34px 的这颗要 bottom:124 才能留出 10px 的缝，
+   right:30 才和 46px 的圆钮同心。沉浸模式坞整体下移 38px、右移 4px，
+   这两个数跟着让位。手机那种底部工具栏没有圆钮，也就不该有这一颗。 */
+.nw-totop{
+  position:absolute;right:30px;bottom:124px;z-index:var(--nw-z-float);
+  width:34px;height:34px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--nw-r-pill);border:1px solid var(--nw-btn-border);
+  background:var(--nw-panel);color:var(--nw-btn-fg);
+  box-shadow:var(--nw-shadow-1);cursor:pointer;opacity:.9;
+  transition:opacity var(--nw-dur) ease,background var(--nw-dur) ease,
+    transform var(--nw-dur) var(--nw-ease,ease);
+}
+.nw-totop > svg{display:block;}
+.nw-totop:hover{opacity:1;background:var(--nw-btn-hover);transform:translateY(-1px);}
+.nw-totop:active{transform:none;}
+.nw-totop:focus-visible{outline:none;box-shadow:var(--nw-shadow-1),0 0 0 2px var(--nw-find-ring);}
+.nw-main:has(.nw-dock[data-immersive="1"]) .nw-totop{bottom:86px;right:26px;}
+.nw-main:has(.nw-dock-bar) .nw-totop{display:none;}
 .nw-findbar .nw-find-row{display:flex;align-items:center;gap:var(--nw-sp-0);}
 .nw-findbar .nw-find-input{
   flex:1 1 auto;min-width:0;height:27px;padding:0 8px;border-radius:var(--nw-r-control);
@@ -1158,6 +1304,10 @@ const SEL_EMIT_MS = 120;
 .nw-ebtn:hover:not([disabled]){background:var(--nw-btn-hover);}
 .nw-ebtn:active:not([disabled]){transform:translateY(.5px);}
 .nw-ebtn[disabled]{opacity:.45;cursor:default;}
+/* Secondary actions stay flat so the two nav buttons keep the only borders in
+   the row; weight, not colour, ranks them. */
+.nw-ebtn.is-ghost{border-color:transparent;background:transparent;color:var(--nw-soft);}
+.nw-ebtn.is-ghost:hover:not([disabled]){background:var(--nw-btn-hover);color:var(--nw-fg);}
 `);
 
   // =========================================================== the component ==
@@ -1183,6 +1333,11 @@ const SEL_EMIT_MS = 120;
     // R33: 首页 also reopens the shelf, because the home screen is where you pick
     // a book — landing there with the目录 still hidden made the button feel broken.
     const onHome = typeof p.onHome === 'function' ? p.onHome : null;
+    // R244: 大纲不藏在悬浮坞里。写作时它和首页同一枚角落按钮，就在纸面左上角，
+    // 点开是这一章那一支的思维导图。
+    const onOutline = typeof p.onOutline === 'function' ? p.onOutline : null;
+    // R246 · C2：纸面左上角同一排的「人物」——整屏人物档案，默认筛本章出场。
+    const onCharacters = typeof p.onCharacters === 'function' ? p.onCharacters : null;
     // R16 ③: the lock button lives next to the home button so the writing surface
     // keeps its own controls even when DSH chrome is hidden (immersive).
     const onLock = typeof p.onLock === 'function' ? p.onLock : null;
@@ -1256,7 +1411,7 @@ const SEL_EMIT_MS = 120;
     const surfaceStyle = {
       '--nw-font': fontFamily,
       '--nw-size': fontSize + 'px',
-      '--nw-line': String(lineHeight),
+      '--nw-lh': String(lineHeight),
       '--nw-width': effPageWidth + 'px',
       '--nw-caret-width': caretWidth + 'px',
     };
@@ -1281,6 +1436,9 @@ const SEL_EMIT_MS = 120;
     // R46: the two veils that fade everything but the line being written.
     const veilTopRef = React.useRef(null);
     const veilBotRef = React.useRef(null);
+    // R253: 渐隐带左右两条边是量着「纸」来的（syncVeilX），不是拿 --nw-width
+    // 去减半个面板宽。缓存键是面板宽度，滚动时不必再量。
+    const veilXRef = React.useRef({ w: -1, l: '', r: '' });
     // Content-space top of the caret's line, written by every measure pass.
     // Scrolling does not change it, which is what lets a scroll event repaint
     // the fade without measuring anything. -1 means "not measured yet".
@@ -1369,6 +1527,15 @@ const SEL_EMIT_MS = 120;
       chapter && typeof chapter.content === 'string' ? chapter.content : '',
     );
     const lastSavedRef = React.useRef(valueRef.current);
+    // G5: 标注位移已经按哪一份正文报给过 app。它跟着「发起」走，而
+    // lastSavedRef 跟着「确认」走；保存失败后再存一次，不能把同一段位移算两遍。
+    const marksTextRef = React.useRef(valueRef.current);
+    // G1/G5: 保存拆成「已确认落盘」(lastSavedRef) 与「已发起、尚未落定」(saveFlightRef)。
+    // 同一时刻只允许一趟在飞；在飞期间来的保存请求排进 saveQueueRef，等前一趟
+    // 落定后按最新正文合并再发。在飞期间 dirtyRef 仍是 true，草稿的 base 也只写
+    // lastSavedRef，所以关页/切后台照常留草稿，不会再出现「拿没确认的文本当基线」。
+    const saveFlightRef = React.useRef(null);
+    const saveQueueRef = React.useRef([]);
     const findRef = React.useRef({
       open: false,
       query: '',
@@ -1397,6 +1564,9 @@ const SEL_EMIT_MS = 120;
     // 'document'. Mirrored into `data-scroller` for diagnosis; only changes
     // when the host layout changes, so it never re-renders while typing.
     const [scrollerKind, setScrollerKind] = React.useState('self');
+    // R248: 纸面滚下去多远。只为「回到开头」那颗按钮的存在与否服务：在章节开头
+    // 它不该占地方，滚过一屏才浮出来。阈值按「一屏」算，短章永远不出现。
+    const [showToTop, setShowToTop] = React.useState(false);
     // R51: the little card that shows what a line says when the writer clicks
     // it. Reading happens in the writing surface too — that is where the line
     // is, after all — but it is read-only here: 读一遍 is where a note is written.
@@ -1713,7 +1883,12 @@ const SEL_EMIT_MS = 120;
       // R220: the only floating thing on that edge is the dock now, so the
       // clearance requirement is the dock rule itself.
       const clearPx = DOCK_CLEAR_PX;
-      if (!page || imm) {
+      // R251: 窄面板上工具坞是底栏（没有 .nw-dock-fab），它不压在右侧，右侧就
+      // 不需要让出 88px。原先不看 DOM 一律按 88px 算：390px 的手机上正文列只剩
+      // 214px，一行十个字。把车道交回样式表（98h-mobile.js 在 ≤560px 容器里给 0px），
+      // 桌面与平板仍然是 88px 的老规则。
+      const hasFab = !!s.querySelector('.nw-dock-fab');
+      if (!page || imm || !hasFab) {
         // -1 means "no inline lane": the stylesheet owns --nw-gutter-x (40px on
         // the baseline surface, 0px / 48px inside the immersive rules).
         if (dockLaneRef.current === -1) return false;
@@ -1746,6 +1921,8 @@ const SEL_EMIT_MS = 120;
       if (need === dockLaneRef.current) return false;
       dockLaneRef.current = need;
       s.style.setProperty('--nw-gutter-x', need + 'px');
+      // R253: the lane moves the sheet, so the fade band's edges are stale.
+      veilXRef.current.w = -1;
       return true;
     }
 
@@ -2805,6 +2982,8 @@ const SEL_EMIT_MS = 120;
         botEl.style.top = botY + 'px';
         botEl.__nwY = botY;
       }
+      // R253：带子成为可见之前，先把左右边对齐到纸边上。
+      syncVeilX();
       if (s.getAttribute('data-focus') !== '1') s.setAttribute('data-focus', '1');
     }
 
@@ -2814,6 +2993,45 @@ const SEL_EMIT_MS = 120;
       const s = surfaceRef.current;
       if (!sc || !s) return 0;
       return sc.getBoundingClientRect().top - s.getBoundingClientRect().top;
+    }
+
+    /**
+     * R253：渐隐带的左右边必须落在纸的两条边上。
+     *
+     * 原来是 CSS 用 `50% - min(--nw-width, 100%) / 2` 算的——那是把纸当成
+     * 「面板正中、宽度 = --nw-width」。可窄一点的面板里 `.nw-scroll` 左右留白
+     * 是不对称的（左边 12px 空气，右边 68px 给悬浮坞让路），还有 8px 的滚动条
+     * 槽，纸其实整体偏左；于是这条带子一边压到桌面上（把稿纸外的灰色也涂暗
+     * 了），另一边的纸边反而没被盖住。改成像稿纸一样去量：拿 `.nw-page` 的
+     * 实际 rect 和面板 rect 对一次，写成 inline 的 left/right。
+     *
+     * 只在面板宽度变了才重新量（滚动、打字都不量），沉浸模式仍交给 CSS 全幅，
+     * 那是用户已经认可的样子。
+     */
+    function syncVeilX() {
+      const s = surfaceRef.current;
+      const page = pageRef.current;
+      const topEl = veilTopRef.current;
+      const botEl = veilBotRef.current;
+      if (!s || !topEl || !botEl) return;
+      const cache = veilXRef.current;
+      if (s.getAttribute('data-immersive') === '1' || !page) {
+        cache.w = -1;
+        if (topEl.style.left !== '' || botEl.style.left !== '') {
+          topEl.style.left = ''; topEl.style.right = '';
+          botEl.style.left = ''; botEl.style.right = '';
+        }
+        return;
+      }
+      const sw = s.clientWidth;
+      if (cache.w === sw && cache.l && cache.r) return;
+      const sr = s.getBoundingClientRect();
+      const pr = page.getBoundingClientRect();
+      const left = Math.max(0, Math.round(pr.left - sr.left)) + 'px';
+      const right = Math.max(0, Math.round(sr.right - pr.right)) + 'px';
+      cache.w = sw; cache.l = left; cache.r = right;
+      if (topEl.style.left !== left) { topEl.style.left = left; botEl.style.left = left; }
+      if (topEl.style.right !== right) { topEl.style.right = right; botEl.style.right = right; }
     }
 
     /**
@@ -2969,91 +3187,209 @@ const SEL_EMIT_MS = 120;
       return ta ? ta.value : valueRef.current;
     }
 
-    function commitSave(immediate) {
-      cancelSave();
-      if (chapterIdRef.current == null) return;
-      const text = currentValue();
-      // Debounced writes are skipped when nothing changed since the last one.
-      // Immediate writes (blur / Ctrl+S / api.flush / unmount / beforeunload)
+    /** G5: 兑现一次保存请求的所有等待者：true=这份正文已在盘上，false=没写成。 */
+    function settleSaveJob(job, ok) {
+      const waiters = (job && job.waiters) || [];
+      if (job) job.waiters = [];
+      for (let i = 0; i < waiters.length; i += 1) {
+        try {
+          waiters[i](ok);
+        } catch (err) {
+          /* 等待者自己的异常不该打断保存队列 */
+        }
+      }
+    }
+
+    /** 缓冲回到已确认落盘的正文：清掉未保存标记与草稿，并告诉状态栏。 */
+    function settleClean(id) {
+      dirtyRef.current = false;
+      dropDraft(id);
+      const settled = propsRef.current.onDirty;
+      if (typeof settled === 'function') {
+        try {
+          settled(false);
+        } catch (err) {
+          /* ignore */
+        }
+      }
+    }
+
+    /** G5: 依次发起队列里的保存；同一时刻只有一趟在飞。 */
+    function drainSaveQueue() {
+      while (!saveFlightRef.current && saveQueueRef.current.length) {
+        startSaveJob(saveQueueRef.current.shift());
+      }
+    }
+
+    /**
+     * G1/G5: 一趟保存真正落定后的记账。只有它仍是当前在飞、且仍落在当前
+     * 章节上时才推进 lastSavedRef（已确认落盘的正文）；失败则保留旧的已确认
+     * 正文，草稿以它为 base。无论成败都不回写 textarea，用户更新的输入不会
+     * 被较旧保存的回声回滚。
+     */
+    function finishSaveJob(flight, ok) {
+      if (saveFlightRef.current !== flight) return;
+      saveFlightRef.current = null;
+      const chapterId = flight.chapterId;
+      const text = flight.text;
+      const live = String(chapterIdRef.current) === String(chapterId);
+      if (ok) {
+        if (live) {
+          lastSavedRef.current = text;
+          const ta = taRef.current;
+          if (ta && ta.value === text) {
+            // 这一趟之后没有新输入：没有未保存的东西，草稿可以删。
+            settleClean(chapterId);
+          } else {
+            // 在飞期间又写了：基线前进到刚确认的 text，新输入仍是脏的；
+            // 草稿的 base 用刚确认的 text（writeDraftNow 读 lastSavedRef）。
+            dirtyRef.current = true;
+            writeDraftNow();
+          }
+        } else {
+          // 已经切走的章节：没有更新的输入会覆盖它，落盘即干净。
+          dropDraft(chapterId);
+        }
+      } else if (live) {
+        dirtyRef.current = true;
+        // 失败：lastSavedRef 仍指向上一份已确认落盘的正文，草稿以它为 base；
+        // 写当前缓冲（可能比这一趟交出去的 text 还新）。
+        writeDraftFor(chapterId, currentValue(), lastSavedRef.current);
+      } else {
+        // 旧章失败且编辑器已切走：缓冲区已不是它的了，留一份发起时的正文；
+        // base 取当时已确认落盘的那份（flight.base），不能借新章的账。
+        writeDraftFor(chapterId, text, typeof flight.base === 'string' ? flight.base : null);
+      }
+      settleSaveJob(flight, ok);
+      drainSaveQueue();
+    }
+
+    /** G5: 只由 drainSaveQueue 调用，此时 saveFlightRef 为空。 */
+    function startSaveJob(job) {
+      const fn = propsRef.current.onSave;
+      const chapterId = job.chapterId;
+      const text = job.text;
+      const live = String(chapterIdRef.current) === String(chapterId);
+      // 只有当前章的 lastSavedRef 才是这一章已确认落盘的正文；旧章的队列项
+      // 不能拿新章的基线做判断。
+      const baseline = live ? lastSavedRef.current : null;
+      // Debounced writes are skipped when nothing changed since the last confirmed
+      // write. Immediate writes (blur / Ctrl+S / api.flush / unmount / beforeunload)
       // are always emitted: the app keys its "已保存" state and its version
       // snapshots off them, and a same-text write is harmless. Cross-writing a
-      // *different* chapter cannot happen: a new chapter means a new instance
-      // (App keys the editor by chapter.id), and the app flushes before it
-      // swaps chapterRef, so this closure can only ever see its own buffer.
-      if (!immediate && lastSavedRef.current !== null && text === lastSavedRef.current) {
+      // *different* chapter cannot happen: App keys the editor by chapter.id and
+      // flushes before swapping chapterRef.
+      if (!job.immediate && live && baseline !== null && text === baseline) {
         // R26: the buffer is back to what is already on disk (the author typed
         // and then undid it). No write happens, so the app has to be told the
-        // text is clean again — otherwise the status bar stays on 未保存 and
-        // beforeunload keeps warning about work that no longer exists.
-        dirtyRef.current = false;
-        dropDraft(chapterIdRef.current);
-        const settled = propsRef.current.onDirty;
-        if (typeof settled === 'function') {
-          try {
-            settled(false);
-          } catch (err) {
-            /* ignore */
-          }
-        }
+        // text is clean again — unless a newer edit is already in the buffer.
+        if (taRef.current && taRef.current.value === baseline) settleClean(chapterId);
+        settleSaveJob(job, true);
         return;
       }
+      if (typeof fn !== 'function') {
+        // 没有落盘通道：正文仍然是未保存的，不能假装成功。
+        if (live) dirtyRef.current = true;
+        writeDraftFor(chapterId, text, baseline);
+        settleSaveJob(job, false);
+        return;
+      }
+      const flight = {
+        chapterId: chapterId,
+        text: text,
+        base: baseline,
+        waiters: job.waiters,
+      };
+      job.waiters = [];
+      saveFlightRef.current = flight;
       // R47: annotations are pinned to characters, so a save is also the moment
-      // to tell the app how the text moved. Doing it here rather than per
-      // keystroke keeps it to one diff per save, and it covers every way the
-      // buffer can change (typing, paste, replace-all, IME commit) without
-      // hooking each of them. `lastSavedRef` still holds the text of the
-      // previous save at this point, which is exactly what the diff needs.
-      const previous = lastSavedRef.current;
-      const saveId = chapterIdRef.current;
-      if (typeof previous === 'string' && previous !== text && typeof propsRef.current.onMarksShift === 'function') {
-        const d = diffEnds(previous, text);
+      // to tell the app how the text moved. The base is the last text we already
+      // announced (not necessarily confirmed on disk), so a failed write followed
+      // by another save does not shift the same edit twice.
+      if (
+        live &&
+        typeof marksTextRef.current === 'string' &&
+        marksTextRef.current !== text &&
+        typeof propsRef.current.onMarksShift === 'function'
+      ) {
+        const d = diffEnds(marksTextRef.current, text);
         if (d.oldMid || d.newMid) {
           try {
             // R81: the owning chapter travels with the diff. The old unmount-flush
-            // path ran after `chapterRef` had already moved to the next chapter, so
+            // path ran after chapterRef had already moved to the next chapter, so
             // the parent applied this chapter's shift to the wrong one.
-            propsRef.current.onMarksShift(d, chapterIdRef.current);
+            propsRef.current.onMarksShift(d, chapterId);
           } catch (err) {
             /* a broken listener must not lose the save */
           }
         }
       }
-      lastSavedRef.current = text;
-      dirtyRef.current = false;
-      valueRef.current = text;
-      const fn = propsRef.current.onSave;
-      if (typeof fn !== 'function') return null;
+      if (live) marksTextRef.current = text;
+      let result;
       try {
-        const result = fn(text, !!immediate);
-        if (result && typeof result.then === 'function') {
-          // R99: the promise is returned so flush()/export can wait for the
-          // write to actually land. The failure branch never rethrows: most
-          // flushes are fire-and-forget and an unhandled rejection here would
-          // only spam the console — the app has already shown the toast.
-          return result.then(
-            () => {
-              // R99: the write landed, so the crash/close copy is redundant.
-              dropDraft(saveId);
-            },
-            () => {
-              // Persist failed: keep the buffer dirty so the next pass retries.
-              lastSavedRef.current = null;
-              dirtyRef.current = true;
-              // R227: the buffer is about to be replaced if the writer switches
-              // chapters. Keep a synchronous copy keyed to *this* chapter so the
-              // text can still be recovered instead of vanishing with the DOM.
-              writeDraftFor(saveId, text, previous);
-            },
-          );
-        }
-        dropDraft(saveId);
-        return result;
+        result = fn(text, !!job.immediate);
       } catch (err) {
-        lastSavedRef.current = null;
-        dirtyRef.current = true;
-        writeDraftFor(saveId, text, previous);
-        return null;
+        finishSaveJob(flight, false);
+        return;
       }
+      if (result && typeof result.then === 'function') {
+        // R99: the promise is awaited here so flush()/export can wait for the
+        // write to actually land. Failure never rethrows to onSave's caller: most
+        // flushes are fire-and-forget and the app has already shown the toast.
+        result.then(
+          () => {
+            finishSaveJob(flight, true);
+          },
+          () => {
+            finishSaveJob(flight, false);
+          },
+        );
+        return;
+      }
+      // 非 Promise 的同步返回（旧接口）：按「发起即完成」处理。
+      finishSaveJob(flight, true);
+    }
+
+    /**
+     * G5: 保存请求入口。返回的 Promise 在「这份正文已确认落盘」时 resolve(true)，
+     * 失败 resolve(false)，永不 reject。同一章的连续请求会合并，但每个等待者都会兑现。
+     */
+    function commitSave(immediate) {
+      cancelSave();
+      if (chapterIdRef.current == null) return Promise.resolve(true);
+      const text = currentValue();
+      const force = !!immediate;
+      const flight = saveFlightRef.current;
+      const chapterId = chapterIdRef.current;
+      const queue = saveQueueRef.current;
+      let pending = null;
+      for (let i = 0; i < queue.length; i += 1) {
+        if (String(queue[i].chapterId) === String(chapterId)) {
+          pending = queue[i];
+          break;
+        }
+      }
+      if (pending) {
+        // 队列里已有一份还没发出去的：用最新正文覆盖它，等它真正写完。
+        pending.text = text;
+        pending.immediate = pending.immediate || force;
+        return new Promise((resolve) => {
+          pending.waiters.push(resolve);
+        });
+      }
+      if (flight && String(flight.chapterId) === String(chapterId) && flight.text === text) {
+        // 这一趟交出去的正是当前缓冲：等它的结果，不重复写。
+        return new Promise((resolve) => {
+          flight.waiters.push(resolve);
+        });
+      }
+      const job = { chapterId: chapterId, text: text, immediate: force, waiters: [] };
+      queue.push(job);
+      const waiting = new Promise((resolve) => {
+        job.waiters.push(resolve);
+      });
+      drainSaveQueue();
+      return waiting;
     }
 
     /**
@@ -3066,7 +3402,9 @@ const SEL_EMIT_MS = 120;
       try {
         // R208: `base` is the signature of the text this draft typed on top of,
         // so reopening can refuse a draft the row has since outgrown.
-        const record = { text: String(text == null ? '' : text), at: nowMs() };
+        // G2: 草稿时间用墙钟 Date.now()，与 chapter.updatedAt、readDraft 的
+        // 7 天判断同一基准（performance.now() 是页面内的毫秒数，会被当成 1970）。
+        const record = { text: String(text == null ? '' : text), at: Date.now() };
         if (typeof baseText === 'string') record.base = textSig(baseText);
         window.localStorage.setItem(draftKeyOf(id), JSON.stringify(record));
       } catch (err) {
@@ -3279,11 +3617,31 @@ const SEL_EMIT_MS = 120;
      *   the character the writer was sitting on, and the viewport is only
      *   nudged when that line actually left the screen.
      */
+    /** G5: 缓冲里是否有尚未落盘的输入（在飞的那一趟不算数，它还没确认）。 */
+    function hasUnsavedInput() {
+      const ta = taRef.current;
+      const cur = ta ? ta.value : valueRef.current;
+      if (dirtyRef.current) return true;
+      if (saveFlightRef.current) return true;
+      if (saveQueueRef.current.length) return true;
+      return lastSavedRef.current !== null && cur !== lastSavedRef.current;
+    }
+
     function adoptExternalText(next) {
       const ta = taRef.current;
-      if (!ta) return;
+      if (!ta) return false;
       const text = typeof next === 'string' ? next : '';
       const before = ta.value;
+      if (before === text) return true;
+      // G5: 编辑器里还有没落盘的输入时，外部推来的正文（旧 chapter 快照、迟到的
+      // 保存回声、另一个窗口的同步）不能静默盖上去：保留用户正在写的内容并提示。
+      // 输入回到盘上那份后，app 下一次给到的正文才会被采纳。
+      if (hasUnsavedInput()) {
+        if (typeof NW !== 'undefined' && NW.ui && typeof NW.ui.toast === 'function') {
+          NW.ui.toast(NW.t('正文有更新，但这一章还有未保存的修改，已保留你正在写的内容'), 'warn');
+        }
+        return false;
+      }
       const d = diffEnds(before, text);
       const caret = shiftOffsetForEdit(before, text, ta.selectionStart || 0);
       // A save queued by earlier typing must not fire afterwards: the buffer no
@@ -3294,6 +3652,7 @@ const SEL_EMIT_MS = 120;
       // The adopted text *is* what is on disk, so the debounced save has
       // nothing to do; recording it also keeps an echo from counting as an edit.
       lastSavedRef.current = text;
+      marksTextRef.current = text;
       dirtyRef.current = false;
       // A centre request queued before the pull must not fire after it.
       pendingCenterRef.current = false;
@@ -3328,6 +3687,7 @@ const SEL_EMIT_MS = 120;
       rebuildHighlights();
       revealPeerEdit(d.head);
       scheduleMeasure(false);
+      return true;
     }
 
     /**
@@ -4740,13 +5100,17 @@ const SEL_EMIT_MS = 120;
     // ------------------------------------------------------- external API ----
     if (!apiRef.current) {
       apiRef.current = {
-        /** Replace the whole buffer and persist it immediately. */
+        /**
+         * Replace the whole buffer and persist it immediately.
+         * G6: 返回的 Promise 在这份正文确认落盘时 resolve(true)，失败 resolve(false)，
+         * 调用方（一键排版等）必须 await 它，才知道 flush 是否真的写成了。
+         */
         setContent(next) {
           const ta = taRef.current;
-          if (!ta) return;
+          if (!ta) return Promise.resolve(false);
           const text = typeof next === 'string' ? next : '';
           setEditorText(text, text.length, text.length);
-          flushNow();
+          return flushNow();
         },
         /**
          * R222: mirror a draft typed in the 摸鱼 strip without stealing the
@@ -5018,6 +5382,7 @@ const SEL_EMIT_MS = 120;
       }
       valueRef.current = body;
       lastSavedRef.current = nextId == null ? null : text;
+      marksTextRef.current = nextId == null ? null : text;
       dirtyRef.current = body !== text;
       highlightsRef.current = [];
       // R209: an undo entry belongs to the chapter whose text it quotes.
@@ -5207,6 +5572,8 @@ const SEL_EMIT_MS = 120;
     // whenever the column geometry can have moved. R71: `focusLines` is no
     // longer a dependency because the band height is the paragraph's.
     React.useEffect(() => {
+      // R253: 纸宽变了，带子的左右边就得重量一次，不能吃上一份缓存。
+      veilXRef.current.w = -1;
       const view = resolveScroller(false);
       paintFocus(view, surfaceOrigin(view));
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5229,6 +5596,16 @@ const SEL_EMIT_MS = 120;
       if (!ta) return;
       if (incomingContent === ta.value) return;
       if (incomingContent === lastSavedRef.current) return;
+      // G5: 在飞/排队那几份正文的回声（app 保存完成后回填 chapter 的那份）不是
+      // 外部改写，不能当成外部正文采纳，也不能触发冲突提示；基线等保存落定后
+      // 再推进。flight 已结算但 app 的回声晚到时，它要么等于 lastSavedRef、
+      // 要么等于 ta.value，上面两行已拦下。
+      const flight = saveFlightRef.current;
+      if (flight && flight.text === incomingContent) return;
+      const queue = saveQueueRef.current;
+      for (let i = 0; i < queue.length; i += 1) {
+        if (queue[i].text === incomingContent) return;
+      }
       adoptExternalText(incomingContent);
     }, [incomingContent]);
 
@@ -5267,6 +5644,10 @@ const SEL_EMIT_MS = 120;
       const onWheel = markManual;
       const onTouchMove = markManual;
       const onScroll = () => {
+        // R248：这条要在所有 early return 之前——上面那些「这次滚动是我们自己
+        // 造的」判断会把事件丢掉，但用户看到的位移已经发生了，按钮该跟着变。
+        const st = scrollerRef.current ? scrollerRef.current.scrollTop || 0 : 0;
+        setShowToTop((prev) => (prev === st > 240 ? prev : st > 240));
         // R200：签挂在纸上，滚动后要跟着重排。
         scheduleGutter();
         // R46: the fade is positioned in viewport pixels, so it has to follow
@@ -5418,6 +5799,22 @@ const SEL_EMIT_MS = 120;
         ev.stopPropagation();
         flushNow();
       };
+      /**
+       * G7: Ctrl/Cmd+Shift+F 是「全书搜索」。以前只有 textarea 的 onKeyDown
+       * 认这个键，而 App 的 window capture（沉浸式开关）先一步 stopPropagation
+       * 把它吞了，全书搜索永远收不到。App 已让出这个 chord；这里在编辑器自己的
+       * capture 阶段直接接住它（不再依赖 textarea 焦点），并在对话框打开时放行。
+       */
+      const onBookSearchShortcut = (ev) => {
+        if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey) return;
+        if (String(ev.key || '').toLowerCase() !== 'f') return;
+        if (inDialogShell(ev.target)) return;
+        const openBook = propsRef.current.onBookSearch;
+        if (typeof openBook !== 'function') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openBook(String(findRef.current.query || ''));
+      };
 
       // Resolve against the live DOM (the refs are set by the time effects run)
       // and bind the scroll listeners to whatever actually scrolls.
@@ -5437,6 +5834,7 @@ const SEL_EMIT_MS = 120;
       // R30: Ctrl/Cmd+F works from anywhere on the surface, not just the textarea.
       window.addEventListener('keydown', onFindShortcut, true);
       window.addEventListener('keydown', onSaveShortcut, true);
+      window.addEventListener('keydown', onBookSearchShortcut, true);
       window.addEventListener('keydown', onEscSelBtn, true);
 
       let observer = null;
@@ -5498,9 +5896,10 @@ const SEL_EMIT_MS = 120;
         document.removeEventListener('visibilitychange', onVisibility);
         document.removeEventListener('mouseup', onMouseUp);
         document.removeEventListener('mousedown', onPointerDown);
-        window.removeEventListener('keydown', onFindShortcut, true);
-        window.removeEventListener('keydown', onSaveShortcut, true);
-        window.removeEventListener('keydown', onEscSelBtn, true);
+      window.removeEventListener('keydown', onFindShortcut, true);
+      window.removeEventListener('keydown', onSaveShortcut, true);
+      window.removeEventListener('keydown', onBookSearchShortcut, true);
+      window.removeEventListener('keydown', onEscSelBtn, true);
         if (observer) observer.disconnect();
         if (measureRafRef.current) {
           if (typeof window.cancelAnimationFrame === 'function') {
@@ -5617,6 +6016,7 @@ const SEL_EMIT_MS = 120;
             {
               className: 'nw-mark-view',
               'data-compact': markIsLine ? '1' : '0',
+              'data-kind': markKind,
               role: 'dialog',
               'aria-label': NW.t('标注'),
               ref: markCardRef,
@@ -5703,6 +6103,13 @@ const SEL_EMIT_MS = 120;
               role: 'search',
               'aria-label': NW.t('查找替换'),
             },
+            h('button', {
+              type: 'button',
+              className: 'nw-find-x',
+              title: NW.t('关闭') + ' (Esc)',
+              'aria-label': NW.t('关闭'),
+              onClick: () => closeFind(),
+            }, NW.icon('x', { size: 11 })),
             h(
               'div',
               { className: 'nw-find-row' },
@@ -5758,17 +6165,20 @@ const SEL_EMIT_MS = 120;
                 onClick: () => stepMatch(1),
                 disabled: !matchTotal,
               }),
+              h('span', { className: 'nw-find-spacer' }),
               mkBtn({
                 children: NW.t('替换'),
                 title: NW.t('替换'),
                 onClick: doReplace,
                 disabled: !matchTotal,
+                ghost: true,
               }),
               mkBtn({
                 children: NW.t('全部替换'),
                 title: NW.t('全部替换'),
                 onClick: replaceAll,
                 disabled: !find.query,
+                ghost: true,
               }),
               // R212: 这一章找不到，多半是在别的章里——把词带过去全书找。
               onBookSearch
@@ -5776,14 +6186,9 @@ const SEL_EMIT_MS = 120;
                     children: NW.t('全书'),
                     title: NW.t('在整本书里找') + ' (Ctrl+Shift+F)',
                     onClick: () => onBookSearch(String(findRef.current.query || '')),
+                    ghost: true,
                   })
                 : null,
-              h('span', { className: 'nw-find-spacer' }),
-              mkBtn({
-                children: NW.t('关闭'),
-                title: NW.t('关闭') + ' (Esc)',
-                onClick: () => closeFind(),
-              }),
             ),
           )
         : null;
@@ -5852,6 +6257,11 @@ const SEL_EMIT_MS = 120;
               // Uncontrolled, but pre-filled so the first paint already has the
               // text (the mount effect then only re-affirms the same value).
               defaultValue: chapter && typeof chapter.content === 'string' ? chapter.content : '',
+              // R62: an empty chapter was a title over a blank sheet with no
+              // cursor visible on an idle page — it read as a failed render
+              // rather than a new page. The placeholder is the only text on the
+              // paper that is not the writer's.
+              placeholder: NW.t('从这一句开始写…'),
               'aria-label': NW.t('正文'),
               onInput: handleInput,
               onKeyDown: handleKeyDown,
@@ -5977,6 +6387,24 @@ const SEL_EMIT_MS = 120;
       : null;
 
 
+    /**
+     * R248：回到本章开头。
+     *
+     * 滚哪个元素由 syncScroller() 早就判过了（自己 / 祖先 / document），这里
+     * 直接问 scrollerRef，不猜。平滑滚动，中途每一帧都会走 onScroll，所以那颗
+     * 按钮会自己在越过阈值时消失——不需要另外收尾。
+     */
+    const scrollToTop = () => {
+      const sc = scrollerRef.current || scrollRef.current;
+      if (!sc) return;
+      try {
+        if (typeof sc.scrollTo === 'function') sc.scrollTo({ top: 0, behavior: 'smooth' });
+        else sc.scrollTop = 0;
+      } catch (err) {
+        sc.scrollTop = 0;
+      }
+    };
+
     return h(
       'div',
       {
@@ -6000,12 +6428,49 @@ const SEL_EMIT_MS = 120;
       h('div', { className: 'nw-veil nw-veil-top', ref: veilTopRef, 'aria-hidden': 'true' }),
       h('div', { className: 'nw-veil nw-veil-bot', ref: veilBotRef, 'aria-hidden': 'true' }),
       findBar,
+      // R248：回到本章开头。只在真滚下去了才出现，压在坞的上方——
+      // 它是「往上」的动作，和坞那颗「展开工具」的向下动作不该挤在一格。
+      showToTop && chapter
+        ? h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-totop',
+              title: NW.t('回到本章开头'),
+              'aria-label': NW.t('回到本章开头'),
+              onClick: (ev) => {
+                if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+                scrollToTop();
+              },
+            },
+            NW.icon('chevup', { size: 14 }),
+          )
+        : null,
       // R53c：角落胶囊里只剩「回到首页」和「锁定」。原来那颗标记铅笔被用户点名
       // 去掉了——标注是低频动作，不值得常驻一格视觉重量。入口改成选中字之后按
       // 右键（见 textarea 的 onContextMenu），菜单开在指针旁边。
       h(
             'div',
             { className: 'nw-surface-acts' },
+            onOutline
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-homebtn has-lbl',
+                    title: NW.t('本章大纲') + '（思维导图）',
+                    'aria-label': NW.t('本章大纲'),
+                    onClick: (ev) => {
+                      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+                      onOutline();
+                    },
+                  },
+                  // 用「分支/子树」而不是「列表」：列表在坞里是「目录」，两个图标
+                  // 撞脸会让左上角这颗看起来像另一个目录键。
+                  NW.icon('child', { size: 16 }),
+                  h('span', { className: 'nw-act-lbl' }, NW.t('大纲')),
+                )
+              : null,
             onHome
               ? h(
                   'button',

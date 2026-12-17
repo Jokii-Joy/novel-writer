@@ -129,7 +129,9 @@ check('两条整章替换路径共用 settleFullReplace 的记账', () => {
 check('草稿写入带上它所基于的正文签名', () => {
   const src = grab('writeDraftFor');
   assert(/record\.base = textSig\(baseText\)/.test(src), 'writeDraftFor 不再记录 base');
-  assert(/at: nowMs\(\)/.test(src), 'writeDraftFor 不再记录时间');
+  // R247: draft timestamps moved to epoch ms so a draft written just before a
+  // reload still compares correctly against `savedAt` (performance.now resets).
+  assert(/at: Date\.now\(\)/.test(src), 'writeDraftFor 不再记录时间');
   const now = grab('writeDraftNow');
   assert(/writeDraftFor\(id, ta\.value, lastSavedRef\.current\)/.test(now), 'writeDraftNow 不再把基准正文交给 writeDraftFor');
 });

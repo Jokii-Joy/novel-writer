@@ -7,8 +7,7 @@
 
   function errText(err, fallback) {
     if (!err) return fallback || '操作失败';
-    const msg = err && err.message ? String(err.message) : String(err);
-    const base = msg || fallback || '操作失败';
+    const base = NW.errText ? NW.errText(err, fallback) : (err && err.message ? String(err.message) : String(err));
     // R34: when every model was tried, the host's message for the last one is
     // rarely the whole story — name the models so 「失败了」 becomes actionable.
     const tried = err && Array.isArray(err.tried) ? err.tried : null;
@@ -51,6 +50,10 @@
   function ModalShell(props) {
     const { title, children, footer, width, onClose } = props;
     NW.useModalEscape(typeof onClose === 'function', onClose);
+    // F2：所有走 modal()/ModalShell 的对话框共用同一套焦点规则——打开时把焦点
+    // 送进正文，Tab 不许跑出 .nw-modal，关闭时（仍在最上层才）把焦点还给打开它
+    // 的控件。useDialogFocus() 返回一个 ref，挂到 .nw-modal 根节点上即可。
+    const boxRef = NW.useDialogFocus();
     const onPointerDown = (ev) => {
       if (ev.target === ev.currentTarget && typeof onClose === 'function') onClose();
     };
@@ -59,7 +62,7 @@
       { className: 'nw-modal-mask', role: 'presentation', onPointerDown: onPointerDown },
       h(
         'div',
-        { className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: width ? { maxWidth: width } : undefined },
+        { ref: boxRef, className: 'nw-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: width ? { maxWidth: width } : undefined },
         h('div', { className: 'nw-modal-head' }, h('h2', null, title)),
         h('div', { className: 'nw-modal-body' }, children),
         footer ? h('div', { className: 'nw-modal-foot' }, footer) : null,
@@ -764,6 +767,9 @@
     const [busy, setBusy] = useState(false);
     const [now, setNow] = useState(() => new Date());
     const night = p.night === true;
+    // F1：App 传入 hasPassword 真相。只有明确为 false 时才切到「还没设置
+    // 密码」的引导态；未传（旧调用/单独预览）保持原来的密码表单。
+    const noPassword = p.hasPassword === false;
     const inputRef = React.useRef(null);
 
     // R202: after a refused attempt focus must come back to the password box,
@@ -842,9 +848,40 @@
         'main',
         { className: 'nw-lock-main' },
         h('div', { className: 'nw-lock-eyebrow' }, night ? 'NIGHT STUDY · ' + NW.t('私密书房') : 'PRIVATE STUDY · ' + NW.t('私密书房')),
-        h('h2', { className: 'nw-lock-title' }, NW.t('书房已上锁')),
+        h('h2', { className: 'nw-lock-title' }, noPassword ? NW.t('书房还没有设置密码') : NW.t('书房已上锁')),
         h('div', { className: 'nw-lock-rule', 'aria-hidden': 'true' }),
-        h(
+        noPassword
+          ? h(
+              'div',
+              { className: 'nw-lock-form' },
+              h(
+                'div',
+                { className: 'nw-lock-error', role: 'status' },
+                NW.t('书房还没有设置密码，输入密码无法解锁。请先设置密码，或返回书房。'),
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '12px', flexWrap: 'wrap' } },
+                typeof p.onLockSetup === 'function'
+                  ? NW.ui.btn({ kind: 'primary', disabled: busy, children: NW.t('设置密码'), onClick: async () => {
+                      if (busy) return;
+                      setBusy(true);
+                      setError('');
+                      try {
+                        await p.onLockSetup();
+                      } catch (err) {
+                        setError(errText(err, '设置密码失败'));
+                      } finally {
+                        setBusy(false);
+                      }
+                    } })
+                  : null,
+                typeof p.onClose === 'function'
+                  ? NW.ui.btn({ disabled: busy, children: NW.t('返回书房'), onClick: () => { p.onClose(); } })
+                  : null,
+              ),
+            )
+          : h(
           'div',
           { className: 'nw-lock-form' },
           h(
@@ -882,7 +919,7 @@
           ),
         ),
         error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
-        p.onClose
+        !noPassword && p.onClose
           ? h(
               'button',
               { type: 'button', className: 'nw-lock-cancel', onClick: p.onClose, disabled: busy },
@@ -1176,7 +1213,8 @@
 
     const pickCover = async () => {
       try {
-        const files = await NW.io.pickFiles('image/*');
+        // R247: only these three are sniffed by the export pipeline (JPEG/PNG/GIF).
+        const files = await NW.io.pickFiles('image/jpeg,image/png,image/gif');
         const file = files && files[0];
         if (!file) return;
         const buffer = await file.arrayBuffer();
@@ -1223,7 +1261,7 @@
           h(
             'span',
             { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } },
-            cover ? h('span', { className: 'nw-dim' }, '已选择') : h('span', { className: 'nw-dim' }, '可选'),
+            cover ? h('span', { className: 'nw-dim' }, '已选择') : h('span', { className: 'nw-dim' }, '可选 JPG / PNG / GIF'),
             NW.ui.btn({ onClick: pickCover, disabled: busy, children: '选择…' }),
             cover ? NW.ui.btn({ kind: 'ghost', onClick: () => setCover(''), children: '清除' }) : null,
           ),
@@ -1402,7 +1440,18 @@
       setBusy(true);
       try {
         const api = p.editorApi && p.editorApi.current;
-        if (api && typeof api.setContent === 'function') api.setContent(result.text);
+        if (!api || typeof api.setContent !== 'function') {
+          if (typeof p.onToast === 'function') p.onToast('排版无法应用：编辑器尚未准备好。', 'error');
+          return;
+        }
+        // G6：setContent 的 Promise 在这份正文确认落盘时才 resolve(true)，写盘失败
+        // 会 resolve(false)。必须等它完成再刷新数据——否则 onRefreshData 读库可能
+        // 抢在写盘前，把旧文回灌进编辑器。落盘失败也绝不提示「已应用」。
+        const applied = await api.setContent(result.text);
+        if (applied === false) {
+          if (typeof p.onToast === 'function') p.onToast('排版没有保存成功，正文保持原样，请重试。', 'error');
+          return;
+        }
         if (typeof p.onRefreshData === 'function') await p.onRefreshData();
         if (typeof p.onToast === 'function') p.onToast('排版已应用到当前章节', 'ok');
         if (typeof p.onClose === 'function') p.onClose();
@@ -1510,7 +1559,9 @@
     /** Persists the folder / auto-save / encrypt trio, then mirrors once. */
     const persist = async (patch) => {
       const next = await p.onLibrary(patch);
-      if (!next) return null;
+      // F5：宿主没回配置就算失败——以前这里静默 return null，调用方的
+      // run() 当成功结束，开关停在用户拨到的位置却什么都没存。
+      if (!next) throw new Error('保存备份设置失败');
       setDir(String(next.dir || ''));
       setAuto(next.mirror === true);
       setEncrypt(next.encrypt === true);
@@ -1532,6 +1583,8 @@
       const marks = countOf('marks');
       const lore = countOf('lore');
       const revisions = countOf('revisions');
+      // R241: 书籍大纲也在快照里，恢复摘要少报它，读起来就像大纲被丢了。
+      const outlines = countOf('outlines');
       // R34: statuses live on the host, so the merge result — not the snapshot —
       // is what actually happened. Report it instead of implying a full restore.
       const merged = res && res.submissions && Number(res.submissions.imported) > 0
@@ -1544,6 +1597,7 @@
         chapters + ' 章',
         marks > 0 ? marks + ' 处标注' : '',
         lore > 0 ? lore + ' 条设定' : '',
+        outlines > 0 ? outlines + ' 个大纲节点' : '',
         revisions > 0 ? revisions + ' 条已接收建议' : '',
         merged > 0 ? merged + ' 条投稿状态' : '',
       ].filter(Boolean);
@@ -1562,7 +1616,7 @@
     // named instead of hidden behind 「小说与章节」.
     const confirmRestore = () =>
       NW.ui.confirm(
-        '恢复会用备份里的内容覆盖小说、章节、便签、标注、设定与已接收建议；备份里没有的部分会保留，不会清空。确定继续？',
+        '恢复会用备份里的内容覆盖小说、章节、便签、标注、设定、人物日志、大纲与已接收建议；备份里没有的部分会保留，不会清空。确定继续？',
         {
           title: '确认恢复',
           danger: true,
@@ -1660,11 +1714,13 @@
         NW.ui.toggle({
           checked: auto,
           onChange: (v) => {
-            setAuto(v);
             run('正在保存设置…', async () => {
               if (v && !String(dir || '').trim()) throw new Error('请先选择保存文件夹');
-              await persist({ dir: String(dir).trim(), mirror: v, encrypt: encrypt });
+              await persist({ dir: String(dir || '').trim(), mirror: v, encrypt: encrypt });
             });
+            // F5：不先 setAuto(v)。只有 persist 成功（宿主确实存下了新配置）后，
+            // 上面的 setAuto(next.mirror === true) 才更新控件；失败时开关保持原样，
+            // 错误由 run() 的 catch 显示出来。
           },
           label: '修改后自动保存',
         }),
@@ -1679,11 +1735,12 @@
         NW.ui.toggle({
           checked: encrypt,
           onChange: (v) => {
-            setEncrypt(v);
             run('正在保存设置…', async () => {
-              if (!String(dir || '').trim()) return;
-              await persist({ dir: String(dir).trim(), mirror: auto, encrypt: v });
+              // F5：没有目录时以前静默 return；现在明确报错，开关也不动。
+              if (!String(dir || '').trim()) throw new Error('请先选择保存文件夹');
+              await persist({ dir: String(dir || '').trim(), mirror: auto, encrypt: v });
             });
+            // F5：同上，不乐观更新 setEncrypt(v)，仅成功后由 persist 同步控件。
           },
           label: '加密保存',
         }),
@@ -2054,6 +2111,28 @@
      * `NW.crypto.changePassword` verifies against the stored verifier and only
      * then replaces it — the local helper here owns the DB re-sealing around it.
      */
+    // F4：改密/清密中途放弃时，刚被 decryptAllStrict 还原成明文的正文不能就
+    // 这么留在 IndexedDB 里——settings 仍显示「加密开启」，实际却是明文。
+    // 统一用当前可用的密钥（旧密码，或已在本机生效的新密码）尽力
+    // encryptAllStrict 封回去，并把结果明确告诉用户；加密本身也失败时只能
+    // 提示风险，至少不静默。
+    const resealAfterAbort = async (what) => {
+      try {
+        const report = await NW.db.encryptAllStrict();
+        const left = report && typeof report.failed === 'number' ? report.failed : 0;
+        if (left > 0) {
+          notify(what + '，但有 ' + left + ' 段正文未能重新加密，当前可能仍以明文保存，请解锁后重试', 'error');
+        } else {
+          notify(what + '，正文已恢复加密存储', 'info');
+        }
+      } catch (sealErr) {
+        notify(
+          what + '，且正文未能重新加密（' + errText(sealErr, '加密失败') + '），当前可能仍以明文保存，请解锁后重试',
+          'error',
+        );
+      }
+    };
+
     const setPassword = async () => {
       const changing = !!pwState.has;
       const nextValue = changing ? pwState.nextValue : pwState.value;
@@ -2072,6 +2151,9 @@
       }
       setBusy('设置密码…');
       let restored = 0;
+      // F4：decryptAllStrict 成功之后库里已经有明文；直到本次改密完成、
+      // 最终重新加密之前，任何中止/异常路径都必须先把它们封回去。
+      let decrypted = false;
       try {
         if (changing) {
           // Verify the old password without touching the key, then open every
@@ -2087,8 +2169,12 @@
             return;
           }
           const openedReport = await NW.db.decryptAllStrict();
+          decrypted = true;
           restored = openedReport.done;
           if (openedReport.failed > 0) {
+            // F4：解密有残留时旧密码仍然有效，先 best-effort 把已解开的正文加密
+            // 回去，再报告「已取消修改密码」——不能一走了之留下明文。
+            await resealAfterAbort('改密已取消');
             setPwState((prev) => Object.assign({}, prev, {
               error: '有 ' + openedReport.failed + ' 段正文无法解密，已取消修改密码',
             }));
@@ -2098,15 +2184,15 @@
           try {
             changed = await NW.crypto.changePassword(oldValue, nextValue);
           } catch (err) {
-            // host-mirror: the new password already took effect locally. Re-seal
-            // with it before surfacing the error, or the rows just decrypted stay
-            // plaintext while the UI still says encryption is on.
-            if (err && err.code === 'host-mirror') {
-              try { await NW.db.encryptAllStrict(); } catch (sealErr) { /* the error wins */ }
-            }
+            // F4：host-mirror 时新密码已在本机生效；其它异常时旧密钥仍可用。
+            // 无论哪一种都走下面 catch 里的统一兜底（resealAfterAbort），把刚
+            // 解开的正文重新加密后再把原错误抛给用户。
             throw err;
           }
           if (!changed) {
+            // F4：changePassword 返回 false 时本机仍是旧密码/旧密钥，同样要先把
+            // 明文加密封回去，再提示「密码错误」。
+            await resealAfterAbort('改密未生效');
             setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
             return;
           }
@@ -2126,6 +2212,9 @@
           notify('已加密 ' + sealed + ' 段正文', 'info');
         }
       } catch (err) {
+        // F4：任何让改密中途失败的异常（changePassword 的 host-mirror、后续
+        // 刷新/设置抛错等）都在这里统一 best-effort 重新加密，再报原错误。
+        if (changing && decrypted) await resealAfterAbort('改密失败');
         setPwState((prev) => Object.assign({}, prev, { error: errText(err, '设置密码失败') }));
       } finally {
         setBusy('');
@@ -2138,6 +2227,9 @@
         return;
       }
       setBusy('清除密码…');
+      // F4：与改密同理——decryptAllStrict 之后若中止（有残留/clearPassword
+      // 返回 false），必须先把明文封回去，settings 仍显示加密开启时尤其如此。
+      let decrypted = false;
       try {
         // Verify against the stored verifier without dropping the key yet: the
         // ciphertext must be opened up BEFORE the password (and key) go away,
@@ -2150,8 +2242,10 @@
         // R239/A10: never clear the password when a row failed to open —
         // clearing drops the key and leaves that ciphertext unreadable forever.
         const openReport = await NW.db.decryptAllStrict();
+        decrypted = true;
         const restored = openReport.done;
         if (openReport.failed > 0) {
+          await resealAfterAbort('清除密码已取消');
           setPwState((prev) => Object.assign({}, prev, {
             error: '有 ' + openReport.failed + ' 段正文无法解密，已取消清除密码',
           }));
@@ -2159,6 +2253,7 @@
         }
         const ok = await NW.crypto.clearPassword(pwState.value);
         if (!ok) {
+          await resealAfterAbort('清除密码未生效');
           setPwState((prev) => Object.assign({}, prev, { error: NW.t('密码错误') }));
           return;
         }
@@ -5413,7 +5508,14 @@
         // Forced: the throttle exists for browsing, not for overwriting text.
         if (typeof p.onSnapshotVersion === 'function') await p.onSnapshotVersion(true);
         const api = p.editorApi && p.editorApi.current;
-        if (api && typeof api.setContent === 'function') api.setContent(row.content || '');
+        let applied = true;
+        if (api && typeof api.setContent === 'function') applied = await api.setContent(row.content || '');
+        if (applied === false) {
+          // R247: the version is in the editor but the write failed — keep the
+          // dialog open with the error instead of claiming success.
+          setError('这一版已经放进编辑器，但没能保存成功，请重试');
+          return;
+        }
         if (typeof p.onRefreshData === 'function') await p.onRefreshData();
         if (typeof p.onToast === 'function') p.onToast('已恢复历史版本', 'ok');
         if (typeof p.onClose === 'function') p.onClose();
@@ -5542,6 +5644,1263 @@
    * 它刻意不做成"知识库"：一栏、一张卡、四类，写完就关。正文永远不引用它，
    * 所以删掉也不会碰稿子。
    */
+  // ================================================== R241 · F1-a 书籍大纲 ====
+  //
+  // 思维导图画布（NW.OutlineCanvas）+ 右侧「节点详情」。数据全走 `NW.db` 的
+  // outlines 桶，坐标不落盘。契约 §3 的硬规矩在这里落地：
+  //   · 中心主题节点 = 书名，虚拟的，不落盘（U-1 / §3.3）
+  //   · 删除必须走既有 `NW.ui.confirm({ danger: true })`，文案区分有子节点 / 叶子，
+  //     取消时不得写盘、不得乐观移除（U-14 / 【裁定 Q5 / Q19】）
+  //   · 「生成章节」只把标题带进章节，**绝不**把摘要塞进正文（【裁定 Q6】）
+  //   · Esc 落在输入框里只退出编辑、不关对话框（U-2）
+  // ===========================================================================
+  NW.dialogs.Outline = function Outline(props) {
+    const p = props || {};
+    const page = p.page === true;
+    const novelId = String((p.dialog && p.dialog.novelId) || (p.novel && p.novel.id) || p.novelId || '');
+    // 「只看本章」：从某章的编辑页进来时，只画这一章挂到的那一支。
+    const focusChapterId = p.focusChapterId == null ? '' : String(p.focusChapterId);
+    const [scope, setScope] = useState(focusChapterId ? 'chapter' : 'book');
+    const [rows, setRows] = useState(null); // null = 读取中
+    const [chapters, setChapters] = useState(Array.isArray(p.chapters) ? p.chapters : []);
+    const [rootTitle, setRootTitle] = useState('');
+    const [selectedId, setSelectedId] = useState('');
+    // R245：整屏页默认只显示导图；选中节点后才浮出内容面板。
+    const [panelOpen, setPanelOpen] = useState(false);
+    // R246：内容栏开合不再重新 fit（缩放会跳），只把画布平移半个侧栏宽。
+    const [panSignal, setPanSignal] = useState({ seq: 0, dx: 0 });
+    const panelPrevRef = useRef(false);
+    const titleRef = useRef(null);
+    useEffect(() => {
+      if (panelPrevRef.current === panelOpen) return undefined;
+      const opening = panelOpen;
+      panelPrevRef.current = panelOpen;
+      setPanSignal((s) => ({ seq: s.seq + 1, dx: opening ? -176 : 176 }));
+      return undefined;
+    }, [panelOpen]);
+    // 内容栏一打开（或换了一个节点）就把光标放进标题：新建小节后可以直接命名，
+    // 不用再点一次输入框。只依赖 panelOpen / selectedId，不跟着 rows 重读抢焦点。
+    useEffect(() => {
+      if (!panelOpen || !selectedId) return;
+      const input = titleRef.current;
+      if (input && typeof input.focus === 'function') {
+        input.focus();
+        if (typeof input.select === 'function') input.select();
+      }
+    }, [panelOpen, selectedId]);
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [titleDraft, setTitleDraft] = useState('');
+    const [summaryDraft, setSummaryDraft] = useState('');
+    const [pick, setPick] = useState('');
+
+    const toast = useCallback(
+      (message, kind) => {
+        if (typeof p.onToast === 'function') p.onToast(message, kind);
+      },
+      [p],
+    );
+
+    const reload = useCallback(async () => {
+      if (!novelId) {
+        setRows([]);
+        setError('这本书不存在或已被删除');
+        return;
+      }
+      try {
+        const novel = await NW.db.getNovel(novelId);
+        if (!novel) {
+          setRows([]);
+          setError('这本书不存在或已被删除');
+          return;
+        }
+        setRootTitle(String(novel.title || '未命名小说'));
+        const list = await NW.db.listOutlines(novelId, { enrich: true });
+        setRows(Array.isArray(list) ? list : []);
+        // L2：章节树要跟着大纲一起刷新——「未进大纲的章节」和章节选择器都靠它。
+        if (typeof NW.db.listChapters === 'function') {
+          const chapterRows = await NW.db.listChapters(novelId);
+          setChapters(Array.isArray(chapterRows) ? chapterRows : []);
+        }
+      } catch (err) {
+        // 读失败按契约归一为 [] + 错误行（照 NW.dialogs.Lore 的 reload）。
+        setRows([]);
+        setError(errText(err, '读取大纲失败'));
+      }
+    }, [novelId]);
+
+    useEffect(() => {
+      reload();
+    }, [reload]);
+
+    const selected = useMemo(() => {
+      if (!Array.isArray(rows) || !selectedId) return null;
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && String(rows[i].id) === selectedId) return rows[i];
+      }
+      return null;
+    }, [rows, selectedId]);
+
+    const bookChaptersAll = Array.isArray(chapters) ? chapters : [];
+    const focusChapter = focusChapterId
+      ? bookChaptersAll.find((row) => row && String(row.id) === focusChapterId) || null
+      : null;
+
+    /** 这一章挂到的那个大纲节点（一章最多一个节点绑定，DB 层保证）。 */
+    const focusNode = useMemo(() => {
+      if (!Array.isArray(rows) || !focusChapterId) return null;
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && String(rows[i].chapterId || '') === focusChapterId) return rows[i];
+      }
+      return null;
+    }, [rows, focusChapterId]);
+
+    /**
+     * 画布上真正渲染的那几行。
+     *
+     * 「只看本章」= 这一章那一支（节点自己 + 全部子孙）；分支里任何一个节点在全书
+     * 里被折叠过，这里都强制展开；就算它的上级卷被折叠，本章节点也强制可见——
+     * 这是一个只读结构的局部视图，被折叠藏起来就等于「本章没有内容」。不改盘。 
+     */
+    const viewRows = useMemo(() => {
+      if (!Array.isArray(rows)) return [];
+      if (scope !== 'chapter') return rows;
+      if (!focusNode || typeof NW.outlineLayout.subtree !== 'function') return [];
+      const baseDepth = Number(focusNode.depth) || 0;
+      return NW.outlineLayout.subtree(rows, focusNode.id).map((row) => {
+        if (!row) return row;
+        // 这一支被单独拎出来后，深度从本章节点重新起算：否则上级卷被折叠时，
+        // 本章节点会带着原来的 depth 落在很右边的空列上。
+        const patch = { depth: Math.max(0, (Number(row.depth) || 0) - baseDepth) };
+        if (row.collapsed === true || row.visible === false) {
+          patch.collapsed = false;
+          patch.visible = true;
+        }
+        return Object.assign({}, row, patch);
+      });
+    }, [rows, scope, focusNode]);
+
+    const scopeStats = useMemo(() => {
+      const list = Array.isArray(viewRows) ? viewRows : [];
+      let done = 0;
+      let writing = 0;
+      let words = 0;
+      let volumes = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const node = list[i];
+        const chapter = node && node.chapter;
+        const n = chapter ? Number(chapter.wordCount) || 0 : 0;
+        if (node && node.state === 'done') done += 1;
+        if (node && node.state === 'writing') writing += 1;
+        if (node && String(node.kind || 'chapter') === 'volume') volumes += 1;
+        words += n;
+      }
+      // R265 · 两级大纲里「卷」是上层不是一节：顶栏分开报「N 卷 · M 章」，
+      // 不再把 2 个卷 + 4 个章说成「6 节」。
+      return {
+        total: list.length,
+        done: done,
+        writing: writing,
+        words: words,
+        volumes: volumes,
+        chapters: list.length - volumes,
+      };
+    }, [viewRows]);
+
+    /**
+     * R246 · L2：章节树里存在、但还没有任何大纲节点绑定的章。
+     * 这是「大纲看不见全书」的补丁——作者可以从这里一键补进大纲。
+     */
+    const unboundChapters = useMemo(() => {
+      if (!Array.isArray(rows)) return [];
+      const bound = new Set();
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i] && rows[i].chapterId) bound.add(String(rows[i].chapterId));
+      }
+      return bookChaptersAll.filter((row) => row && !bound.has(String(row.id)));
+    }, [rows, bookChaptersAll]);
+
+    /** 从本章节点往上的标题链，页头用来告诉作者「现在看的是哪一支」。 */
+    const focusPath = useMemo(() => {
+      if (!focusNode || !Array.isArray(rows)) return [];
+      const byId = new Map(rows.map((row) => [String(row.id), row]));
+      const out = [];
+      let cursor = focusNode;
+      let guard = 0;
+      while (cursor && guard < 40) {
+        out.unshift(String(cursor.title || '未命名'));
+        cursor = cursor.parentId == null ? null : byId.get(String(cursor.parentId));
+        guard += 1;
+      }
+      return out;
+    }, [focusNode, rows]);
+
+    // 进「只看本章」或首次读到数据时，选中这一章那个节点：右侧详情直接是可操作的
+    // 标题 / 摘要 / 绑定 / 删除 / 加子节点，不用再找一遍。
+    useEffect(() => {
+      if (scope !== 'chapter' || !focusNode) return;
+      setSelectedId((prev) => (prev ? prev : String(focusNode.id)));
+    }, [scope, focusNode]);
+
+    useEffect(() => {
+      setTitleDraft(selected ? String(selected.title || '') : '');
+      setSummaryDraft(selected ? String(selected.summary || '') : '');
+      setPick('');
+    }, [selectedId, rows]);
+
+    /** 只改内容不动结构：布局层的结构签名不含这些字段，所以不会重排整棵树。 */
+    const patchRow = (id, patch) => {
+      setRows((prev) =>
+        Array.isArray(prev)
+          ? prev.map((row) =>
+              row && String(row.id) === String(id) ? Object.assign({}, row, patch) : row,
+            )
+          : prev,
+      );
+    };
+
+    /**
+     * R261 · 大纲只分两级：根上放「卷 / 章 / 场景 / 设定」，只有「卷」能收子节点，
+     * 并且卷下面只能放「章」；章是叶子。
+     *   parentId == null          → 在根上新建一章；
+     *   parentId → 卷             → 在卷下新建一章；
+     *   parentId → 章（afterId）  → 「下一章」：插在这一章后面（同一组兄弟里）；
+     *   parentId → 场景 / 设定    → 它们不能再挂子节点，退回到根上新建一章。
+     */
+    const createNode = async (parentId, opts) => {
+      if (!novelId || busy) return null;
+      setBusy('新建中…');
+      setError('');
+      try {
+        const all = Array.isArray(rows) ? rows : [];
+        const parent = parentId == null
+          ? null
+          : all.find((row) => String(row.id) === String(parentId)) || null;
+        const afterId = opts && opts.afterId != null ? String(opts.afterId) : '';
+        let targetParentId = null;
+        if (parent && parent.kind === 'volume') {
+          targetParentId = String(parent.id);
+        } else if (parent && parent.kind === 'chapter') {
+          // 「下一章」：跟这一章同级。父级只可能是卷或根（旧数据里可能是上级章）。
+          const grand = parent.parentId == null
+            ? null
+            : all.find((row) => String(row.id) === String(parent.parentId)) || null;
+          targetParentId = grand && grand.kind === 'volume' ? String(grand.id) : null;
+        }
+        const created = await NW.db.createOutline(novelId, {
+          parentId: targetParentId,
+          kind: 'chapter',
+          title: '未命名章节',
+          ...(afterId ? { afterId: afterId } : {}),
+        });
+        await reload();
+        if (created && created.id) {
+          setSelectedId(String(created.id));
+          return created;
+        }
+        setError('这个位置放不下新节点');
+        return null;
+      } catch (err) {
+        setError(errText(err, '新建大纲失败'));
+        return null;
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /**
+     * 「这一章还没有大纲节点」时的唯一动作：建一个以章名命名的节点并绑上。
+     * 只在页面的本章视图里出现，避免让作者去全书里自己找位置。
+     */
+    const createForFocusChapter = async () => {
+      if (!novelId || !focusChapterId || busy) return;
+      setBusy('新建中…');
+      setError('');
+      try {
+        const title = String((focusChapter && focusChapter.title) || '未命名章节');
+        const created = await NW.db.createOutline(novelId, {
+          parentId: null,
+          kind: 'chapter',
+          title: title,
+        });
+        if (!created || !created.id) throw new Error('新建大纲失败');
+        await NW.db.bindOutlineChapter(created.id, focusChapterId);
+        await reload();
+        setSelectedId(String(created.id));
+        toast('已把「' + title + '」挂进大纲', 'ok');
+      } catch (err) {
+        setError(errText(err, '新建大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const renameNode = async (id, title) => {
+      const text = String(title || '').trim();
+      if (!text) return;
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(id, { title: text });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        patchRow(id, { title: next.title, updatedAt: next.updatedAt });
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      }
+    };
+
+    const saveTitle = async () => {
+      if (!selected) return;
+      const text = String(titleDraft || '').trim();
+      if (!text) {
+        setTitleDraft(String(selected.title || ''));
+        toast('标题不能为空', 'warn');
+        return;
+      }
+      if (text === String(selected.title || '')) return;
+      await renameNode(selected.id, text);
+    };
+
+    const saveSummary = async () => {
+      if (!selected) return;
+      // 摘要不做 trim（契约 §3.8）：作者可能用缩进排版。
+      const text = String(summaryDraft == null ? '' : summaryDraft);
+      if (text === String(selected.summary || '')) return;
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(selected.id, { summary: text });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        patchRow(selected.id, { summary: next.summary, updatedAt: next.updatedAt });
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      }
+    };
+
+    const toggleCollapse = async (id, collapsed) => {
+      setError('');
+      try {
+        await NW.db.setOutlineCollapsed(id, collapsed === true);
+      } catch (err) {
+        setError(errText(err, '保存折叠状态失败'));
+      }
+      // 折叠 / 展开会改变可见子树，必须重读（visible / descendantCount 是派生值）。
+      await reload();
+    };
+
+    const expandNode = async (id) => {
+      try {
+        await NW.db.setOutlineCollapsed(id, false);
+      } catch (err) {
+        setError(errText(err, '展开失败'));
+      }
+      await reload();
+    };
+
+    /** 画布拖拽落定：只在这里写一次盘（U-4）；返回 false 时画布回弹 + toast。 */
+    const moveNode = async (id, parentId, orderIndex) => {
+      setError('');
+      try {
+        const ok = await NW.db.moveOutline(id, parentId, orderIndex);
+        await reload();
+        return ok === true;
+      } catch (err) {
+        setError(errText(err, '移动大纲失败'));
+        await reload();
+        return false;
+      }
+    };
+
+    const removeNode = async (node) => {
+      if (!node || busy) return;
+      // 【裁定 Q19 / U-14】N 必须取 enrich 派生的 descendantCount——折叠态下画布上
+      // 肉眼可见的子节点是 0，照着数会谎报「没有子节点」。
+      const count = Number(node.descendantCount) || 0;
+      const title = String(node.title || '未命名大纲');
+      const message = count > 0
+        ? '删除「' + title + '」？它下面的 ' + count + ' 个子节点会一起删除，删除后无法恢复。'
+        : '删除「' + title + '」？删除后无法恢复。';
+      const ok = await NW.ui.confirm(message, { title: '删除大纲节点', danger: true, okText: '删除' });
+      // 取消 = 不发起任何写盘，也不得先把节点从画布上拿掉（U-14 细则 5）。
+      if (!ok) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteOutline(node.id);
+        setSelectedId('');
+        setPanelOpen(false);
+        await reload();
+      } catch (err) {
+        setError(errText(err, '删除大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const generateChapter = async (node) => {
+      if (!node || busy) return;
+      setBusy('生成章节中…');
+      setError('');
+      try {
+        // 【裁定 Q6】只把标题带进章节；摘要**绝不**进正文。
+        const result = await NW.db.createChapterFromOutline(novelId, node.id);
+        await reload();
+        if (result && result.chapter && result.chapter.id) {
+          setSelectedId(String(node.id));
+        }
+        if (typeof p.onAfterReplace === 'function') await p.onAfterReplace();
+        toast(
+          result && result.created === false
+            ? '这个节点已经绑了章节'
+            : '已生成章节「' + String((result && result.chapter && result.chapter.title) || node.title || '') + '」，正文待写',
+          'ok',
+        );
+      } catch (err) {
+        setError(errText(err, '生成章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：节点的类型。卷 / 伏笔不能绑章节，改成卷时会解除绑定。 */
+    const setKind = async (node, kind) => {
+      if (!node || busy || !kind) return;
+      const nextKind = String(kind);
+      if (nextKind === String(node.kind || 'chapter')) return;
+      // R261 · 两级大纲：卷只能放最外层；卷下面只能放「章」；下面还挂着章的卷
+      // 不能改成别的类型（章是叶子）。先在这里拦下，别等写盘被拒后报「保存失败」。
+      if (nextKind !== 'volume' && node.hasChildren === true) {
+        toast('下面还挂着章节的卷不能改成别的类型', 'warn');
+        return;
+      }
+      const parentRow = node.parentId == null
+        ? null
+        : (rows || []).find((row) => String(row.id) === String(node.parentId)) || null;
+      if (parentRow && nextKind === 'volume') {
+        toast('卷只能放在最外层', 'warn');
+        return;
+      }
+      if (parentRow && parentRow.kind === 'volume' && nextKind !== 'chapter') {
+        toast('卷下面只能放「章」', 'warn');
+        return;
+      }
+      if (node.chapterId && (nextKind === 'volume' || nextKind === 'note')) {
+        const ok = await NW.ui.confirm(
+          '改成「' + (nextKind === 'volume' ? '卷' : '伏笔 / 设定') + '」会解除和「'
+            + String((node.chapter && node.chapter.title) || '当前章节') + '」的绑定。确定吗？',
+          { title: '切换节点类型', danger: true },
+        );
+        if (!ok) return;
+      }
+      setBusy('保存中…');
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(node.id, { kind: nextKind });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：手动状态。'auto' = 交回给章节字数自动判断。 */
+    const setStatus = async (node, value) => {
+      if (!node || busy) return;
+      setBusy('保存中…');
+      setError('');
+      try {
+        const next = await NW.db.updateOutline(node.id, {
+          status: value === 'auto' ? '' : String(value),
+        });
+        if (!next) {
+          setError('保存大纲失败');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '保存大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** L2：把章节树里漏掉的章全部补进大纲。 */
+    const importAllChapters = async () => {
+      if (busy) return;
+      setBusy('导入中…');
+      setError('');
+      try {
+        const result = await NW.db.importChaptersToOutline(novelId);
+        await reload();
+        toast(
+          result && result.created
+            ? '已把 ' + result.created + ' 章补进大纲'
+            : '没有需要补的章节',
+          'ok',
+        );
+      } catch (err) {
+        setError(errText(err, '导入章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** R261：只补某一章。大纲只分两级，一律平铺到根上建成一章。 */
+    const attachChapter = async (chapterId) => {
+      if (!novelId || !chapterId || busy) return;
+      const chapter = bookChaptersAll.find((row) => String(row.id) === String(chapterId));
+      if (!chapter) return;
+      setBusy('补进大纲中…');
+      setError('');
+      try {
+        const created = await NW.db.createOutline(novelId, {
+          parentId: null,
+          chapterId: String(chapterId),
+          kind: 'chapter',
+          title: String(chapter.title || '未命名章节'),
+        });
+        await reload();
+        if (created && created.id) setSelectedId(String(created.id));
+        toast('已把「' + String(chapter.title || '') + '」补进大纲', 'ok');
+      } catch (err) {
+        setError(errText(err, '补进大纲失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const bindExisting = async (node, chapterId) => {
+      if (!node || !chapterId || busy) return;
+      setBusy('绑定中…');
+      setError('');
+      try {
+        const next = await NW.db.bindOutlineChapter(node.id, String(chapterId));
+        if (!next) {
+          setError('这一卷下面还有章节，不能直接把它变成「章」');
+          toast('这一卷下面还有章节，不能直接关联为章', 'warn');
+          return;
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '绑定章节失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const unbind = async (node) => {
+      if (!node || busy) return;
+      setBusy('解绑中…');
+      setError('');
+      try {
+        await NW.db.bindOutlineChapter(node.id, null);
+        await reload();
+      } catch (err) {
+        setError(errText(err, '解绑失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
+    const jumpToChapter = (chapterId) => {
+      if (typeof p.onSelectChapter === 'function') p.onSelectChapter(chapterId);
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+
+    // 这本书的章节，给「绑定已有章节」下拉用。
+    const bookChapters = (Array.isArray(chapters) ? chapters : [])
+      .filter((row) => row && String(row.novelId) === novelId)
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(a.order) || 0) - (Number(b.order) || 0)
+          || String(a.id).localeCompare(String(b.id)),
+      );
+
+    // R265 · 面板上的小标签共用的名字表（和画布上的类型 / 状态一一对应）。
+    const KIND_NAMES = { volume: '卷', chapter: '章', scene: '场景', note: '伏笔' };
+    const STATE_NAMES = { done: '已写', writing: '在写', todo: '待写' };
+
+    const detail = (() => {
+      if (!selected) {
+        return h(
+          'div',
+          { className: 'nw-outline-detail nw-outline-detail-empty' },
+          rows == null ? NW.ui.spinner('读取…') : '点一个节点，这里显示它的详情。',
+        );
+      }
+      const chapter = selected.chapter || null;
+      const words = chapter ? Number(chapter.wordCount) || 0 : 0;
+      const state = String(selected.bindState || 'unbound');
+      const kind = String(selected.kind || 'chapter');
+      const canBind = kind === 'chapter' || kind === 'scene';
+      const statusValue = selected.stateAuto ? 'auto' : String(selected.status || 'auto');
+      const bindText = state === 'bound'
+        ? chapter
+          ? '已绑定：' + String(chapter.title || '未命名章节') + ' · ' + words + ' 字'
+            + (words === 0 ? ' · 正文待写' : '')
+          : '已绑定章节'
+        : state === 'orphan'
+          ? '章节已删除（可以解绑或重新绑定）'
+          : '未绑定章节';
+      const acts = [];
+      if (canBind && state !== 'bound') {
+        acts.push(
+          NW.ui.btn({
+            kind: 'primary',
+            disabled: !!busy,
+            onClick: () => generateChapter(selected),
+            children: '生成章节',
+          }),
+        );
+      }
+      if (state === 'bound' && chapter) {
+        acts.push(
+          NW.ui.btn({
+            disabled: !!busy,
+            onClick: () => jumpToChapter(chapter.id),
+            children: '跳到该章',
+          }),
+        );
+      }
+      if (state !== 'unbound') {
+        acts.push(
+          NW.ui.btn({
+            disabled: !!busy,
+            onClick: () => unbind(selected),
+            children: '解绑',
+          }),
+        );
+      }
+      const picker = canBind && (state === 'unbound' || state === 'orphan')
+        ? h(
+            'div',
+            { className: 'nw-outline-pick' },
+            NW.ui.select({
+              value: pick,
+              ariaLabel: '选择要绑定的章节',
+              options: [{ value: '', label: '选一章…' }].concat(
+                bookChapters.map((row, index) => ({
+                  value: String(row.id),
+                  label: NW.chapterLabel
+                    ? NW.chapterLabel(row, index + 1)
+                    : ('第 ' + (index + 1) + ' 章 · ' + String(row.title || '未命名章节')),
+                })),
+              ),
+              onChange: (value) => setPick(value),
+            }),
+            NW.ui.btn({
+              disabled: !!busy || !pick,
+              onClick: () => bindExisting(selected, pick),
+              children: state === 'orphan' ? '重新绑定' : '绑定已有章节',
+            }),
+          )
+        : null;
+      const summaryLength = String(summaryDraft || '').trim().length;
+      const titleLength = String(titleDraft || '').length;
+      // R265 · 「节点内容」不再是一摞 label + input：每一块都是一张有标题行
+      // （标签 + 计数）的小卡片，绑定关系放进独立的一张卡，长说明收进 <details>。
+      // 可访问性标签（aria-label）和按钮文字保持原样，读屏和测试照旧找得到。
+      return h(
+        'div',
+        { className: 'nw-outline-detail' },
+        h(
+          'div',
+          { className: 'nw-omp-field nw-omp-field-title' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '标题'),
+            h('span', { className: 'nw-omp-field-count' }, titleLength + ' / 80'),
+          ),
+          h('input', {
+            className: 'nw-input',
+            ref: titleRef,
+            value: titleDraft,
+            maxLength: 80,
+            spellCheck: false,
+            'aria-label': '节点标题',
+            onChange: (ev) => setTitleDraft(ev.target.value),
+            onBlur: saveTitle,
+            onKeyDown: (ev) => {
+              if (ev.key === 'Enter') {
+                ev.preventDefault();
+                if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+              }
+            },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'nw-omp-field' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '类型'),
+            h(
+              'span',
+              { className: 'nw-omp-field-count' },
+              canBind ? '可关联章节' : kind === 'volume' ? '章节的上层' : '自由节点',
+            ),
+          ),
+          NW.ui.seg({
+            value: kind,
+            ariaLabel: '大纲节点类型',
+            options: [
+              { value: 'volume', label: '卷' },
+              { value: 'chapter', label: '章' },
+              { value: 'scene', label: '场景' },
+              { value: 'note', label: '伏笔' },
+            ],
+            onChange: (value) => setKind(selected, value),
+          }),
+        ),
+        canBind
+          ? h(
+              'div',
+              { className: 'nw-omp-field' },
+              h(
+                'div',
+                { className: 'nw-omp-field-head' },
+                h('span', { className: 'nw-omp-field-label' }, '写作状态'),
+                h(
+                  'span',
+                  { className: 'nw-omp-field-count' },
+                  selected.stateAuto ? '按章节自动' : '手动指定',
+                ),
+              ),
+              NW.ui.seg({
+                value: statusValue,
+                ariaLabel: '写作状态',
+                options: [
+                  { value: 'auto', label: '自动' },
+                  { value: 'todo', label: '待写' },
+                  { value: 'writing', label: '在写' },
+                  { value: 'done', label: '已写' },
+                ],
+                onChange: (value) => setStatus(selected, value),
+              }),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'nw-omp-field nw-omp-field-summary' },
+          h(
+            'div',
+            { className: 'nw-omp-field-head' },
+            h('span', { className: 'nw-omp-field-label' }, '摘要'),
+            h('span', { className: 'nw-omp-field-count' }, summaryLength + ' 字'),
+          ),
+          h('textarea', {
+            className: 'nw-textarea',
+            rows: 6,
+            maxLength: 2000,
+            value: summaryDraft,
+            spellCheck: false,
+            'aria-label': '节点摘要',
+            placeholder: '这一段要发生什么？写给以后接着写的自己。',
+            onChange: (ev) => setSummaryDraft(ev.target.value),
+            onBlur: saveSummary,
+          }),
+        ),
+        h(
+          'div',
+          { className: 'nw-outline-bind', 'data-state': canBind ? state : 'note' },
+          h(
+            'div',
+            { className: 'nw-omp-bindhead' },
+            h('span', { className: 'nw-omp-field-label' }, '关联章节'),
+            canBind
+              ? h(
+                  'span',
+                  { className: 'nw-omp-bindchip', 'data-state': state },
+                  state === 'bound' ? '已绑定' : state === 'orphan' ? '章节已删除' : '未绑定',
+                )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'nw-outline-bindstate', 'data-state': canBind ? state : 'note' },
+            canBind
+              ? bindText
+              : kind === 'volume'
+                ? '卷是章节的上层，不绑定正文；在卷卡片的加号上新建一章。'
+                : '伏笔是自由节点，不绑定正文，可以先把想法记在这里。',
+          ),
+          acts.length ? h('div', { className: 'nw-outline-bindacts' }, acts) : null,
+          picker,
+        ),
+        h(
+          'div',
+          { className: 'nw-outline-acts nw-outline-acts-dup' },
+          // R261 · 只有「卷」能往下加章；「章」是叶子，只能在后面接下一章。
+          String(selected.kind || 'chapter') === 'volume'
+            ? NW.ui.btn({
+                disabled: !!busy,
+                onClick: () => createNode(selected.id),
+                children: '在卷下新建一章',
+              })
+            : selected.kind === 'chapter'
+              ? NW.ui.btn({
+                  disabled: !!busy,
+                  onClick: () => {
+                    setPanelOpen(false);
+                    createNode(selected.id, { afterId: selected.id });
+                  },
+                  children: '新建下一章',
+                })
+              : null,
+          NW.ui.btn({
+            kind: 'danger',
+            disabled: !!busy,
+            onClick: () => removeNode(selected),
+            children: '删除节点',
+          }),
+        ),
+        h(
+          'details',
+          { className: 'nw-omp-helpbox' },
+          h('summary', null, '操作提示'),
+          h(
+            'p',
+            { className: 'nw-outline-footnote' },
+            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章是叶子。选中章后用顶部的「新建下一章」在它后面接一章。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
+          ),
+        ),
+      );
+    })();
+
+    /**
+     * 【U-2】Esc 落在输入框里只 `blur()` 退出编辑，不关对话框。
+     * 走既有的 `NW.useModalEscape`（Escape 归属栈）：上面叠着确认框时，这份监听
+     * 根本不是栈顶，不会抢走那一次 Esc。
+     */
+    const onEsc = () => {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (active && active.closest && active.closest('.nw-input, .nw-textarea')) {
+        try {
+          active.blur();
+        } catch (err) {
+          /* 失焦失败也不能把对话框关掉 */
+        }
+        return;
+      }
+      // 整屏页：Esc 先收内容浮层，再按一次才回写作。
+      if (page && panelOpen) {
+        setPanelOpen(false);
+        return;
+      }
+      if (typeof p.onClose === 'function') p.onClose();
+    };
+    NW.useModalEscape(true, onEsc);
+    const boxRef = NW.useDialogFocus();
+
+    const scopeEmpty = scope === 'chapter' && rows != null && !focusNode;
+    // R261 · 这一章只挂了一个节点：大纲只分两级，章就是叶子，不再往下拆小节。
+    // 不再画「书名 → 一张孤零零的卡」，改成一张本章工作台：看字数 / 状态 / 简介，
+    // 需要改内容就进全书画布编辑这张卡，或者直接回正文写这一章。
+    const scopeLeafEmpty = scope === 'chapter' && !!focusNode && viewRows.length === 1;
+    const focusSummaryText = String(
+      (focusNode && (focusNode.summary || (focusNode.chapter && focusNode.chapter.summary))) || '',
+    ).trim();
+    const focusWords = focusNode && focusNode.chapter ? Number(focusNode.chapter.wordCount) || 0 : 0;
+    const focusTarget = focusNode && focusNode.chapter ? Number(focusNode.chapter.targetWords) || 0 : 0;
+    const focusPct = focusTarget > 0 ? Math.min(100, Math.round((focusWords / focusTarget) * 100)) : 0;
+
+    const stage = scopeEmpty
+      ? h(
+          'div',
+          { className: 'nw-outline-stage nw-omp-stage-empty' },
+          h(
+            'div',
+            { className: 'nw-omp-empty' },
+            h('strong', null, '这一章还没有大纲'),
+            h(
+              'p',
+              null,
+              '给「' + String((focusChapter && focusChapter.title) || '当前章')
+                + '」建一个章节节点，记下这一章要写的内容。',
+            ),
+            NW.ui.btn({
+              kind: 'primary',
+              disabled: !!busy,
+              onClick: createForFocusChapter,
+              children: '建一个本章节点',
+            }),
+          ),
+        )
+      : scopeLeafEmpty
+        ? h(
+            'div',
+            { className: 'nw-outline-stage nw-omp-stage-empty', 'data-leaf': '1' },
+            h(
+              'div',
+              { className: 'nw-omp-empty nw-omp-leaf' },
+              h('div', { className: 'nw-omp-empty-kicker' }, '本章 · 骨架'),
+              h(
+                'div',
+                { className: 'nw-omp-leafgrid' },
+                h(
+                  'div',
+                  { className: 'nw-omp-leafmain' },
+                  h('strong', null, '「' + String(focusNode.title || '本章') + '」就是这一章的大纲'),
+                  h(
+                    'p',
+                    null,
+                    '这张卡已关联「'
+                      + String((focusNode.chapter && focusNode.chapter.title) || (focusChapter && focusChapter.title) || '本章')
+                      + '」。写下这一章要发生什么，正文就有骨架。',
+                  ),
+                  focusSummaryText
+                    ? h('p', { className: 'nw-omp-empty-quote' }, focusSummaryText)
+                    : h('p', { className: 'nw-omp-leafhint' }, '还没有本章简介。回正文写一句「这一章要发生什么」，这里就能看到。'),
+                ),
+                h(
+                  'div',
+                  { className: 'nw-omp-leafstats' },
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '本章字数'),
+                    h('strong', null, focusWords.toLocaleString('zh-CN')),
+                  ),
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '目标'),
+                    h('strong', null, focusTarget > 0 ? focusTarget.toLocaleString('zh-CN') : '—'),
+                  ),
+                  focusTarget > 0
+                    ? h(
+                        'div',
+                        { className: 'nw-omp-leafbar', title: focusPct + '%' },
+                        h('i', { style: { width: focusPct + '%' } }),
+                      )
+                    : null,
+                  h(
+                    'div',
+                    { className: 'nw-omp-leafstat' },
+                    h('span', null, '状态'),
+                    h(
+                      'strong',
+                      { 'data-state': focusNode.state || 'todo' },
+                      focusNode.state === 'done' ? '已写' : focusNode.state === 'writing' ? '在写' : '待写',
+                    ),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'nw-omp-empty-acts' },
+                NW.ui.btn({
+                  kind: 'primary',
+                  disabled: !!busy,
+                  onClick: () => {
+                    setScope('book');
+                    setSelectedId(String(focusNode.id));
+                    setPanelOpen(true);
+                  },
+                  children: '去全书画布编辑',
+                }),
+                NW.ui.btn({
+                  disabled: !!busy,
+                  onClick: () => jumpToChapter(focusChapterId),
+                  children: '回正文写这一章',
+                }),
+              ),
+            ),
+          )
+        : NW.OutlineCanvas
+        ? h(NW.OutlineCanvas, {
+            nodes: viewRows,
+            rootTitle: rootTitle,
+            ready: rows != null,
+            selectedId: selectedId,
+            currentNodeId: focusNode ? String(focusNode.id) : '',
+            busy: busy,
+            scoped: scope === 'chapter',
+            chapters: bookChapters,
+            unboundChapters: scope === 'book' ? unboundChapters : [],
+            panSignal: panSignal,
+            onSelect: (id) => {
+              setSelectedId(String(id));
+              setPanelOpen(true);
+            },
+            onRename: renameNode,
+            onToggleCollapse: toggleCollapse,
+            onExpand: expandNode,
+            onMove: moveNode,
+            onCreateRoot: () => createNode(null),
+            onAddChild: (id) => {
+              // 新节点会立刻在画布上进入「起标题」状态，内容浮层先收起，
+              // 免得同一个标题出现两个输入框。
+              setPanelOpen(false);
+              return createNode(id);
+            },
+            // R261 · 「下一章」：在这一章后面插一章，跟它同级（父级是卷或根）。
+            onAddNext: (id) => {
+              setPanelOpen(false);
+              return createNode(id, { afterId: String(id) });
+            },
+            onDelete: (node) => removeNode(node),
+            onBindChapter: (id, chapterId) => (
+              chapterId == null ? unbind({ id: id }) : bindExisting({ id: id }, chapterId)
+            ),
+            onImportChapters: importAllChapters,
+            onAttachChapter: attachChapter,
+            onToast: toast,
+          })
+        : h('div', { className: 'nw-outline-stage' }, '大纲画布组件缺失');
+
+    const body = page
+      ? h(
+          'div',
+          { className: 'nw-outline nw-outline-page' },
+          h(
+            'div',
+            { className: 'nw-omp-work' },
+            h('div', { className: 'nw-omp-stagewrap' }, stage),
+            panelOpen && selected
+              ? h(
+                  'aside',
+                  {
+                    className: 'nw-omp-inspector',
+                    'aria-label': '节点内容',
+                    'data-kind': String(selected.kind || 'chapter'),
+                    'data-state': String(selected.state || 'todo'),
+                  },
+                  h(
+                    'div',
+                    { className: 'nw-omp-inspector-head' },
+                    h(
+                      'div',
+                      { className: 'nw-omp-insp-headtext' },
+                      h('span', { className: 'nw-omp-insp-kicker' }, '节点内容'),
+                      h(
+                        'strong',
+                        { className: 'nw-omp-insp-name', title: String(selected.title || '未命名') },
+                        String(selected.title || '未命名'),
+                      ),
+                      h(
+                        'span',
+                        { className: 'nw-omp-insp-tags' },
+                        h(
+                          'span',
+                          { className: 'nw-omp-tag', 'data-kind': String(selected.kind || 'chapter') },
+                          KIND_NAMES[String(selected.kind || 'chapter')] || '章',
+                        ),
+                        h(
+                          'span',
+                          { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
+                          STATE_NAMES[String(selected.state || 'todo')] || '待写',
+                        ),
+                        selected.chapter
+                          ? h(
+                              'span',
+                              { className: 'nw-omp-tag nw-omp-tag-words' },
+                              (Number(selected.chapter.wordCount) || 0).toLocaleString('zh-CN') + ' 字',
+                            )
+                          : null,
+                      ),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'nw-omp-inspector-close',
+                        'aria-label': '收起节点内容',
+                        title: '收起',
+                        onClick: () => setPanelOpen(false),
+                      },
+                      NW.icon('x', { size: 13 }),
+                    ),
+                  ),
+                  detail,
+                )
+              : null,
+          ),
+        )
+      : h('div', { className: 'nw-outline' }, stage, detail);
+
+    if (page) {
+      const scopeSwitch = focusChapterId
+        ? h(
+            'div',
+            { className: 'nw-omp-scope', role: 'tablist', 'aria-label': '大纲范围' },
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: 'nw-omp-scopebtn',
+                'data-on': scope === 'book' ? '1' : '0',
+                'aria-selected': scope === 'book' ? 'true' : 'false',
+                onClick: () => {
+                  setScope('book');
+                  // 切到全书仍停在这一章那个节点上：作者是从正文过来的，
+                  // 不该一切视图就把选中丢了。
+                  setSelectedId(focusNode ? String(focusNode.id) : '');
+                  setPanelOpen(false);
+                },
+              },
+              '全书',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'tab',
+                className: 'nw-omp-scopebtn',
+                'data-on': scope === 'chapter' ? '1' : '0',
+                'aria-selected': scope === 'chapter' ? 'true' : 'false',
+                onClick: () => {
+                  setScope('chapter');
+                  setSelectedId(focusNode ? String(focusNode.id) : '');
+                  setPanelOpen(false);
+                },
+              },
+              '只看本章',
+            ),
+          )
+        : null;
+
+      return h(
+        'section',
+        { className: 'nw-omp', role: 'dialog', 'aria-modal': 'true', 'aria-label': '书籍大纲' },
+        h(
+          'header',
+          { className: 'nw-omp-bar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-omp-back',
+              onClick: () => {
+                if (typeof p.onClose === 'function') p.onClose();
+              },
+            },
+            NW.icon('chevleft', { size: 14 }),
+            h('span', null, '回到写作'),
+          ),
+          h(
+            'div',
+            { className: 'nw-omp-heading' },
+            h('span', null, '大纲'),
+            h('strong', { title: rootTitle }, rootTitle),
+            focusChapterId
+              ? h(
+                  'em',
+                  { title: focusPath.join(' › ') },
+                  focusPath.length ? focusPath.join(' › ') : String((focusChapter && focusChapter.title) || '当前章'),
+                )
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'nw-omp-stats' },
+            scopeStats.volumes
+              ? h('span', { className: 'nw-omp-stat' }, h('b', null, scopeStats.volumes), ' 卷')
+              : null,
+            h('span', { className: 'nw-omp-stat' }, h('b', null, scopeStats.chapters), ' 章'),
+            h('span', { className: 'nw-omp-statsep', 'aria-hidden': 'true' }),
+            h('span', { className: 'nw-omp-stat' }, '已写 ', h('b', null, scopeStats.done)),
+            scopeStats.writing
+              ? h('span', { className: 'nw-omp-stat' }, '在写 ', h('b', null, scopeStats.writing))
+              : null,
+            h('span', { className: 'nw-omp-statsep', 'aria-hidden': 'true' }),
+            h('span', { className: 'nw-omp-stat' }, '共 ', h('b', null, NW.fmtWords ? NW.fmtWords(scopeStats.words) : scopeStats.words), ' 字'),
+            scope === 'chapter' && focusNode && focusNode.chapter && Number(focusNode.chapter.targetWords) > 0
+              ? h(
+                  'span',
+                  { className: 'nw-omp-target' },
+                  '本章 ' + (Number(focusNode.chapter.wordCount) || 0)
+                    + ' / ' + Number(focusNode.chapter.targetWords),
+                )
+              : null,
+          ),
+          // R248：人物档案从纸面左上角搬到这里。大纲和人物是同一件事的两面——
+          // 「这一章要发生什么」和「谁在里面」——所以在同一张桌上给个门，
+          // 而不是在正文边上再挂第二颗按钮。
+          typeof p.onCharacters === 'function'
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-omp-chars',
+                  title: '人物档案 · 本章出场与人物日志',
+                  onClick: () => {
+                    if (typeof p.onCharacters === 'function') p.onCharacters();
+                  },
+                },
+                NW.icon('person', { size: 13 }),
+                h('span', null, '人物'),
+              )
+            : null,
+          scopeSwitch,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'nw-omp-close',
+              'aria-label': '关闭大纲',
+              title: '关闭大纲',
+              onClick: () => {
+                if (typeof p.onClose === 'function') p.onClose();
+              },
+            },
+            NW.icon('x', { size: 14 }),
+          ),
+        ),
+        error ? h('div', { className: 'nw-omp-error', role: 'alert' }, error) : null,
+        h('div', { className: 'nw-omp-body' }, body),
+      );
+    }
+
+    return h(
+      'div',
+      {
+        className: 'nw-modal-mask',
+        role: 'presentation',
+        onPointerDown: (ev) => {
+          if (ev.target === ev.currentTarget && typeof p.onClose === 'function') p.onClose();
+        },
+      },
+      h(
+        'div',
+        {
+          ref: boxRef,
+          className: 'nw-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': '书籍大纲',
+          style: { maxWidth: '1120px' },
+        },
+        h(
+          'div',
+          { className: 'nw-modal-head' },
+          h('h2', null, '书籍大纲'),
+          NW.ui.iconBtn('✕', NW.t('关闭'), p.onClose),
+        ),
+        h('div', { className: 'nw-modal-body' }, body),
+        h(
+          'div',
+          { className: 'nw-modal-foot' },
+          error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
+          closeBtn(p),
+        ),
+      ),
+    );
+  };
+
   NW.dialogs.Lore = function Lore(props) {
     const p = props || {};
     const novelId = String((p.dialog && p.dialog.novelId) || (p.novel && p.novel.id) || '');
@@ -5551,6 +6910,12 @@
     const [query, setQuery] = useState('');
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
+    // R241 · F1-b：人物日志。null = 还没读 / 正在读；[] = 这个人没有日志。
+    const [journals, setJournals] = useState(null);
+    const [journalBusy, setJournalBusy] = useState('');
+    const [journalError, setJournalError] = useState('');
+    // { id: ''|entryId, at, chapterId, text } —— id 为空是「新增」。
+    const [journalDraft, setJournalDraft] = useState(null);
 
     const reload = useCallback(async () => {
       if (!novelId) {
@@ -5581,16 +6946,44 @@
       );
     }, [rows, query]);
 
+    /**
+     * R241 · F1-b：读这个人的日志（时间倒序，DB 层已排好，UI 不得再排）。
+     * 读失败按契约归一为 [] 并在日志区显示错误行——不能因为读日志失败就把整个
+     * 设定集对话框打不开。
+     */
+    const loadJournals = useCallback(async (loreId) => {
+      if (!loreId) {
+        setJournals(null);
+        setJournalDraft(null);
+        setJournalError('');
+        return;
+      }
+      setJournals(null);
+      try {
+        const list = await NW.db.listJournals(loreId);
+        setJournals(Array.isArray(list) ? list : []);
+        setJournalError('');
+      } catch (err) {
+        setJournals([]);
+        setJournalError(errText(err, '读取日志失败'));
+      }
+    }, []);
+
     const openRow = (row) => {
       setActiveId(row.id);
       setDraft({ id: row.id, name: row.name, kind: row.kind, body: row.body || '' });
       setError('');
+      setJournalDraft(null);
+      loadJournals(row.id);
     };
 
     const startNew = () => {
       setActiveId('');
       setDraft({ id: '', name: '', kind: 'character', body: '' });
       setError('');
+      setJournals(null);
+      setJournalDraft(null);
+      setJournalError('');
     };
 
     const save = async () => {
@@ -5603,13 +6996,22 @@
       setBusy('保存中…');
       setError('');
       try {
+        let savedId = draft.id;
         if (draft.id) {
           await NW.db.updateLore(draft.id, { name: name, kind: draft.kind, body: draft.body });
         } else {
           const created = await NW.db.createLore({ novelId: novelId, name: name, kind: draft.kind, body: draft.body });
-          if (created && created.id) setActiveId(created.id);
+          if (created && created.id) {
+            setActiveId(created.id);
+            savedId = created.id;
+          }
         }
         await reload();
+        // 新卡刚建出来 / kind 刚被改过，日志区都要跟着重读一遍。
+        if (savedId) {
+          setDraft(Object.assign({}, draft, { id: savedId }));
+          await loadJournals(savedId);
+        }
         if (typeof p.onToast === 'function') p.onToast('设定已保存', 'ok');
       } catch (err) {
         setError(errText(err, '保存失败'));
@@ -5630,6 +7032,9 @@
         await NW.db.deleteLore(draft.id);
         setDraft(null);
         setActiveId('');
+        setJournals(null);
+        setJournalDraft(null);
+        setJournalError('');
         await reload();
       } catch (err) {
         setError(errText(err, '删除失败'));
@@ -5637,6 +7042,331 @@
     };
 
     const KIND_LABELS = { character: '人物', place: '地点', item: '道具', note: '设定' };
+
+    // ---- R241 · F1-b 人物日志 ------------------------------------------------
+    // 与 10-db.js 的 JOURNAL_LIMIT / JOURNAL_TEXT_MAX 同值：那边是写入层的硬约束
+    // （超限抛错、单条 slice），这边只负责提前拦和显示 N / 200。
+    const JOURNAL_LIMIT = 1000;
+    const JOURNAL_TEXT_MAX = 1000;
+
+    /** epoch ms → <input type="datetime-local"> 认的本地时间串。 */
+    const toLocalInput = (ms) => {
+      const d = new Date(Number(ms) || Date.now());
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return (
+        d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+      );
+    };
+    /** 本地时间串 → epoch ms；空串 / 解析失败一律回落「现在」。 */
+    const fromLocalInput = (value) => {
+      const at = Date.parse(String(value || ''));
+      return Number.isFinite(at) && at > 0 ? at : Date.now();
+    };
+    /** 日志的时间要读到「哪一天」，NW.fmtDate 同年只给月-日，这里补全。 */
+    const fmtDay = (ms) => {
+      const d = new Date(Number(ms) || 0);
+      if (!ms || Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return (
+        d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+      );
+    };
+
+    const journalCount = Array.isArray(journals) ? journals.length : 0;
+    const journalFull = journalCount >= JOURNAL_LIMIT;
+
+    // 这本书的章节（按 order 排），给「关联章节」下拉和条目标题用。
+    const bookChapters = (Array.isArray(p.chapters) ? p.chapters : [])
+      .filter((row) => row && String(row.novelId) === novelId)
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(a.order) || 0) - (Number(b.order) || 0)
+          || String(a.id).localeCompare(String(b.id)),
+      );
+    const chapterById = new Map(bookChapters.map((row) => [String(row.id), row]));
+
+    /**
+     * 【契约 §4.3】把人物改成别的东西会连日志一起删掉，必须先问；取消就停在人物。
+     * 没有日志时不弹（0 条删了也不心疼）。
+     */
+    const changeKind = async (value) => {
+      if (!draft) return;
+      if (draft.kind === 'character' && value !== 'character' && draft.id && journalCount > 0) {
+        const ok = await NW.ui.confirm(
+          '改成「' + (KIND_LABELS[value] || '设定') + '」后，这个人的 ' + journalCount + ' 条日志会一并删除。确定吗？',
+          { title: '切换类型', danger: true },
+        );
+        if (!ok) return;
+      }
+      setDraft(Object.assign({}, draft, { kind: value }));
+    };
+
+    const startJournal = () => {
+      // 【裁定 Q11】满了不许静默 disabled：按钮仍可点，点了把原因说出来。
+      if (journalFull) {
+        if (typeof p.onToast === 'function') {
+          p.onToast('日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些', 'warn');
+        }
+        return;
+      }
+      setJournalDraft({ id: '', at: toLocalInput(Date.now()), chapterId: null, text: '' });
+      setJournalError('');
+    };
+
+    const editJournal = (entry) => {
+      setJournalDraft({
+        id: entry.id,
+        at: toLocalInput(entry.at),
+        chapterId: entry.chapterId || null,
+        text: entry.text,
+      });
+      setJournalError('');
+    };
+
+    const saveJournal = async () => {
+      if (!journalDraft || !draft || !draft.id) return;
+      const text = String(journalDraft.text || '').trim();
+      if (!text) {
+        setJournalError('日志内容不能为空');
+        return;
+      }
+      setJournalBusy('保存中…');
+      setJournalError('');
+      try {
+        const at = fromLocalInput(journalDraft.at);
+        const chapterId = journalDraft.chapterId ? String(journalDraft.chapterId) : null;
+        if (journalDraft.id) {
+          await NW.db.updateJournal(draft.id, journalDraft.id, { at: at, chapterId: chapterId, text: text });
+        } else {
+          await NW.db.addJournal(draft.id, { at: at, chapterId: chapterId, text: text });
+        }
+        setJournalDraft(null);
+        await loadJournals(draft.id);
+        if (typeof p.onToast === 'function') p.onToast('日志已保存', 'ok');
+      } catch (err) {
+        // 「已满 200 条」「内容不能为空」都是 DB 层抛的错，原样显示——
+        // 静默丢最旧的一条是契约明令禁止的。
+        setJournalError(errText(err, '保存日志失败'));
+      } finally {
+        setJournalBusy('');
+      }
+    };
+
+    const removeJournal = async (entry) => {
+      if (!draft || !draft.id || !entry) return;
+      const ok = await NW.ui.confirm('删掉这条日志？', { title: '删除日志', danger: true });
+      if (!ok) return;
+      setJournalBusy('删除中…');
+      setJournalError('');
+      try {
+        await NW.db.deleteJournal(draft.id, entry.id);
+        if (journalDraft && journalDraft.id === entry.id) setJournalDraft(null);
+        await loadJournals(draft.id);
+      } catch (err) {
+        setJournalError(errText(err, '删除日志失败'));
+      } finally {
+        setJournalBusy('');
+      }
+    };
+
+    /** 日志区：只有人物渲染（其它三类整区不渲染，既有形态不动）。 */
+    const journalArea = (() => {
+      if (!draft || draft.kind !== 'character') return null;
+      const head = h(
+        'div',
+        { className: 'nw-journal-head' },
+        h('span', { className: 'nw-journal-title' }, '人物日志'),
+        h(
+          'span',
+          { className: 'nw-journal-count', 'data-full': journalFull ? '1' : '0' },
+          journalCount + ' / ' + JOURNAL_LIMIT,
+        ),
+      );
+      if (!draft.id) {
+        return h(
+          'div',
+          { className: 'nw-journal' },
+          head,
+          h('div', { className: 'nw-journal-hint' }, '先保存这张卡，再给这个人记日志。'),
+        );
+      }
+      const addBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'nw-btn',
+          'data-kind': 'primary',
+          'data-blocked': journalFull ? '1' : '0',
+          'aria-disabled': journalFull ? 'true' : 'false',
+          title: journalFull
+            ? '日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些'
+            : '记一条新的日志',
+          onClick: startJournal,
+        },
+        '记一条',
+      );
+      const entryRow = (entry) => {
+        const chapter = entry.chapterId ? chapterById.get(String(entry.chapterId)) : null;
+        const chapterState = !entry.chapterId ? 'none' : chapter ? 'bound' : 'gone';
+        const chapterLabel = !entry.chapterId
+          ? '未关联章节'
+          : chapter
+            ? String(chapter.title || '未命名章节')
+            : '章节已删除';
+        const edited = Number(entry.updatedAt) > Number(entry.createdAt);
+        return h(
+          'div',
+          {
+            key: entry.id,
+            className: 'nw-journal-item',
+            'data-editing': journalDraft && journalDraft.id === entry.id ? '1' : '0',
+          },
+          h(
+            'div',
+            { className: 'nw-journal-meta' },
+            h(
+              'span',
+              {
+                className: 'nw-journal-at',
+                title:
+                  '记于 ' + fmtDay(entry.createdAt)
+                  + (edited ? ' · 改于 ' + fmtDay(entry.updatedAt) : ''),
+              },
+              fmtDay(entry.at),
+            ),
+            h(
+              'span',
+              { className: 'nw-journal-chapter', 'data-state': chapterState },
+              chapterLabel,
+            ),
+            chapter
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-btn',
+                    'data-kind': 'ghost',
+                    onClick: () => {
+                      if (typeof p.onSelectChapter === 'function') p.onSelectChapter(entry.chapterId);
+                      if (typeof p.onClose === 'function') p.onClose();
+                    },
+                  },
+                  '跳到该章',
+                )
+              : null,
+          ),
+          h('div', { className: 'nw-journal-text' }, entry.text),
+          h(
+            'div',
+            { className: 'nw-journal-acts' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-btn',
+                'data-kind': 'ghost',
+                disabled: !!journalBusy,
+                onClick: () => editJournal(entry),
+              },
+              '编辑',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'nw-btn',
+                'data-kind': 'danger',
+                disabled: !!journalBusy,
+                onClick: () => removeJournal(entry),
+              },
+              '删除',
+            ),
+          ),
+        );
+      };
+      const textLen = journalDraft ? String(journalDraft.text || '').length : 0;
+      const form = journalDraft
+        ? h(
+            'div',
+            { className: 'nw-journal-form' },
+            NW.ui.field({
+              label: '发生时间（可以补记过去）',
+              children: NW.ui.input({
+                type: 'datetime-local',
+                value: journalDraft.at,
+                ariaLabel: '日志发生时间',
+                onChange: (value) => setJournalDraft(Object.assign({}, journalDraft, { at: value })),
+              }),
+            }),
+            NW.ui.field({
+              label: '关联章节',
+              children: NW.ui.select({
+                value: journalDraft.chapterId ? String(journalDraft.chapterId) : '',
+                ariaLabel: '关联章节',
+                options: [{ value: '', label: '未关联章节' }].concat(
+                  bookChapters.map((row, index) => ({
+                    value: String(row.id),
+                    label: NW.chapterLabel
+                    ? NW.chapterLabel(row, index + 1)
+                    : ('第 ' + (index + 1) + ' 章 · ' + String(row.title || '未命名章节')),
+                  })),
+                ),
+                onChange: (value) =>
+                  setJournalDraft(Object.assign({}, journalDraft, { chapterId: value || null })),
+              }),
+            }),
+            NW.ui.field({
+              label: '日志内容',
+              hint: textLen + ' / ' + JOURNAL_TEXT_MAX,
+              children: h('textarea', {
+                className: 'nw-textarea',
+                rows: 4,
+                maxLength: JOURNAL_TEXT_MAX,
+                value: journalDraft.text,
+                placeholder: '这个人在这一章做了什么、发生了什么变化…',
+                'aria-label': '日志内容',
+                spellCheck: false,
+                onChange: (ev) =>
+                  setJournalDraft(Object.assign({}, journalDraft, { text: ev.target.value })),
+              }),
+            }),
+            h(
+              'div',
+              { className: 'nw-journal-formacts' },
+              NW.ui.btn({
+                kind: 'primary',
+                onClick: saveJournal,
+                disabled: !!journalBusy,
+                children: journalBusy || '保存日志',
+              }),
+              NW.ui.btn({
+                onClick: () => {
+                  setJournalDraft(null);
+                  setJournalError('');
+                },
+                disabled: !!journalBusy,
+                children: '取消',
+              }),
+            ),
+          )
+        : null;
+      return h(
+        'div',
+        { className: 'nw-journal' },
+        h('div', { className: 'nw-journal-head' }, head, addBtn),
+        journalError ? h('div', { className: 'nw-lock-error', role: 'alert' }, journalError) : null,
+        journals == null
+          ? NW.ui.spinner('读取…')
+          : journals.length === 0
+            ? h('div', { className: 'nw-journal-hint' }, '还没有日志。记下这个人在第几章做了什么。')
+            : h('div', { className: 'nw-journal-items', role: 'list' }, journals.map(entryRow)),
+        form,
+      );
+    })();
 
     const list = h(
       'div',
@@ -5700,7 +7430,7 @@
                 { value: 'item', label: '道具' },
                 { value: 'note', label: '设定' },
               ],
-              onChange: (value) => setDraft(Object.assign({}, draft, { kind: value })),
+              onChange: changeKind,
             }),
           }),
           NW.ui.field({
@@ -5713,6 +7443,8 @@
               onChange: (value) => setDraft(Object.assign({}, draft, { body: value })),
             }),
           }),
+          // R241 · F1-b：日志区插在「记下要知道的事」之后、错误行之前（契约 §4.4）。
+          journalArea,
           error ? h('div', { className: 'nw-lock-error', role: 'alert' }, error) : null,
           h(
             'div',

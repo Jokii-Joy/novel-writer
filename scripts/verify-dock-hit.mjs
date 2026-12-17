@@ -299,7 +299,8 @@ if (!positionDecls.length) {
 //   (i)  the menu's children are exactly the four item() rows — no header, no
 //        footer, no spacer. Anything else is card that answers the pointer.
 //        R118: AI 校对 merged into AI建议, so the menu went from five rows
-//        (一键排版 / AI建议 / AI 校对 / 读一遍 / 投稿) to four,
+//        (一键排版 / AI建议 / AI 校对 / 读一遍 / 投稿) to four. R244 把大纲挪到
+//        纸面左上角的角落按钮，坞里仍是这四行（一键排版 / AI建议 / 读一遍 / 投稿）。
 //   (ii) a row carries no margin: a vertical margin between rows is a dead band
 //        *inside* the card, which reads as "the gap between two buttons is
 //        broken" while looking like a layout detail.
@@ -503,3 +504,5 @@ if (problems.length) {
   process.exit(1);
 }
 console.log('结果: 全部通过 ✅（无位移、命中层覆盖整个按钮框）');
+
+

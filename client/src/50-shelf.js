@@ -1172,7 +1172,11 @@
       }
       const value = {
         wide: detailWide,
-        first: first,
+        // R62: when both moments resolve to the same string (a chapter started
+        // and saved in the same minute, or an old chapter whose 首次 falls back
+        // to Jan 1 while 最后 is Jan 1 too) the row printed 「首次 12-10 22:40 ·
+        // 最后 12-10 22:40」 — the same fact twice. Keep one.
+        first: first && last && first === last ? '' : first,
         last: last,
         firstLabel: tr(detailWide ? '首次编辑' : '首次'),
         lastLabel: tr(detailWide ? '最后编辑' : '最后'),
@@ -1828,6 +1832,30 @@
               false,
             )
           : null,
+        // R246 · C2：人物档案整屏页（列表 / 档案与关系 / 日志）。
+        menu.kind === 'novel'
+          ? menuItem(
+              'person',
+              tr('人物档案'),
+              () => {
+                if (typeof P.onCharacters === 'function') P.onCharacters(menu.id, title);
+                else toast(tr('人物档案入口尚未接入'));
+              },
+              false,
+            )
+          : null,
+        // R241 · F1-a: 书籍大纲（思维导图画布），与「设定集」同级、同样按书打开。
+        menu.kind === 'novel'
+          ? menuItem(
+              'child',
+              tr('书籍大纲'),
+              () => {
+                if (typeof P.onOutline === 'function') P.onOutline(menu.id, title);
+                else toast(tr('大纲入口尚未接入'));
+              },
+              false,
+            )
+          : null,
         // R77: 状态 / 简介 / 目标字数——「这一章写到哪了」是长篇每天都要看一眼的东西。
         menu.kind === 'chapter'
           ? menuItem(
@@ -2404,14 +2432,16 @@
   /* caret 20px + 行内 gap 8px：与标题文字左对齐。 */
   padding:0 0 5px 28px;
   min-width:0;
-  font-size:11px;line-height:1.45;color:var(--nw-fg-soft);
+  font-size:var(--nw-fs-2xs);line-height:1.45;color:var(--nw-fg-soft);
   cursor:default;
 }
 .nw-shelf-detail-times{
   display:flex;flex-wrap:wrap;align-items:baseline;
   gap:0 var(--nw-sp-2);min-width:0;
-  /* R112: 时间行是元信息，比正文摘要再小一档、更淡，两行一眼分得开。 */
-  font-size:10.5px;color:var(--nw-fg-soft);opacity:.76;
+  /* R112: 时间行是元信息，比正文摘要再小一档、更淡，两行一眼分得开。
+     R62: 10.5px 是字号地板以下的一档（浏览器已经不再可靠渲染），回到 11px，
+     淡靠颜色和 letter-spacing 做，不靠缩字号。 */
+  font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);opacity:.8;
 }
 .nw-shelf-detail-time{white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:.02em;}
 .nw-shelf-detail-label{margin-right:4px;opacity:.78;}

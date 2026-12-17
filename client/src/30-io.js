@@ -664,6 +664,179 @@
     return api('selftest', {});
   }
 
+  // -------------------------------- AI 打分 ---------------------------------
+  //
+  // R241 · F2：给**选定版本**的章节稿打分。宿主 `score` 路由是一元的（不做流式、
+  // 不做故障转移、不落盘），所以这里与既有 `revise` / `reviseSafe` 的分工完全
+  // 一致：裸调用留给自己管模型的界面，Safe 变体承担模型故障转移。
+
+  /**
+   * 契约 §7 的 `score` 错误码 → 可读中文。UI 用它渲染错误态，不自己拼文案。
+   * 未列出的 code 走宿主给的 `message` 原文（框架级既有错误码也在那条路上）。
+   */
+  const SCORE_ERROR_TEXT = {
+    'score-empty-text': '这一稿没有正文可以打分',
+    'score-text-too-long': '正文太长（超过 12 万字），请选定单个章节的版本再打分',
+    'model-unavailable': '模型服务不可用，请先在 Harness 里登录一个模型提供方',
+    'empty-model': '模型这次没有返回内容（可能是推理占满了输出预算），请重试或换一个模型',
+    'score-parse-failed': '模型返回的评分格式不对，请重试或换一个模型',
+    aborted: '已取消打分',
+  };
+
+  /** 把一个 score 失败渲染成用户能读的一句话。 */
+  function scoreErrorText(err) {
+    const code = err && err.code ? String(err.code) : '';
+    if (Object.prototype.hasOwnProperty.call(SCORE_ERROR_TEXT, code)) return NW.t(SCORE_ERROR_TEXT[code]);
+    // 上游原文（多为英文）不再占标题行，交给 humanError 分档，原文进「技术详情」。
+    return humanError(err, '打分失败');
+  }
+
+  /** 标题行下面那行小字：只有真的有上游原文时才给，读不出东西就返回空。 */
+  function scoreErrorDetail(err) {
+    const code = err && err.code ? String(err.code) : '';
+    if (code === 'score-upstream-failed') return humanErrorDetail(err);
+    return humanErrorDetail(err);
+  }
+
+  // ------------------------------ 错误说人话 --------------------------------
+  //
+  // R243：宿主自己的错误码本来就是中文，真正会漏到界面上的是**上游 SDK** 的
+  // 原文（`401 Unauthorized`、`fetch failed`、`ETIMEDOUT`……）。用户看到一行
+  // 英文只知道「坏了」，不知道下一步该干什么，也不知道是不是自己写错了。
+  // 这里按「能不能读出动作」分档给中文；原文不丢，挪到 `humanErrorDetail()`
+  // 渲染在标题下面，需要排查的人还看得到。
+  const AI_ERROR_TEXT = {
+    'model-unavailable': '模型服务不可用，请先在 Harness 里登录一个模型提供方',
+    'empty-model': '模型这次没有返回内容（可能是推理占满了输出预算），请重试或换一个模型',
+    'score-parse-failed': '模型返回的评分格式不对，请重试或换一个模型',
+    // R247: 模型输出撞到长度上限 / 非空但解析不出建议，都是模型失败而非「没问题」。
+    'model-truncated': '模型输出达到长度上限，被截断了，请重试，或换一个输出更长的模型',
+    'bad-model-reply': '模型返回的内容无法解析成修改建议，请重试或换一个模型',
+    aborted: '已取消',
+    timeout: '模型响应超时了，请重试或换一个模型',
+  };
+
+  /** 只有拉丁字母、没有任何汉字 —— 这种话不该直接给用户看。 */
+  function looksEnglish(text) {
+    const value = String(text == null ? '' : text);
+    if (!value) return false;
+    return /[A-Za-z]/.test(value) && !/[\u4e00-\u9fa5]/.test(value);
+  }
+
+  /**
+   * 任何一条 AI 失败 → 一句中文。
+   *
+   * `fallback` 是这条链路的动作名（「获取AI建议失败」「打分失败」），英文原文
+   * 认不出来时用它兜底，绝不把 `Error: xxx` 直接甩给作者。
+   */
+  function humanError(err, fallback) {
+    const code = err && err.code ? String(err.code) : '';
+    if (Object.prototype.hasOwnProperty.call(AI_ERROR_TEXT, code)) return NW.t(AI_ERROR_TEXT[code]);
+    const raw = err && err.message ? String(err.message).trim() : '';
+    const text = fallback || '操作没有成功';
+    if (!raw) return text;
+    // 先认英文特征，再看「有没有汉字」：`api()` 的拒绝是
+    // 「网络请求失败：fetch failed」这种中西混排，先按汉字放过就会把
+    // 后半句英文原样甩给作者——这正是用户看到「一款英文错误」的那条路。
+    if (/timeout|timed out|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i.test(raw)) {
+      return NW.t('模型响应超时了，请重试或换一个模型');
+    }
+    if (/fetch failed|network|ECONN|ENOTFOUND|EAI_AGAIN|socket hang up|connection reset/i.test(raw)) {
+      return NW.t('连不上模型服务，请检查网络或稍后再试');
+    }
+    if (/\b(401|403)\b|unauthor|forbidden|api[ _-]?key|invalid token|permission/i.test(raw)) {
+      return NW.t('模型服务拒绝了这个请求（密钥或登录状态有问题），请到 Harness 里检查模型设置');
+    }
+    if (/\b429\b|rate limit|too many requests|quota|insufficient/i.test(raw)) {
+      return NW.t('模型服务限流或额度用完了，过一会儿再试');
+    }
+    if (/\b5\d\d\b|bad gateway|service unavailable|overload|internal error/i.test(raw)) {
+      return NW.t('模型服务暂时不可用，请稍后再试');
+    }
+    if (!looksEnglish(raw)) return raw;
+    return NW.t(text + '：模型那边出了点问题，请稍后重试');
+  }
+
+  /** 给人看的标题行之外，还要不要附一行原始错误。 */
+  function humanErrorDetail(err) {
+    const raw = err && err.message ? String(err.message).trim() : '';
+    if (!raw || !looksEnglish(raw)) return '';
+    return raw.length > 240 ? raw.slice(0, 240) + '…' : raw;
+  }
+
+  /**
+   * 裸调用，不重试。
+   *
+   * 【硬约束 H-18】必须用 `AI_TIMEOUT_MS`（10 分钟），**禁止**用默认的
+   * `API_TIMEOUT_MS`（60 秒）—— 长章节 + 推理模型必然超时，会被误判为「已取消」。
+   *
+   * `focus` 是**逗号分隔的字符串**（不是数组）：既有 `handleRevise` 用
+   * `str(payload.focus)`，传数组会被压成 ''。
+   */
+  function score(input) {
+    const body = input && typeof input === 'object' ? input : {};
+    const payload = { text: String(body.text == null ? '' : body.text) };
+    if (body.provider) payload.provider = String(body.provider);
+    if (body.model) payload.model = String(body.model);
+    if (body.chapterTitle) payload.chapterTitle = String(body.chapterTitle);
+    if (body.novelTitle) payload.novelTitle = String(body.novelTitle);
+    if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
+    else if (body.focus) payload.focus = String(body.focus);
+    // B21：可选取消 —— `input.signal`。abort 一律以 `code:'aborted'` 拒绝，
+    // 所以 `scoreSafe` 不会为一次用户取消弹模型选择框。
+    const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
+    if (body.signal) requestOptions.signal = body.signal;
+    return api('score', payload, requestOptions);
+  }
+
+  /**
+   * `score` with automatic model failover —— 与 `reviseSafe` 同构。
+   *
+   * 成功时返回 `Object.assign({}, data, { usedModel, failovers })`；
+   * `input.onRetry(candidate, error, index)` 在第二次及以后的尝试前被调用。
+   *
+   * **为什么需要 `scoreSafe`（判断说明，不照抄）**：`score` 是宿主侧唯一真新增的
+   * AI 路由，且契约 §2.5 明确把 `empty-model` / `score-parse-failed` /
+   * `score-upstream-failed` 三个错误码都标成「✅ 可重试」。推理模型返回空串是
+   * 本项目**已实测**的既有故障（`ai.js:743-749` 的注释记录了
+   * `deepseek-v4.1-flash` 把预算全用于思考）。打分是一条用户主动发起、成本
+   * 可感知（一次调用）的动作，让它「换一个模型再试一次」比直接弹「模型调用失败」
+   * 更符合既有 `revise` / `reviseSelection` 的行为。`aborted` 立即停止不重试
+   * （`withModelFallback` 既有约定），且失败后弹 `NW.askModel` 与 `reviseSafe` 一致。
+   */
+  async function scoreSafe(input) {
+    const body = input || {};
+    let list = null;
+    try {
+      list = await models();
+    } catch (err) {
+      list = null;
+    }
+    const preferred = { provider: body.provider, model: body.model };
+    const call = (candidate) => score(Object.assign({}, body, { provider: candidate.provider, model: candidate.model }));
+    const result = await withModelFallback(list, preferred, call, {
+      emptyMessage: NW.t('还没有配置可用的模型，请先在 Harness 里登录一个模型提供方。'),
+      onRetry: body.onRetry,
+    });
+    if (result.ok) return Object.assign({}, result.data, { usedModel: result.used, failovers: result.tried });
+    // 取消是用户自己的动作 —— 绝不为此弹模型选择框。
+    if (result.error && result.error.code === 'aborted') throw result.error;
+    const picked = await askModelForRetry({
+      kind: 'score',
+      label: 'AI打分',
+      tried: result.tried,
+      models: list,
+      preferred: preferred,
+    });
+    if (picked) {
+      const second = await call(picked);
+      return Object.assign({}, second, { usedModel: picked, failovers: result.tried });
+    }
+    const err = result.error || new Error(NW.t('模型调用失败'));
+    err.tried = result.tried;
+    throw err;
+  }
+
   // ------------------------------ model fallback -----------------------------
   //
   // R34: "if the AI model cannot be reached, does it offer to pick another one?"
@@ -784,6 +957,9 @@
     if (Array.isArray(input.submissions)) body.submissions = input.submissions;
     if (Array.isArray(input.marks)) body.marks = input.marks;
     if (Array.isArray(input.lore)) body.lore = input.lore;
+    // R241: 书籍大纲与设定集 / 人物日志（`lore.journal`）一样随快照走。漏在包装层
+    // 就是「备份看着成功、恢复全没有」。
+    if (Array.isArray(input.outlines)) body.outlines = input.outlines;
     if (Array.isArray(input.revisions)) body.revisions = input.revisions;
     if (Array.isArray(input.changed)) body.changed = input.changed.map((id) => String(id));
     return api('library.mirror', body);
@@ -1340,6 +1516,9 @@
       }
       if (event.type === 'error') {
         failure = new Error(String(event.message || '模型调用失败'));
+        // R247: keep the host's error code so the UI can render it and the
+        // caller can tell "truncated / unparseable reply" from a transport drop.
+        if (event.code) failure.code = String(event.code);
         return;
       }
       try {
@@ -1355,7 +1534,9 @@
     await consumeStream(response, handleLine, signal);
     if (signal && signal.aborted) throw abortedError();
 
-    if (failure && suggestions.length === 0) throw failure;
+    // R247: an error after some cards arrived (e.g. model-truncated) is still a
+    // failure. The caller keeps the partial cards and shows the error banner.
+    if (failure) throw failure;
     // R99: same two fallbacks as reviseStream. Without them an empty answer or
     // a cut-off connection read as "no suggestions" and the panel said the
     // selection was fine, when in fact the request had failed.
@@ -1475,6 +1656,9 @@
       }
       if (event.type === 'error') {
         failure = new Error(String(event.message || '模型调用失败'));
+        // R247: keep the host's error code so the UI can render it and the
+        // caller can tell "truncated / unparseable reply" from a transport drop.
+        if (event.code) failure.code = String(event.code);
         return;
       }
       try {
@@ -1488,9 +1672,9 @@
     await consumeStream(response, handleLine, signal);
     if (signal && signal.aborted) throw abortedError();
 
-    // Partial suggestions are still useful; only a stream that produced nothing
-    // counts as a failure, which is what lets the panel fall back cleanly.
-    if (failure && suggestions.length === 0) throw failure;
+    // R247: any stream-level error is a failure, even after some cards arrived:
+    // the caller keeps the partial cards and shows the error banner.
+    if (failure) throw failure;
     // R93: `done` with zero cards can mean the model replied with nothing
     // (a reasoning model that spent its whole budget thinking, for example).
     // That is not "this chapter is clean" — throw so the caller can retry on
@@ -1562,6 +1746,26 @@
 
   function moyuClose() {
     return api('moyu.close', {}, { timeoutMs: 15000 });
+  }
+
+  // R246：局域网同步与配对。宿主侧的路由（pair.info / sync.push / sync.pull）
+  // 一直在，但客户端封装在重构里丢了——90-app 每 6 秒的 pushSync / pullSync 与
+  // 挂载时的 pair.info 每次都抛 TypeError 被 catch 吞掉，配对页永远显示「未启动」。
+  // 这里只是把三个真正被调用的入口接回宿主，不改变任何同步协议。
+  function syncPush(books) {
+    // 90-app 的 syncLibrary() 传的是「书数组」，而宿主 normalizeLibrary()
+    // 只认 `{ books: [...] }`（数组会被当成空库，推上去等于什么都没同步）。
+    // 这里统一成宿主契约；传对象时原样透传。
+    const payload = Array.isArray(books) ? { books } : books;
+    return api('sync.push', payload, { timeoutMs: 60000 });
+  }
+
+  function syncPull() {
+    return api('sync.pull', {}, { timeoutMs: 60000 });
+  }
+
+  function pairInfo() {
+    return api('pair.info', {}, { timeoutMs: 30000 });
   }
 
   NW.apiUrl = apiUrl;
@@ -1643,6 +1847,13 @@
       read: inboxRead,
       remove: inboxDelete,
     },
+    sync: {
+      push: syncPush,
+      pull: syncPull,
+    },
+    pair: {
+      info: pairInfo,
+    },
   };
 
   /**
@@ -1681,6 +1892,14 @@
     // manage their own picker keep exact control.
     reviseSafe: reviseSafe,
     reviseSelectionSafe: reviseSelectionSafe,
+    // R241 · F2：AI 给选定版本的章节稿打分（裸调用 + 故障转移变体）。
+    score: score,
+    scoreSafe: scoreSafe,
+    scoreErrorText: scoreErrorText,
+    scoreErrorDetail: scoreErrorDetail,
+    // R243：AI 侧失败的统一口径。英文原文只进「技术详情」，标题行给中文。
+    humanError: humanError,
+    humanErrorDetail: humanErrorDetail,
     candidates: modelCandidates,
   };
 })();

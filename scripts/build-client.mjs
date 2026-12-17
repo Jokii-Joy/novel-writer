@@ -323,3 +323,15 @@ if (smoke.status !== 0) {
   console.error('build-client: the panel crashes on its first render');
   process.exit(1);
 }
+
+// R241: 大纲画布 / 人物日志是「点了才知道对不对」的东西——构建能加载，证明不了拖拽
+// 只写一次盘、也证明不了取消删除真的零写盘。把真实渲染 + 交互的验证挂到每次构建上。
+const outlineGate = spawnSync(process.execPath, [join(here, 'verify-r241-outline.mjs')], {
+  stdio: 'inherit',
+});
+if (outlineGate.status !== 0) {
+  console.error('build-client: 大纲画布 / 人物日志 regressed（拖拽写盘次数 / 删除确认文案 / 日志门禁）');
+  process.exit(1);
+}
+
+

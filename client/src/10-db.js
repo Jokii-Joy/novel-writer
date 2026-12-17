@@ -21,8 +21,9 @@
   // of `marks` (a record *about* a range of words, never an edit to the text),
   // so an old database upgrades in place without touching existing rows.
   // R77: 5 adds `lore` — 设定集（人物 / 地点 / 道具 / 随手设定），按书存。
-  const DB_VERSION = 5;
-  const STORES = ['novels', 'chapters', 'versions', 'trash', 'settings', 'notes', 'marks', 'revisions', 'lore'];
+  // R241: 6 adds `outlines` — 书籍大纲（思维导图），任意深度 n 叉树，按书存。
+  const DB_VERSION = 6;
+  const STORES = ['novels', 'chapters', 'versions', 'trash', 'settings', 'notes', 'marks', 'revisions', 'lore', 'outlines'];
   const VERSION_LIMIT = 50;
   const SETTINGS_KEY = 'app';
   const ENC_PREFIX = 'enc:v1:';
@@ -124,6 +125,34 @@
   /** R105: the error behind the last failed batch, for a useful toast. */
   let lastWriteError = null;
   let subscribers = [];
+  /**
+   * R241: 大纲与人物日志也要「像小说一样」自动保存到小说文件目录。
+   *
+   * 它们已经在文件夹快照里（`lore` 随设定集一起走），但自动保存的签名只看
+   * `novels` / `chapters` / 投稿记录 —— 只改了一笔大纲或一条人物日志时，那口钟
+   * 根本不响，目录里就一直是旧的那份。这里只记一个单调递增的计数：任何一次
+   * `writeBatch` 碰了这两桶就 +1，调用方拿它和「上次成功写盘时的值」比对即可，
+   * 不必为了判断「变没变」再把整库读一遍。
+   *
+   * 故意只收 `lore` / `outlines` 两桶：标注、便签、已接收建议、设置虽然也在快照里，
+   * 但它们的触发时机不在本轮范围内，动了就等于改了别的功能的行为。
+   */
+  const FOLDER_META_STORES = ['lore', 'outlines'];
+  let folderMetaTick = 0;
+
+  function bumpFolderMetaTick(ops) {
+    for (let i = 0; i < ops.length; i += 1) {
+      if (FOLDER_META_STORES.indexOf(ops[i].store) >= 0) {
+        folderMetaTick += 1;
+        return;
+      }
+    }
+  }
+
+  /** R241: 见 `folderMetaTick` —— 读到的是「上次成功写盘之后又变过几次」。 */
+  function folderMetaRevision() {
+    return folderMetaTick;
+  }
   /** Keeps version timestamps strictly increasing even inside one millisecond. */
   let lastVersionStamp = 0;
   /**
@@ -250,6 +279,14 @@
           // a character exists across the whole novel, not inside one scene.
           if (!db.objectStoreNames.contains('lore')) {
             const store = db.createObjectStore('lore', { keyPath: 'id' });
+            store.createIndex('byNovelId', 'novelId', { unique: false });
+          }
+          // R241: 书籍大纲（思维导图）。任意深度 n 叉树，按书存；与章节是
+          // 「一对多可选关联」，所以 chapterId 可空，且章节被删时保留为孤儿
+          // （不自动清空）。中心主题节点（书名）是虚拟的，不落盘——见契约 §3.3。
+          // 只用 contains / createObjectStore / createIndex 三个已在别处用过的 API。
+          if (!db.objectStoreNames.contains('outlines')) {
+            const store = db.createObjectStore('outlines', { keyPath: 'id' });
             store.createIndex('byNovelId', 'novelId', { unique: false });
           }
         } catch (err) {
@@ -386,6 +423,11 @@
             }
           }),
       )
+      .then((ok) => {
+        // R241: 只有真正落盘成功的写才计一次数（失败会在下面重试一次）。
+        bumpFolderMetaTick(ops);
+        return ok;
+      })
       .catch((err) => {
         // R105: a closed or blocked connection (browser eviction, another
         // window upgrading the schema, an aborted transaction) makes every
@@ -772,6 +814,18 @@
       trashItem.payload.lore = lore;
       for (let i = 0; i < lore.length; i += 1) {
         ops.push({ store: 'lore', type: 'delete', key: lore[i].id });
+      }
+    }
+    // R241: 书籍大纲随书进回收站（节点级删除不进回收站，但删书时整棵树必须
+    // 跟着走，否则撤销回来时大纲已经没了）。必须在 writeBatch 之前 push。
+    const allOutlines = await readAllStrict('outlines');
+    const outlines = allOutlines.filter(function (row) {
+      return row && row.novelId === id;
+    });
+    if (outlines.length) {
+      trashItem.payload.outlines = outlines;
+      for (let i = 0; i < outlines.length; i += 1) {
+        ops.push({ store: 'outlines', type: 'delete', key: outlines[i].id });
       }
     }
     const allRevisions = await readAllStrict('revisions');
@@ -1460,6 +1514,32 @@
     return hydrateVersion(record);
   }
 
+  /**
+   * R241 · F2：把 AI 打分结果挂在版本行上（【裁定 Q-05】，明文元数据，与加密的
+   * `content` 并存）。
+   *
+   * 【硬约束 H-13】必须用 `readOne`（原始行）而不是 `getVersion`（已解密）——
+   * 否则会把明文写回 `content`，破坏 `enc:v1:` 密文形态（既有
+   * `saveChapterContentUnlocked` 的数据丢失守卫就是防这个）。
+   *
+   * `score === null` 清除分数；同 versionId 反复打分只保留最后一次（覆盖写）。
+   * 返回值**不解密**（`content: ''`），避免在锁屏态抛错。
+   */
+  async function setVersionScore(versionId, score) {
+    if (!versionId) return undefined;
+    return serialise('chapter', async function () {
+      const raw = await readOne('versions', String(versionId));
+      if (!raw) return undefined;
+      const next = Object.assign({}, raw);
+      if (score === null || score === undefined) delete next.score;
+      else next.score = score;
+      const ok = await writeBatch([{ store: 'versions', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存评分失败');
+      notify();
+      return Object.assign({}, next, { content: '' });
+    });
+  }
+
   // --------------------------------- trash -----------------------------------
 
   async function listTrash() {
@@ -1525,6 +1605,17 @@
     // book and undoing it no longer leaves those rows orphaned (or loses them
     // when the trash is emptied).
     for (const key of ['lore', 'revisions']) {
+      const rows = Array.isArray(payload[key]) ? payload[key] : [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!row || !row.id) continue;
+        ops.push({ store: key, type: 'put', value: row });
+      }
+    }
+    // R241: 书籍大纲随书还原。这是**独立循环**——上面的 ['lore', 'revisions']
+    // 字面量被 scripts/verify-no-notes.mjs 当构建门禁断言（必须恰好出现一次），
+    // 改它会让 npm run build 必然 FAIL，所以绝对不能往那个数组里加键。
+    for (const key of ['outlines']) {
       const rows = Array.isArray(payload[key]) ? payload[key] : [];
       for (let i = 0; i < rows.length; i += 1) {
         const row = rows[i];
@@ -2027,18 +2118,145 @@
   // ---------------------------------------------------------------------------
   const LORE_KINDS = { character: 1, place: 1, item: 1, note: 1 };
 
+  /**
+   * R246 · C2：人物日志从 200 提到 1000。长篇主角写到后期，200 条一定不够；
+   * 旧上限会让「记一条」直接抛错。仍然有硬上限，仍然不静默丢最旧。
+   */
+  const JOURNAL_LIMIT = 1000;
+  const JOURNAL_TEXT_MAX = 1000;
+  /** 日志类型：事件 / 心理 / 关系 / 伏笔 / 道具 / 伤病 / 其它。 */
+  const JOURNAL_KINDS = {
+    event: 1, psych: 1, relation: 1, foreshadow: 1, item: 1, injury: 1, other: 1,
+  };
+
+  /**
+   * R241: 人物日志条目的归一。`cleanJournal` 是**读时防御**：
+   *   - 非数组 → []
+   *   - 非对象 / text 空 / 无 id → 丢弃（不代生成 id，避免掩盖上游 bug）
+   *   - id 重复 → 保留第一条
+   *   - 排序：at 降序 → createdAt 降序 → id 字典序（稳定）
+   *   - 超过 JOURNAL_LIMIT → 保留前 JOURNAL_LIMIT 条（只在读取 / 迁移路径出现；
+   *     addJournal 走抛错路径）
+   */
+  /** 字符串数组清洗：去空、去重、限长、限条数。 */
+  function cleanStrList(input, maxItems, maxLen) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length && out.length < maxItems; i += 1) {
+      const value = String(input[i] == null ? '' : input[i]).trim().slice(0, maxLen);
+      if (!value || seen[value]) continue;
+      seen[value] = true;
+      out.push(value);
+    }
+    return out;
+  }
+
+  function cleanJournal(input) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length; i += 1) {
+      const entry = input[i];
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.id == null || entry.id === '') continue;
+      const id = String(entry.id);
+      if (seen[id]) continue;
+      const text = String(entry.text == null ? '' : entry.text).trim().slice(0, JOURNAL_TEXT_MAX);
+      if (!text) continue;
+      seen[id] = true;
+      const createdAt = Number(entry.createdAt) || 0;
+      const rawAt = Number(entry.at);
+      const kind = JOURNAL_KINDS[String(entry.kind || '')] ? String(entry.kind) : 'event';
+      out.push({
+        id: id,
+        // 0 = 作者明确「不记故事内时间」，不能再回填成现实时间。
+        at: rawAt === 0 ? 0 : (Number.isFinite(rawAt) && rawAt > 0 ? rawAt : createdAt),
+        chapterId: typeof entry.chapterId === 'string' && entry.chapterId ? entry.chapterId : null,
+        // C2：日志不只发生在「某一章」，也可能是伏笔 / 关系变化 / 伤病；
+        // 这三项都可空，旧条目读出来是 event + 空数组，形态不变。
+        kind: kind,
+        people: cleanStrList(entry.people, 12, 40),
+        tags: cleanStrList(entry.tags, 8, 20),
+        outlineId: typeof entry.outlineId === 'string' && entry.outlineId ? entry.outlineId : null,
+        text: text,
+        createdAt: createdAt,
+        updatedAt: Number(entry.updatedAt) || createdAt,
+      });
+    }
+    out.sort(function (a, b) {
+      if (a.at !== b.at) return b.at - a.at;
+      if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return out.length > JOURNAL_LIMIT ? out.slice(0, JOURNAL_LIMIT) : out;
+  }
+
+  /** 人物档案的附加字段。只收已知键，未知键丢弃；全空返回 null（不落空壳）。 */
+  function cleanProfile(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const profile = {
+      role: String(data.role == null ? '' : data.role).trim().slice(0, 40),
+      faction: String(data.faction == null ? '' : data.faction).trim().slice(0, 40),
+      aliases: cleanStrList(data.aliases, 8, 20),
+      tags: cleanStrList(data.tags, 10, 16),
+      firstChapterId: typeof data.firstChapterId === 'string' && data.firstChapterId ? data.firstChapterId : null,
+    };
+    if (!profile.role && !profile.faction && !profile.aliases.length
+      && !profile.tags.length && !profile.firstChapterId) return null;
+    return profile;
+  }
+
+  /** 人物关系：目标人物 + 关系词 + 起始章节 + 备注。 */
+  function cleanRelations(input) {
+    if (!Array.isArray(input)) return [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < input.length && out.length < 60; i += 1) {
+      const row = input[i];
+      if (!row || typeof row !== 'object') continue;
+      if (row.id == null || row.id === '') continue;
+      const targetId = String(row.targetId == null ? '' : row.targetId);
+      if (!targetId) continue;
+      const id = String(row.id);
+      if (seen[id]) continue;
+      seen[id] = true;
+      out.push({
+        id: id,
+        targetId: targetId,
+        label: String(row.label == null ? '' : row.label).trim().slice(0, 24) || '关系',
+        note: String(row.note == null ? '' : row.note).trim().slice(0, 200),
+        sinceChapterId: typeof row.sinceChapterId === 'string' && row.sinceChapterId
+          ? row.sinceChapterId : null,
+      });
+    }
+    return out;
+  }
+
   function cleanLore(input) {
     const data = input || {};
     const novelId = String(data.novelId || '');
     const name = String(data.name == null ? '' : data.name).trim().slice(0, 80);
     if (!novelId || !name) return null;
     const kind = LORE_KINDS[String(data.kind || '')] ? String(data.kind) : 'character';
-    return {
+    const out = {
       novelId: novelId,
       kind: kind,
       name: name,
       body: String(data.body == null ? '' : data.body).slice(0, 4000),
     };
+    // R241: 人物日志。只在 kind === 'character' 且清洗后非空时才写这个键 ——
+    // 既有 place / item / note 三类卡的落盘形态逐字节不变。
+    if (kind === 'character') {
+      const journal = cleanJournal(data.journal);
+      if (journal.length) out.journal = journal;
+      // C2：人物档案与关系。仍然是可选键，旧行读出来没有它们。
+      const profile = cleanProfile(data.profile);
+      if (profile) out.profile = profile;
+      const relations = cleanRelations(data.relations);
+      if (relations.length) out.relations = relations;
+    }
+    return out;
   }
 
   async function listLore(novelId) {
@@ -2075,18 +2293,1004 @@
     const merged = cleanLore(Object.assign({}, current, patch || {}));
     if (!merged) return undefined;
     const next = Object.assign({}, current, merged, { updatedAt: now() });
+    // R241: cleanLore 在 kind !== 'character' 时**不返回** journal 键，而 next 以
+    // current 为底 → Object.assign 不会删掉 current.journal。把人物改成「地点」
+    // 后日志会残留在盘上（改回人物时复活，与 UI 的确认语义矛盾）。必须显式删。
+    // 既有 lore 行根本没有 journal 键 → delete 对它们是 no-op，零回归。
+    if (!Object.prototype.hasOwnProperty.call(merged, 'journal')) delete next.journal;
+    if (!Object.prototype.hasOwnProperty.call(merged, 'profile')) delete next.profile;
+    if (!Object.prototype.hasOwnProperty.call(merged, 'relations')) delete next.relations;
     const ok = await writeBatch([{ store: 'lore', type: 'put', value: next }]);
     if (!ok) throw new Error('保存设定失败');
     notify();
     return next;
   }
 
-  async function deleteLore(id) {
-    if (!id) return false;
+  // ---------------------------------------------------------------------------
+  // 人物日志（R241 · F1-b）
+  //
+  // 挂在既有 lore 行上（kind === 'character'），全部经 updateLore 落盘，
+  // 不新写写入路径。按时间倒序；可关联章节（章节被删 → 保留 chapterId 原值）。
+  // ---------------------------------------------------------------------------
+
+  /** 读出某个人物的日志（时间倒序）。读失败 / 无 journal 键 → []。 */
+  async function listJournals(loreId) {
+    if (!loreId) return [];
+    const row = await readOne('lore', String(loreId));
+    if (!row || !Array.isArray(row.journal)) return [];
+    return cleanJournal(row.journal);
+  }
+
+  async function addJournal(loreId, input) {
+    if (!loreId) return undefined;
+    const data = input || {};
+    const text = String(data.text == null ? '' : data.text).trim();
+    if (!text) throw new Error('日志内容不能为空');
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      // 只有 character 有日志；其它 kind 的行没有日志区，落到这里一律 no-op。
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      // 【裁定 Q11】超限必须抛错，不得静默丢最旧 —— 静默丢数据用户无法察觉。
+      if (existing.length >= JOURNAL_LIMIT) throw new Error('日志已满 ' + JOURNAL_LIMIT + ' 条，请先删掉一些');
+      const stamp = now();
+      const rawAt = Number(data.at);
+      const entry = {
+        id: uid('jrn'),
+        at: rawAt === 0 ? 0 : (Number.isFinite(rawAt) && rawAt > 0 ? rawAt : stamp),
+        chapterId: typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
+        kind: JOURNAL_KINDS[String(data.kind || '')] ? String(data.kind) : 'event',
+        people: cleanStrList(data.people, 12, 40),
+        tags: cleanStrList(data.tags, 8, 20),
+        outlineId: typeof data.outlineId === 'string' && data.outlineId ? data.outlineId : null,
+        text: text.slice(0, JOURNAL_TEXT_MAX),
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      const nextList = cleanJournal(existing.concat([entry]));
+      // 全部经 updateLore 落盘（契约 §4.5），不新写写入路径。
+      const row = await updateLore(loreId, { journal: nextList });
+      if (!row) return undefined;
+      return entry;
+    });
+  }
+
+  async function updateJournal(loreId, entryId, patch) {
+    if (!loreId || !entryId) return undefined;
+    const data = patch || {};
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      let target = null;
+      for (let i = 0; i < existing.length; i += 1) {
+        if (existing[i].id === String(entryId)) target = existing[i];
+      }
+      if (!target) return undefined;
+      const next = Object.assign({}, target);
+      // patch 只接受 { at?, chapterId?, text? }；createdAt 不变。
+      if (Object.prototype.hasOwnProperty.call(data, 'at')) {
+        const rawAt = Number(data.at);
+        if (rawAt === 0) next.at = 0;
+        else if (Number.isFinite(rawAt) && rawAt > 0) next.at = rawAt;
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'chapterId')) {
+        next.chapterId = typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null;
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'text')) {
+        const text = String(data.text == null ? '' : data.text).trim();
+        if (!text) throw new Error('日志内容不能为空');
+        next.text = text.slice(0, JOURNAL_TEXT_MAX);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'kind')) {
+        next.kind = JOURNAL_KINDS[String(data.kind || '')] ? String(data.kind) : 'event';
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'people')) {
+        next.people = cleanStrList(data.people, 12, 40);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'tags')) {
+        next.tags = cleanStrList(data.tags, 8, 20);
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'outlineId')) {
+        next.outlineId = typeof data.outlineId === 'string' && data.outlineId ? data.outlineId : null;
+      }
+      next.updatedAt = now();
+      const nextList = cleanJournal(
+        existing.map(function (row) {
+          return row.id === target.id ? next : row;
+        }),
+      );
+      const row = await updateLore(loreId, { journal: nextList });
+      if (!row) return undefined;
+      return next;
+    });
+  }
+
+  async function deleteJournal(loreId, entryId) {
+    if (!loreId || !entryId) return false;
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return false;
+      const existing = Array.isArray(current.journal) ? cleanJournal(current.journal) : [];
+      let found = false;
+      const nextList = [];
+      for (let i = 0; i < existing.length; i += 1) {
+        if (existing[i].id === String(entryId)) {
+          found = true;
+          continue;
+        }
+        nextList.push(existing[i]);
+      }
+      if (!found) return false;
+      const row = await updateLore(loreId, { journal: nextList });
+      return !!row;
+    });
+  }
+
+  /** C2：新增一条人物关系。关系 id 由 DB 生成，UI 不负责造 id。 */
+  async function addCharacterRelation(loreId, input) {
+    if (!loreId) return undefined;
+    const data = input || {};
+    const targetId = String(data.targetId == null ? '' : data.targetId);
+    if (!targetId) throw new Error('先选一个人物');
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return undefined;
+      const existing = Array.isArray(current.relations) ? cleanRelations(current.relations) : [];
+      if (existing.length >= 60) throw new Error('关系最多 60 条');
+      const entry = {
+        id: uid('rel'),
+        targetId: targetId,
+        label: String(data.label == null ? '' : data.label).trim().slice(0, 24) || '关系',
+        note: String(data.note == null ? '' : data.note).trim().slice(0, 200),
+        sinceChapterId: typeof data.sinceChapterId === 'string' && data.sinceChapterId
+          ? data.sinceChapterId : null,
+      };
+      const row = await updateLore(loreId, { relations: existing.concat([entry]) });
+      return row ? entry : undefined;
+    });
+  }
+
+  async function deleteCharacterRelation(loreId, relationId) {
+    if (!loreId || !relationId) return false;
+    return serialise('chapter', async function () {
+      const current = await readOne('lore', String(loreId));
+      if (!current || current.kind !== 'character') return false;
+      const existing = Array.isArray(current.relations) ? cleanRelations(current.relations) : [];
+      const next = existing.filter(function (row) { return row.id !== String(relationId); });
+      if (next.length === existing.length) return false;
+      const row = await updateLore(loreId, { relations: next });
+      return !!row;
+    });
+  }
+
+  async function deleteLore(id) {    if (!id) return false;
     const ok = await writeBatch([{ store: 'lore', type: 'delete', key: String(id) }]);
     if (!ok) return false;
     notify();
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 书籍大纲 · 思维导图（R241 · F1-a）
+  //
+  // 任意深度 n 叉树，按书存；与章节是「一对多可选关联」（chapterId 可空，章节被
+  // 删时保留为孤儿，不自动清空）。中心主题节点（书名）是**虚拟的，不落盘** ——
+  // `parentId === null` 的行是一级分支，不是「根」。
+  //
+  // 落盘形状（契约 §3.2，完整）：id / novelId / parentId / chapterId / title /
+  // summary / order / collapsed / createdAt / updatedAt。**不得**写视口、坐标、
+  // 派生字段（cleanOutline 会丢弃）。
+  //
+  // 三条不变量（§3.4，违反即**显式拒绝**，禁止静默降级）：
+  //   O-1 无环  O-2 父存在且同书  O-3 非自父
+  // ---------------------------------------------------------------------------
+
+  /** 【裁定 Q9】复制既有 chapterSort，不重构 orderChapters（2000+ 章节热路径）。 */
+  function outlineSort(a, b) {
+    const oa = Number(a.order) || 0;
+    const ob = Number(b.order) || 0;
+    if (oa !== ob) return oa - ob;
+    return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+  }
+
+  /** 【裁定 Q9】复制既有 orderChapters（walk 本来就是递归的，天然支持任意深度）。 */
+  function orderOutlines(rows) {
+    const roots = [];
+    const children = {};
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const parent = row.parentId == null ? null : String(row.parentId);
+      if (parent == null) roots.push(row);
+      else {
+        if (!children[parent]) children[parent] = [];
+        children[parent].push(row);
+      }
+    }
+    roots.sort(outlineSort);
+    const keyList = Object.keys(children);
+    for (let i = 0; i < keyList.length; i += 1) children[keyList[i]].sort(outlineSort);
+
+    const out = [];
+    const seen = {};
+    const walk = (row) => {
+      if (!row || seen[row.id]) return; // seen 防环（O-1 的读时防御）
+      seen[row.id] = true;
+      out.push(row);
+      const kids = children[String(row.id)] || [];
+      for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
+    };
+    for (let i = 0; i < roots.length; i += 1) walk(roots[i]);
+    // 父不存在的行（O-2 读时防御）与环残留节点，按 outlineSort 追加在末尾。
+    const leftovers = [];
+    for (let i = 0; i < rows.length; i += 1) if (!seen[rows[i].id]) leftovers.push(rows[i]);
+    leftovers.sort(outlineSort);
+    for (let i = 0; i < leftovers.length; i += 1) walk(leftovers[i]);
+    return out;
+  }
+
+  /**
+   * 归一为 §3.2 的持久化形状。`novelId` 空 → null（调用方据此返回 undefined）。
+   * 不裁剪 id / createdAt / updatedAt —— 那三个由 createOutline / updateOutline 负责。
+   */
+  const OUTLINE_KINDS = { volume: 1, chapter: 1, scene: 1, note: 1 };
+  const OUTLINE_STATES = { todo: 1, writing: 1, done: 1 };
+
+  /**
+   * R246 · L2：旧大纲行没有 kind。按标题推断一次，只在读时用，不写盘；
+   * 用户一编辑就会被显式 kind 覆盖。这样旧数据不会突然全部变成「设定」。
+   */
+  function inferOutlineKind(title, chapterId) {
+    if (chapterId) return 'chapter';
+    const text = String(title == null ? '' : title).trim();
+    if (/^第[一二三四五六七八九十百千\d]+卷/.test(text) || /^卷[·\s]/.test(text)) return 'volume';
+    if (/^第[一二三四五六七八九十百千\d]+章/.test(text)) return 'chapter';
+    // 旧数据里绝大多数节点都是「还没写的章」。默认成章，至少还能绑定/生成；
+    // 想标成伏笔的用户可以显式改 kind。
+    return 'chapter';
+  }
+
+  /** 读时的口径：显式 kind 优先，旧行（没有 kind）按标题推断。 */
+  function outlineKindOf(row) {
+    const value = row || {};
+    const kind = String(value.kind || '');
+    return OUTLINE_KINDS[kind] ? kind : inferOutlineKind(value.title, value.chapterId);
+  }
+
+  function cleanOutline(input) {
+    const data = input || {};
+    const novelId = String(data.novelId || '');
+    if (!novelId) return null;
+    const title = String(data.title == null ? '' : data.title).trim().slice(0, 80) || '未命名大纲';
+    const kindRaw = String(data.kind || '');
+    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(title, data.chapterId);
+    // 只有「章 / 场景」能绑章节。卷节点、伏笔/设定节点即使旧数据里有 chapterId，
+    // 读出来也不再当成绑定 —— 这是 L2 修掉的逻辑漏洞。
+    const canBind = kind === 'chapter' || kind === 'scene';
+    const out = {
+      novelId: novelId,
+      parentId: data.parentId == null || data.parentId === '' ? null : String(data.parentId),
+      chapterId: canBind && typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
+      kind: kind,
+      title: title,
+      // 不 trim：保留用户换行。
+      summary: String(data.summary == null ? '' : data.summary).slice(0, 2000),
+      order: Number.isFinite(Number(data.order)) && Number(data.order) >= 0 ? Math.floor(Number(data.order)) : 0,
+      // 恒写键，严格布尔比较（不用 !! 兜底，避免字符串 'false' 被当真）。
+      collapsed: data.collapsed === true,
+    };
+    // 手动状态只对「章 / 场景」有意义；卷和伏笔的状态是派生值，不落盘。
+    if (canBind && OUTLINE_STATES[String(data.status || '')]) out.status = String(data.status);
+    return out;
+  }
+
+  /**
+   * O-2 / O-3 / O-1 的写前校验。违反 → false（调用方据此拒绝）。
+   *
+   * R261 · 大纲只分两级：只有「卷」能收子节点，并且卷下面只能挂「章」。
+   *   · 新建 / 换父 / 改类型：严格按两级大纲校验；
+   *   · 旧数据（没有 kind，或章下面曾经挂过场景）：父子关系没变、只是在同一个
+   *     父下面挪顺序时放行（oldParentId 传进来），不把用户的历史数据锁死。
+   */
+  function outlineParentOk(all, row, parentId, oldParentId) {
+    if (parentId === null) return true;
+    if (parentId === row.id) return false; // O-3 自父
+    let found = null;
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i] && all[i].id === parentId) {
+        found = all[i];
+        break;
+      }
+    }
+    if (!found) return false; // O-2 父不存在
+    if (String(found.novelId) !== String(row.novelId)) return false; // O-2 跨书
+    // O-1 成环：把节点拖进自己的子树。复用既有 collectDescendants（store 无关、
+    // 自带 seen 防环、返回所有后代 id 且不含 rootId）。
+    if (collectDescendants(all, row.id).indexOf(parentId) >= 0) return false;
+    if (outlineKindOf(found) !== 'volume') {
+      // 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
+      return oldParentId != null && String(oldParentId) === String(parentId);
+    }
+    // 卷下面只能放章（卷、设定都不能再往里塞）。
+    return outlineKindOf(row) === 'chapter';
+  }
+
+  /**
+   * 一次 O(n) 建树 + 派生字段（契约 §3.9）。全部不落盘、不进备份。
+   * `Map<id, node>` 索引父节点 —— 禁止 findIndex 找父（O(n²)）。
+   */
+  function enrichOutlines(rows) {
+    const ordered = orderOutlines(rows);
+    const byId = new Map();
+    for (let i = 0; i < ordered.length; i += 1) {
+      const row = ordered[i];
+      byId.set(String(row.id), Object.assign({}, row, {
+        children: [],
+        depth: 0,
+        hasChildren: false,
+        descendantCount: 0,
+        visible: true,
+        bindState: 'unbound',
+        chapter: null,
+        // L2：旧行没有 kind / status，读时补一次推断，不写盘。
+        kind: OUTLINE_KINDS[String(row.kind || '')]
+          ? String(row.kind)
+          : inferOutlineKind(row.title, row.chapterId),
+        state: 'todo',
+        stateAuto: true,
+        displaySummary: '',
+      }));
+    }
+    // 建 children / depth（一次遍历，父已在 Map 里）。
+    for (let i = 0; i < ordered.length; i += 1) {
+      const row = ordered[i];
+      const node = byId.get(String(row.id));
+      const parentId = row.parentId == null ? null : String(row.parentId);
+      if (parentId === null) continue;
+      const parent = byId.get(parentId);
+      if (!parent) continue; // 父不存在 → 读时归入 leftovers（顶层）
+      parent.children.push(node);
+      node.depth = parent.depth + 1;
+    }
+    // 一次遍历算 visible / hasChildren / descendantCount。
+    for (let i = 0; i < ordered.length; i += 1) {
+      const node = byId.get(String(ordered[i].id));
+      node.hasChildren = node.children.length > 0;
+      // 自身没有任何祖先 collapsed === true 时为 true；parentId === null 恒为 true。
+      let visible = true;
+      let cursor = node;
+      let guard = 0;
+      while (cursor && cursor.parentId != null && guard < ordered.length + 2) {
+        const parent = byId.get(String(cursor.parentId));
+        if (!parent) break;
+        if (parent.collapsed === true) {
+          visible = false;
+          break;
+        }
+        cursor = parent;
+        guard += 1;
+      }
+      node.visible = visible;
+    }
+    // descendantCount = 子树节点数（不含自身）。自底向上累计。
+    const out = [];
+    for (let i = 0; i < ordered.length; i += 1) out.push(byId.get(String(ordered[i].id)));
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const node = out[i];
+      let count = 0;
+      const stack = node.children.slice();
+      const seen = {};
+      while (stack.length) {
+        const kid = stack.pop();
+        if (!kid || seen[kid.id]) continue;
+        seen[kid.id] = true;
+        count += 1;
+        for (let k = 0; k < kid.children.length; k += 1) stack.push(kid.children[k]);
+      }
+      node.descendantCount = count;
+    }
+    // L2：写作状态。章/场景优先手动状态，否则从绑定章节派生；卷/伏笔从子树汇总。
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const node = out[i];
+      const manual = OUTLINE_STATES[String(node.status || '')] ? String(node.status) : '';
+      const canBind = node.kind === 'chapter' || node.kind === 'scene';
+      if (canBind) {
+        if (manual) {
+          node.state = manual;
+          node.stateAuto = false;
+        } else if (node.chapter) {
+          node.state = node.chapter.status === 'done'
+            ? 'done'
+            : (Number(node.chapter.wordCount) > 0 ? 'writing' : 'todo');
+          node.stateAuto = true;
+        } else {
+          node.state = 'todo';
+          node.stateAuto = true;
+        }
+        continue;
+      }
+      if (!node.children.length) {
+        node.state = 'todo';
+        node.stateAuto = true;
+        continue;
+      }
+      let allDone = true;
+      let anyProgress = false;
+      for (let k = 0; k < node.children.length; k += 1) {
+        const childState = node.children[k].state;
+        if (childState !== 'done') allDone = false;
+        if (childState === 'writing' || childState === 'done') anyProgress = true;
+      }
+      node.state = allDone ? 'done' : (anyProgress ? 'writing' : 'todo');
+      node.stateAuto = true;
+    }
+    return out;
+  }
+
+  /** 绑定的章节是否还在（chapters 主键点查）。 */
+  async function outlineChapterOf(chapterId) {
+    if (!chapterId) return null;
+    const chapter = await readOne('chapters', chapterId);
+    if (!chapter) return null;
+    const stored = Number(chapter.wordCount);
+    return {
+      id: chapter.id,
+      title: String(chapter.title == null ? '' : chapter.title) || '未命名章节',
+      wordCount: Number.isFinite(stored) && stored >= 0 ? stored : 0,
+      // L2：绑定节点默认复用章节自己的简介与状态，作者不用写两遍。
+      summary: String(chapter.summary == null ? '' : chapter.summary),
+      status: String(chapter.status || ''),
+      targetWords: Number(chapter.targetWords) || 0,
+    };
+  }
+
+  /** §3.10 的三种绑定状态（计算态，不落盘）。 */
+  async function applyBindState(nodes) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!node.chapterId) {
+        node.bindState = 'unbound';
+        node.chapter = null;
+        continue;
+      }
+      const chapter = await outlineChapterOf(node.chapterId);
+      if (chapter) {
+        node.bindState = 'bound';
+        node.chapter = chapter;
+      } else {
+        // 孤儿：chapterId 保留原值（章节从回收站恢复后绑定自动复活）。
+        node.bindState = 'orphan';
+        node.chapter = null;
+      }
+    }
+    // L2：节点自己的摘要优先；没写就借章节的一句话简介，避免「大纲和正文脱节」。
+    for (let j = 0; j < nodes.length; j += 1) {
+      const node = nodes[j];
+      const own = String(node.summary == null ? '' : node.summary).trim();
+      const borrowed = node.chapter ? String(node.chapter.summary || '').trim() : '';
+      node.displaySummary = own || borrowed;
+      node.summarySource = own ? 'own' : (borrowed ? 'chapter' : '');
+    }
+    return nodes;
+  }
+
+  /**
+   * 读整本书的大纲。`options.enrich === true` → 追加 §3.9 的派生字段组。
+   * 返回顺序 = orderOutlines（深度优先），前端据此一次 O(n) 建树。
+   * 读失败 → []（用 readIndex，吞错），与 listLore 一致。
+   */
+  async function listOutlines(novelId, options) {
+    if (novelId == null || !String(novelId)) return [];
+    const rows = await readIndex('outlines', 'byNovelId', String(novelId));
+    const filtered = (rows || []).filter(function (row) {
+      return row && row.id && String(row.novelId) === String(novelId);
+    });
+    if (!(options && options.enrich)) return orderOutlines(filtered);
+    return applyBindState(enrichOutlines(filtered));
+  }
+
+  /** 单点读（供右侧详情面板刷新）。enrich → 追加 bindState / chapter（不建树）。 */
+  async function getOutline(id, options) {
+    if (!id) return undefined;
+    const row = await readOne('outlines', String(id));
+    if (!row) return undefined;
+    const out = Object.assign({}, row, {
+      collapsed: row.collapsed === true,
+      children: [],
+      depth: 0,
+      hasChildren: false,
+      descendantCount: 0,
+      visible: true,
+      bindState: 'unbound',
+      chapter: null,
+      kind: OUTLINE_KINDS[String(row.kind || '')]
+        ? String(row.kind)
+        : inferOutlineKind(row.title, row.chapterId),
+      state: 'todo',
+      stateAuto: true,
+      displaySummary: '',
+    });
+    if (options && options.enrich) await applyBindState([out]);
+    if (out.kind === 'chapter' || out.kind === 'scene') {
+      if (OUTLINE_STATES[String(out.status || '')]) {
+        out.state = String(out.status);
+        out.stateAuto = false;
+      } else if (out.chapter) {
+        out.state = out.chapter.status === 'done'
+          ? 'done'
+          : (Number(out.chapter.wordCount) > 0 ? 'writing' : 'todo');
+      }
+    }
+    return out;
+  }
+
+  async function createOutline(novelId, input) {
+    if (!novelId) return undefined;
+    const data = input || {};
+    return serialise('chapter', async function () {
+      const all = await readAll('outlines');
+      const siblings = all.filter(function (row) {
+        return (
+          row &&
+          row.novelId === String(novelId) &&
+          (row.parentId == null ? null : String(row.parentId)) ===
+            (data.parentId == null || data.parentId === '' ? null : String(data.parentId))
+        );
+      });
+      let maxOrder = -1;
+      for (let i = 0; i < siblings.length; i += 1) {
+        const value = Number(siblings[i].order);
+        if (Number.isFinite(value) && value > maxOrder) maxOrder = value;
+      }
+      const stamp = now();
+      const row = Object.assign(
+        { id: uid('outline'), createdAt: stamp, updatedAt: stamp },
+        cleanOutline({
+          novelId: novelId,
+          parentId: data.parentId,
+          chapterId: data.chapterId,
+          kind: data.kind,
+          status: data.status,
+          title: data.title,
+          summary: data.summary,
+          order: maxOrder + 1,
+          // collapsed 恒 false（不接受入参：新建节点一律展开）。
+          collapsed: false,
+        }),
+      );
+      if (!row.novelId) return undefined;
+      // O-1 / O-2 / O-3 违反 → undefined（不抛）。
+      if (!outlineParentOk(all, row, row.parentId)) return undefined;
+      // R261：afterId = 插到这位兄弟后面（章卡片上的「下一章」）。只在同一个
+      // 父子组里生效；找不到就照旧追加在末尾。
+      const afterId = data.afterId == null ? '' : String(data.afterId);
+      const ordered = siblings.slice().sort(function (a, b) {
+        return (Number(a.order) || 0) - (Number(b.order) || 0) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+      });
+      const at = afterId
+        ? ordered.findIndex(function (item) { return String(item.id) === afterId; })
+        : -1;
+      const ops = [];
+      if (at >= 0) {
+        ordered.splice(at + 1, 0, row);
+        row.order = at + 1;
+        for (let i = at + 1; i < ordered.length; i += 1) {
+          if (ordered[i] === row) continue;
+          ops.push({
+            store: 'outlines',
+            type: 'put',
+            value: Object.assign({}, ordered[i], { order: i, updatedAt: stamp }),
+          });
+        }
+      }
+      ops.push({ store: 'outlines', type: 'put', value: row });
+      const ok = await writeBatch(ops);
+      // 【硬约束 H-9 / D-14】写失败必须抛错，不能静默返回 undefined ——
+      // 那会让 UI 以为创建成功。
+      if (!ok) throw new Error('创建大纲失败');
+      notify();
+      return row;
+    });
+  }
+
+  /**
+   * patch 只接受 { title?, summary?, parentId?, chapterId? }。
+   * order 只能经 moveOutline 改；collapsed 只能经 setOutlineCollapsed 改
+   * （把这两个从通用 patch 里摘出来，防止「改标题顺手把 order 写坏」）。
+   * 收到 order / collapsed 键时静默忽略（不抛）。
+   */
+  async function updateOutline(id, patch) {
+    if (!id) return undefined;
+    const data = patch || {};
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const all = await readAll('outlines');
+      const merged = Object.assign({}, current);
+      if (Object.prototype.hasOwnProperty.call(data, 'title')) merged.title = data.title;
+      if (Object.prototype.hasOwnProperty.call(data, 'summary')) merged.summary = data.summary;
+      if (Object.prototype.hasOwnProperty.call(data, 'parentId')) merged.parentId = data.parentId;
+      if (Object.prototype.hasOwnProperty.call(data, 'chapterId')) merged.chapterId = data.chapterId;
+      if (Object.prototype.hasOwnProperty.call(data, 'kind')) merged.kind = data.kind;
+      if (Object.prototype.hasOwnProperty.call(data, 'status')) merged.status = data.status;
+      // R261：旧行没有 kind。没改 kind 时按当前读时口径把它钉住——否则改个标题
+      // 就会按新标题重新推断类型（比如把「卷二」改名后突然变成「章」）。
+      const currentKind = outlineKindOf(current);
+      if (!Object.prototype.hasOwnProperty.call(data, 'kind')) merged.kind = currentKind;
+      const clean = cleanOutline(merged);
+      if (!clean) return undefined;
+      // R261：只有结构真的变了（换父 / 改类型）才按两级大纲校验；
+      // 旧数据改名、改摘要不受影响。
+      const oldParentId = current.parentId == null ? null : String(current.parentId);
+      if (clean.parentId !== oldParentId || clean.kind !== currentKind) {
+        if (!outlineParentOk(all, Object.assign({}, clean, { id: current.id }), clean.parentId, current.parentId)) return undefined;
+        // 自己下面还挂着子节点时，不能把「卷」改成别的类型（章是叶子）。
+        if (clean.kind !== 'volume') {
+          for (let i = 0; i < all.length; i += 1) {
+            if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+          }
+        }
+      }
+      const next = Object.assign({}, current, clean, { updatedAt: now() });
+      // 手动状态被清掉 / 类型变成卷时，不能把旧 status 留在盘上。
+      if (!clean.status) delete next.status;
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存大纲失败');
+      notify();
+      return next;
+    });
+  }
+
+  /** 专用轻量写：只改 collapsed + updatedAt，单行 put。不批量、不 debounce。 */
+  async function setOutlineCollapsed(id, collapsed) {
+    if (!id) return undefined;
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const next = Object.assign({}, current, {
+        collapsed: collapsed === true,
+        updatedAt: now(),
+      });
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存折叠状态失败');
+      notify();
+      return next;
+    });
+  }
+
+  /** 只改 chapterId；不校验章节存在性（允许孤儿）。 */
+  async function bindOutlineChapter(id, chapterId) {
+    if (!id) return undefined;
+    return serialise('chapter', async function () {
+      const current = await readOne('outlines', String(id));
+      if (!current) return undefined;
+      const nextChapterId = typeof chapterId === 'string' && chapterId ? chapterId : null;
+      const currentKind = outlineKindOf(current);
+      // 卷 / 伏笔本来不能绑章节；用户明确绑了，就把它当成一章（显式动作优先）。
+      const nextKind = nextChapterId && (currentKind === 'volume' || currentKind === 'note')
+        ? 'chapter'
+        : currentKind;
+      // R261：卷下面还挂着章时，不能把它直接变成章（那会凭空多出一层）。
+      if (currentKind === 'volume' && nextKind === 'chapter') {
+        const all = await readAll('outlines');
+        for (let i = 0; i < all.length; i += 1) {
+          if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+        }
+      }
+      const next = Object.assign({}, current, {
+        chapterId: nextChapterId,
+        kind: nextKind,
+        updatedAt: now(),
+      });
+      if (!nextChapterId) delete next.status;
+      const ok = await writeBatch([{ store: 'outlines', type: 'put', value: next }]);
+      if (!ok) throw new Error('保存大纲失败');
+      notify();
+      return next;
+    });
+  }
+
+  /**
+   * R246 · L2：把现有章节树一次性灌进大纲。
+   *
+   * 只补「还没被任何大纲节点绑定的章节」，已绑的保持原位置，不重复建。
+   * R261：大纲只分两级（卷 → 章）。导入一律平铺到根上，每一条都是 chapter；
+   * 正文里的子章关系留在正文里，不再搬进大纲。卷是作者手动建的结构容器。
+   * 卷/章节点的摘要先留空，读时自动借章节的「一句话简介」。
+   */
+  async function importChaptersToOutline(novelId) {
+    const id = String(novelId || '');
+    if (!id) return { created: 0 };
+    const chapters = await listChapters(id);
+    if (!chapters.length) return { created: 0 };
+    return serialise('chapter', async function () {
+      const all = await readAll('outlines');
+      const mine = all.filter(function (row) {
+        return row && String(row.novelId) === id;
+      });
+      const outlineByChapter = new Map();
+      for (let i = 0; i < mine.length; i += 1) {
+        if (mine[i].chapterId) outlineByChapter.set(String(mine[i].chapterId), mine[i]);
+      }
+      // 每个父节点下的下一个 order：在已有兄弟的最大值之后追加，不覆盖。
+      const nextOrder = {};
+      for (let i = 0; i < mine.length; i += 1) {
+        const key = mine[i].parentId == null ? '' : String(mine[i].parentId);
+        const value = Number(mine[i].order) || 0;
+        nextOrder[key] = Math.max(nextOrder[key] == null ? -1 : nextOrder[key], value);
+      }
+      const stamp = now();
+      const ops = [];
+      for (let i = 0; i < chapters.length; i += 1) {
+        const chapter = chapters[i];
+        if (!chapter || chapter.id == null) continue;
+        const cid = String(chapter.id);
+        if (outlineByChapter.has(cid)) continue;
+        const parentKey = '';
+        const order = (nextOrder[parentKey] == null ? -1 : nextOrder[parentKey]) + 1;
+        nextOrder[parentKey] = order;
+        const row = {
+          id: uid('outline'),
+          novelId: id,
+          parentId: null,
+          chapterId: cid,
+          kind: 'chapter',
+          title: String(chapter.title == null ? '' : chapter.title).trim() || '未命名章节',
+          summary: '',
+          order: order,
+          collapsed: false,
+          createdAt: stamp,
+          updatedAt: stamp,
+        };
+        ops.push({ store: 'outlines', type: 'put', value: row });
+        outlineByChapter.set(cid, row);
+      }
+      if (!ops.length) return { created: 0 };
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('导入章节大纲失败');
+      notify();
+      return { created: ops.length };
+    });
+  }
+
+  /**
+   * R246 · L2：从一个大纲节点生成章节并绑定。
+   * 父节点已经绑了章节 → 新章挂到那个父章下面，而不是又平铺到根上。
+   * 已有绑定 → 直接把现有章节返回，不重复建。
+   */
+  async function createChapterFromOutline(novelId, outlineId) {
+    const id = String(outlineId || '');
+    if (!id || !novelId) throw new Error('缺少大纲节点');
+    const node = await readOne('outlines', id);
+    if (!node) throw new Error('大纲节点不存在');
+    if (node.chapterId) {
+      const existing = await getChapter(node.chapterId);
+      if (existing) return { chapter: existing, created: false };
+    }
+    let parentChapterId = null;
+    if (node.parentId != null) {
+      const parent = await readOne('outlines', String(node.parentId));
+      if (parent && parent.chapterId) parentChapterId = parent.chapterId;
+    }
+    const chapter = await createChapter(novelId, {
+      title: String(node.title || ''),
+      parentId: parentChapterId,
+    });
+    if (!chapter || !chapter.id) throw new Error('生成章节失败');
+    if (String(node.summary || '').trim()) {
+      await updateChapter(chapter.id, { summary: node.summary });
+    }
+    await bindOutlineChapter(id, chapter.id);
+    return { chapter: chapter, created: true };
+  }
+
+  /**
+   * 连同全部子孙一起删（【裁定 Q19】本轮只有这一种语义）。不删章节。
+   * 【裁定 Q5】不进回收站。删后重排父兄弟组的 order 为 0..n-1（避免留下空洞）。
+   */
+  async function deleteOutline(id) {
+    if (!id) return false;
+    return serialise('chapter', async function () {
+      const all = await readAllStrict('outlines');
+      let current = null;
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && all[i].id === String(id)) current = all[i];
+      }
+      if (!current) return false;
+      const doomedIds = [String(id)].concat(collectDescendants(all, String(id)));
+      const doomed = {};
+      for (let i = 0; i < doomedIds.length; i += 1) doomed[doomedIds[i]] = true;
+      const ops = [];
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && doomed[all[i].id]) ops.push({ store: 'outlines', type: 'delete', key: all[i].id });
+      }
+      // 重排父兄弟组（parentId === null 的行自成一级分支组）。
+      const parentId = current.parentId == null ? null : String(current.parentId);
+      const siblings = all
+        .filter(function (row) {
+          return row && !doomed[row.id] && String(row.novelId) === String(current.novelId)
+            && (row.parentId == null ? null : String(row.parentId)) === parentId;
+        })
+        .sort(outlineSort);
+      for (let i = 0; i < siblings.length; i += 1) {
+        if (Number(siblings[i].order) !== i) {
+          ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, siblings[i], { order: i }) });
+        }
+      }
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('删除大纲失败');
+      notify();
+      return true;
+    });
+  }
+
+  /**
+   * 拖拽落定：改 parentId + 同级顺序。13 步算法照契约 §3.6。
+   * 被拒（不变量违反）→ false（前端回弹 + toast）；写失败 → throw。
+   * 两组都重排（与既有 moveChapterUnlocked 的有意差异：checkOutlines 的
+   * order-gap 能直接查出空洞）。
+   */
+  async function moveOutline(id, newParentId, orderIndex) {
+    if (!id) return false;
+    return serialise('chapter', async function () {
+      // 1. 严格读：拖拽落盘失败必须让 UI 回弹，不能静默。
+      const all = await readAllStrict('outlines');
+      // 2.
+      let current = null;
+      for (let i = 0; i < all.length; i += 1) {
+        if (all[i] && all[i].id === String(id)) current = all[i];
+      }
+      if (!current) return false;
+      // 3. newParentId 归一
+      const nextParent = newParentId == null || newParentId === '' ? null : String(newParentId);
+      // 4. 不变量检查（§3.4）→ 显式拒绝，禁止静默降级为 parentId = null
+      // R261：同一旧父下挪顺序放行（旧数据），换父 / 新挂入按两级大纲校验。
+      if (!outlineParentOk(all, current, nextParent, current.parentId)) return false;
+      // 5.
+      const oldParent = current.parentId == null ? null : String(current.parentId);
+      const norm = (row) => (row.parentId == null ? null : String(row.parentId));
+      // 6.
+      const newSiblings = all
+        .filter(function (row) {
+          return row && row.id !== current.id && String(row.novelId) === String(current.novelId)
+            && norm(row) === nextParent;
+        })
+        .sort(outlineSort);
+      // 7.
+      const requested = Number(orderIndex);
+      const insertAt = Number.isFinite(requested)
+        ? Math.max(0, Math.min(newSiblings.length, Math.floor(requested)))
+        : newSiblings.length;
+      // 8.
+      const ordered = newSiblings.slice();
+      ordered.splice(insertAt, 0, Object.assign({}, current, { parentId: nextParent, updatedAt: now() }));
+      // 9.
+      const ops = [];
+      for (let i = 0; i < ordered.length; i += 1) {
+        const row = ordered[i];
+        // 【硬约束 H-8】必须带 `|| row.id === id`。缺了它：被拖节点若旧 order 恰好
+        // 等于新下标，该行不进 ops → parentId 变更被静默丢弃（节点「跳回去」且
+        // 用户看不出来）。既有 moveChapterUnlocked 的判据也是这个。
+        if (Number(row.order) !== i || row.id === current.id) {
+          ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, row, { order: i }) });
+        }
+      }
+      // 10. 跨父：旧父组也重排（不留空洞）。
+      if (nextParent !== oldParent) {
+        const oldSiblings = all
+          .filter(function (row) {
+            return row && row.id !== current.id && String(row.novelId) === String(current.novelId)
+              && norm(row) === oldParent;
+          })
+          .sort(outlineSort);
+        for (let i = 0; i < oldSiblings.length; i += 1) {
+          if (Number(oldSiblings[i].order) !== i) {
+            ops.push({ store: 'outlines', type: 'put', value: Object.assign({}, oldSiblings[i], { order: i }) });
+          }
+        }
+      }
+      // 11. 位置没变，不写盘。
+      if (!ops.length) return true;
+      // 12.
+      const ok = await writeBatch(ops);
+      if (!ok) throw new Error('移动大纲失败：IndexedDB 写入未完成');
+      // 13.
+      notify();
+      return true;
+    });
+  }
+
+  /**
+   * 只读诊断（【裁定 Q21】只报告不修复 —— 自动修复是写操作，会掩盖 bug）。
+   * 纯读：不开 readwrite 事务、不调 put / delete。
+   */
+  async function checkOutlines(novelId) {
+    const problems = [];
+    if (novelId == null || !String(novelId)) {
+      return { ok: true, problems: problems };
+    }
+    let rows;
+    try {
+      rows = await readAllStrict('outlines');
+    } catch (err) {
+      return { ok: false, problems: [{ code: 'read-failed', id: '', detail: String((err && err.message) || err || '读取失败') }] };
+    }
+    const mine = (rows || []).filter(function (row) {
+      return row && String(row.novelId) === String(novelId);
+    });
+    const byId = {};
+    for (let i = 0; i < mine.length; i += 1) byId[String(mine[i].id)] = mine[i];
+
+    for (let i = 0; i < mine.length; i += 1) {
+      const row = mine[i];
+      const id = String(row.id);
+      if (row.collapsed !== true && row.collapsed !== false) {
+        problems.push({ code: 'bad-collapsed', id: id, detail: 'collapsed 必须是严格布尔' });
+      }
+      const parentId = row.parentId == null ? null : String(row.parentId);
+      if (parentId === null) continue;
+      if (parentId === id) {
+        problems.push({ code: 'self-parent', id: id, detail: 'parentId 指向自己（O-3）' });
+        continue;
+      }
+      const parent = byId[parentId];
+      if (!parent) {
+        // 父可能在别的书里（跨书）或根本不存在。
+        let crossBook = null;
+        for (let k = 0; k < (rows || []).length; k += 1) {
+          if (rows[k] && String(rows[k].id) === parentId) crossBook = rows[k];
+        }
+        problems.push({
+          code: crossBook ? 'cross-novel-parent' : 'missing-parent',
+          id: id,
+          detail: crossBook ? '父节点属于另一本书（O-2）' : '父节点不存在（O-2）',
+        });
+        continue;
+      }
+      // O-1：沿 parentId 向上走必须到达 null。
+      let cursor = parent;
+      const seen = {};
+      let guard = 0;
+      let cycle = false;
+      while (cursor && cursor.parentId != null && guard < mine.length + 2) {
+        const pid = String(cursor.parentId);
+        if (pid === id) {
+          cycle = true;
+          break;
+        }
+        if (seen[pid]) {
+          cycle = true;
+          break;
+        }
+        seen[pid] = true;
+        cursor = byId[pid];
+        guard += 1;
+      }
+      if (cycle) problems.push({ code: 'cycle', id: id, detail: '沿 parentId 向上走回到了自己（O-1）' });
+    }
+
+    // order-gap：同兄弟组内 order 必须连续 0..n-1。
+    const groups = {};
+    for (let i = 0; i < mine.length; i += 1) {
+      const row = mine[i];
+      const key = row.parentId == null ? '\u0000root' : String(row.parentId);
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(row);
+    }
+    const groupKeys = Object.keys(groups);
+    for (let g = 0; g < groupKeys.length; g += 1) {
+      const list = groups[groupKeys[g]].slice().sort(outlineSort);
+      for (let i = 0; i < list.length; i += 1) {
+        if (Number(list[i].order) !== i) {
+          problems.push({
+            code: 'order-gap',
+            id: String(list[i].id),
+            detail: '同兄弟组 order 不连续（期望 ' + i + '，实际 ' + String(list[i].order) + '）',
+          });
+        }
+      }
+    }
+    return { ok: problems.length === 0, problems: problems };
   }
 
   function subscribe(fn) {
@@ -2147,6 +3351,10 @@
       // thinking about the book, not a transient UI state.
       const revisions = await readAllStrict('revisions');
       const lore = await readAllStrict('lore');
+      // R241: 书籍大纲进 JSON 全量备份。用 readAllStrict（不吞错），与既有 8 个桶
+      // 一致——B1 约定：读失败必须让整个导出失败。派生字段不在 dump() 里
+      // （readAllStrict 拿到的是纯持久化行）。
+      const outlines = await readAllStrict('outlines');
       return {
         novels: novels || [],
         chapters: chapters || [],
@@ -2156,6 +3364,7 @@
         marks: marks || [],
         revisions: revisions || [],
         lore: lore || [],
+        outlines: outlines || [],
       };
     } catch (err) {
       const detail = err && err.message ? '：' + err.message : '';
@@ -2434,6 +3643,7 @@
     init: init,
     close: close,
     subscribe: subscribe,
+    folderMetaRevision: folderMetaRevision,
     listNovels: listNovels,
     getNovel: getNovel,
     createNovel: createNovel,
@@ -2473,6 +3683,30 @@
     createLore: createLore,
     updateLore: updateLore,
     deleteLore: deleteLore,
+    // R241 · F1-b 人物日志（挂在既有 lore 行上，全部经 updateLore 落盘）
+    listJournals: listJournals,
+    addJournal: addJournal,
+    updateJournal: updateJournal,
+    deleteJournal: deleteJournal,
+    addCharacterRelation: addCharacterRelation,
+    deleteCharacterRelation: deleteCharacterRelation,
+    JOURNAL_LIMIT: JOURNAL_LIMIT,
+    JOURNAL_TEXT_MAX: JOURNAL_TEXT_MAX,
+    JOURNAL_KINDS: JOURNAL_KINDS,
+    // R241 · F1-a 书籍大纲（思维导图）
+    listOutlines: listOutlines,
+    getOutline: getOutline,
+    createOutline: createOutline,
+    updateOutline: updateOutline,
+    setOutlineCollapsed: setOutlineCollapsed,
+    bindOutlineChapter: bindOutlineChapter,
+    importChaptersToOutline: importChaptersToOutline,
+    createChapterFromOutline: createChapterFromOutline,
+    deleteOutline: deleteOutline,
+    moveOutline: moveOutline,
+    checkOutlines: checkOutlines,
+    // R241 · F2 版本打分落盘
+    setVersionScore: setVersionScore,
     dump: dump,
     replaceAll: replaceAll,
     /** Exposed for `scripts/verify-restore.mjs`: pure, no IndexedDB involved. */
