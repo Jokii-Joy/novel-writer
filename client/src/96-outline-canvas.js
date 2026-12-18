@@ -840,7 +840,7 @@
                   maxLength: NOTE_TITLE_MAX,
                   autoFocus: true,
                   spellCheck: false,
-                  placeholder: '写点什么，回车保存',
+                  placeholder: '写点什么…',
                   'aria-label': '旁注内容',
                   onChange: (ev) => setEditText(ev.target.value),
                   onClick: (ev) => ev.stopPropagation(),

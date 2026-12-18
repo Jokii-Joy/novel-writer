@@ -105,7 +105,7 @@
   border-color:var(--nw-line-strong);
 }
 .nw-outline-node[data-kind="volume"] .nw-outline-title{font-weight:600;}
-.nw-outline-node[data-kind="note"]{border-style:dashed;}
+.nw-outline-node[data-kind="note"]:not(.nw-outline-note){border-style:dashed;}
 .nw-outline-node[data-kind="scene"] .nw-outline-title{font-style:italic;}
 
 .nw-outline-row{display:flex;align-items:center;gap:6px;min-width:0;width:100%;}
