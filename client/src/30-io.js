@@ -782,6 +782,21 @@
     if (body.novelTitle) payload.novelTitle = String(body.novelTitle);
     if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
     else if (body.focus) payload.focus = String(body.focus);
+    // R270：可自定的打分标准 + 定级档位。调用方不给 rubric → 宿主按内置六维、不定级；
+    // 给了就必须带上 `dimensions` 数组（宿主会再做一次归一与上限）。
+    if (body.rubric && typeof body.rubric === 'object' && Array.isArray(body.rubric.dimensions)) {
+      payload.rubric = {
+        dimensions: body.rubric.dimensions.map((row) => ({
+          key: row && typeof row.key === 'string' ? row.key : '',
+          label: row && row.label != null ? String(row.label) : '',
+          weight: row ? row.weight : 0,
+          criteria: row && row.criteria != null ? String(row.criteria) : '',
+        })),
+      };
+      if (Array.isArray(body.rubric.levels)) {
+        payload.rubric.levels = body.rubric.levels.map((name) => String(name));
+      }
+    }
     // B21：可选取消 —— `input.signal`。abort 一律以 `code:'aborted'` 拒绝，
     // 所以 `scoreSafe` 不会为一次用户取消弹模型选择框。
     const requestOptions = { timeoutMs: AI_TIMEOUT_MS };

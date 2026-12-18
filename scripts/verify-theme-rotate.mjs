@@ -84,6 +84,26 @@ ok(/settings\[systemDark \? 'themeDark' : 'themeLight'\]/.test(app),
 ok(/if \(!autoTheme \|\| systemDark\) return undefined;/.test(block),
   'rotation must stay off when the system is dark or auto-follow is off');
 
+// --- 3c. R269: automatic changes dissolve instead of hard-switching ----------
+// 自动换主题（系统深浅变化 / 半小时轮换）要有一段渐变：支持 View Transitions 的
+// 浏览器做 0.9s 交叉淡入，旧引擎退回整页 CSS 慢过渡；手动点主题不受影响。
+const motion = readFileSync(join(root, 'client', 'src', '96-motion.js'), 'utf8');
+const fadeSrc = app.slice(app.indexOf('const runThemeFade'), app.indexOf('const runThemeFade') + 3200);
+ok(/runThemeFade\(\(\) => applySettings\(\{ themeLight: next, themeRotatedAt: now \}\)\)/.test(block),
+  'R269: the half-hour rotation no longer goes through runThemeFade');
+ok(/if \(themeAutoRef\.current && themeFadeRef\.current\) themeFadeRef\.current\(\(\) => setSystemDark\(next\)\);/.test(app),
+  'R269: a system light/dark change in auto mode still snaps instead of fading');
+ok(/const runThemeFade = useCallback\(/.test(app) && /doc\.startViewTransition\(\(\) => \{/.test(app) &&
+   /window\.setTimeout\(resolve, 320\)/.test(fadeSrc),
+  'R269: runThemeFade lost the View Transitions call or the settle wait before the new snapshot');
+ok(/prefers-reduced-motion: reduce/.test(fadeSrc) && /typeof doc\.startViewTransition !== 'function'/.test(fadeSrc),
+  'R269: runThemeFade no longer honours reduced motion / the CSS fallback');
+ok(/::view-transition-old\(root\)/.test(motion) && /::view-transition-new\(root\)/.test(motion) &&
+   /animation-duration:\.9s/.test(motion) && /html\[data-nw-theme-vt="1"\]/.test(motion),
+  'R269: 96-motion.js lost the 0.9s cross-fade timing');
+ok(/\.nw-root\[data-theme-slow="1"\] \*/.test(motion),
+  'R269: the no-View-Transitions fallback only slows the root element again');
+
 // --- 4. concurrent settings writes keep each other's keys ------------------
 ok(/Object\.keys\(asked\)\.forEach/.test(app) &&
    /hasOwnProperty\.call\(saved, key\)/.test(app),
@@ -93,6 +113,9 @@ ok(/Object\.keys\(asked\)\.forEach/.test(app) &&
 ok(/THEME_WATCH_MS = 15 \* 1000/.test(bundle) && /nw\.themeRotatedAt/.test(bundle) &&
    /themeRotatedAt: now/.test(bundle) && /getMinutes\(\) < 30/.test(bundle),
   'client.js: the built bundle predates the local-clock watcher — rebuild before shipping');
+ok(/data-nw-theme-vt/.test(bundle) && /::view-transition-old\(root\)/.test(bundle) &&
+   /prefers-reduced-motion: reduce/.test(bundle),
+  'client.js: the built bundle predates the R269 theme cross-fade — rebuild before shipping');
 
 if (problems.length) {
   console.error(`verify-theme-rotate: ${problems.length} problem(s), ${checks} checks`);

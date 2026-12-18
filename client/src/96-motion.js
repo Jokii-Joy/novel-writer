@@ -33,6 +33,27 @@
   --nw-dur-theme:1.2s;
 }
 
+/* R269: 自动换主题（跟随系统深浅变化 / 半小时轮换）时，90-app.js 调
+   document.startViewTransition，并把 data-nw-theme-vt 挂到 documentElement 上
+   直到过渡结束：旧画面快照与新画面快照用 0.9s 真正交叉淡入。UA 默认只有
+   0.25s；用属性门控，宿主自己的 view transition 不受影响。手动点主题不走这里。 */
+html[data-nw-theme-vt="1"]::view-transition-old(root),
+html[data-nw-theme-vt="1"]::view-transition-new(root){
+  animation-duration:.9s;
+  animation-timing-function:cubic-bezier(.2,.7,.2,1);
+}
+/* R269 fallback（不支持 View Transitions 的旧引擎）：仍会挂 data-theme-slow="1"。
+   这时把后代元素的颜色类属性一起放开到 1.2s，否则只有根节点在慢慢走，纸面、
+   侧栏、按钮还是硬切。渐变结束后属性摘掉，不影响平时的悬停节奏。 */
+.nw-root[data-theme-slow="1"],
+.nw-root[data-theme-slow="1"] *,
+.nw-root[data-theme-slow="1"] *::before,
+.nw-root[data-theme-slow="1"] *::after{
+  transition-property:color,background-color,border-color,outline-color,box-shadow,fill,stroke,text-decoration-color;
+  transition-duration:var(--nw-dur-theme,1.2s);
+  transition-timing-function:var(--nw-ease,ease);
+}
+
 @keyframes nw-fade-up{
   from{opacity:0;transform:translateY(6px);}
   to{opacity:1;transform:none;}

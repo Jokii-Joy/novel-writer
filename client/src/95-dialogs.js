@@ -2568,6 +2568,158 @@
         NW.ui.toggle({ checked: !!checked, onChange: onChange, label: label }),
       );
 
+    // ------------------------------------------------------------------ R270 --
+    // AI 打分标准 & 定级档位的设置编辑器。
+    // `draft.scoreRubric === null` 表示沿用内置六维（NW.SCORE_RUBRIC_DEFAULT），
+    // 第一次改动某一维时把六维整体复制成自定义数组写进设置；「恢复内置标准」清回 null。
+    // 副本不共享内置数组的引用，避免改一行把内置常量也改了。
+    const scoreDefaultRows = Array.isArray(NW.SCORE_RUBRIC_DEFAULT) ? NW.SCORE_RUBRIC_DEFAULT : [];
+    const scoreRows =
+      Array.isArray(draft.scoreRubric) && draft.scoreRubric.length > 0 ? draft.scoreRubric : scoreDefaultRows;
+    const scoreLevelsList = typeof NW.parseScoreLevels === 'function' ? NW.parseScoreLevels(draft.scoreLevels) : [];
+    const editScoreRows = (next) => {
+      const safe = (Array.isArray(next) ? next : []).slice(0, 12).map((row) => Object.assign({}, row));
+      set('scoreRubric', safe.length > 0 ? safe : null);
+    };
+    const patchScoreRow = (index, patch) => {
+      editScoreRows(scoreRows.map((row, i) => (i === index ? Object.assign({}, row, patch) : row)));
+    };
+    const removeScoreRow = (index) => {
+      if (scoreRows.length <= 1) return;
+      editScoreRows(scoreRows.filter((_, i) => i !== index));
+    };
+    const addScoreRow = () => {
+      if (scoreRows.length >= 12) return;
+      editScoreRows(scoreRows.concat([{ key: '', label: '', weight: 10, criteria: '' }]));
+    };
+    const scoreEditor = h(
+      'div',
+      { className: 'nw-scorecfg' },
+      h(
+        'div',
+        { className: 'nw-scorecfg-head' },
+        h('span', { className: 'nw-scorecfg-title' }, NW.t('AI 打分标准')),
+        NW.ui.btn({
+          kind: 'ghost',
+          className: 'nw-scorecfg-reset',
+          onClick: () => set('scoreRubric', null),
+          title: NW.t('清掉自定义，回到内置六维标准'),
+          children: NW.t('恢复内置标准'),
+        }),
+      ),
+      h(
+        'p',
+        { className: 'nw-scorecfg-note' },
+        NW.t('AI 打分按下面每个维度分别给分，再按权重合成总分；维度名称、权重和评分标准都可以改。'),
+      ),
+      h(
+        'div',
+        { className: 'nw-scorecfg-rows' },
+        scoreRows.map((row, index) =>
+          h(
+            'div',
+            { key: String(index), className: 'nw-scorecfg-row' },
+            h(
+              'div',
+              { className: 'nw-scorecfg-rowhead' },
+              h('span', { className: 'nw-scorecfg-index' }, NW.t('维度 ') + String(index + 1)),
+              h('span', { className: 'nw-scorecfg-key' }, row.key ? String(row.key) : NW.t('自定义')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-scorecfg-del',
+                  onClick: () => removeScoreRow(index),
+                  disabled: scoreRows.length <= 1,
+                  title: NW.t('删除这个维度'),
+                  'aria-label': NW.t('删除这个维度'),
+                },
+                '×',
+              ),
+            ),
+            h(
+              'div',
+              { className: 'nw-scorecfg-fields' },
+              NW.ui.field({
+                label: NW.t('名称'),
+                children: h('input', {
+                  type: 'text',
+                  className: 'nw-input',
+                  maxLength: 24,
+                  value: String(row.label == null ? '' : row.label),
+                  placeholder: NW.t('如：人物'),
+                  onChange: (ev) => patchScoreRow(index, { label: ev.target.value }),
+                }),
+              }),
+              NW.ui.field({
+                label: NW.t('权重'),
+                children: h('input', {
+                  type: 'number',
+                  className: 'nw-input',
+                  min: 0,
+                  max: 100,
+                  step: 1,
+                  value: row.weight == null || row.weight === '' ? '' : String(row.weight),
+                  onChange: (ev) =>
+                    patchScoreRow(index, { weight: ev.target.value === '' ? 0 : Number(ev.target.value) }),
+                }),
+              }),
+            ),
+            NW.ui.field({
+              label: NW.t('评分标准'),
+              children: h('textarea', {
+                className: 'nw-input nw-scorecfg-criteria',
+                rows: 2,
+                maxLength: 800,
+                value: String(row.criteria == null ? '' : row.criteria),
+                placeholder: NW.t('这一维主要看什么'),
+                onChange: (ev) => patchScoreRow(index, { criteria: ev.target.value }),
+              }),
+            }),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'nw-scorecfg-actions' },
+        NW.ui.btn({
+          kind: 'ghost',
+          onClick: addScoreRow,
+          disabled: scoreRows.length >= 12,
+          children: NW.t('+ 添加维度'),
+        }),
+        h(
+          'span',
+          { className: 'nw-scorecfg-count' },
+          NW.t('共 ') + String(scoreRows.length) + NW.t(' 维（最多 12 维）'),
+        ),
+      ),
+      NW.ui.field({
+        label: NW.t('定级档位'),
+        hint: NW.t('从低到高，用顿号或逗号分隔；留空 = 只打分、不定级。'),
+        children: h('input', {
+          type: 'text',
+          className: 'nw-input',
+          placeholder: '小学生、中学生、大学生、市刊、省刊、名刊',
+          value: String(draft.scoreLevels == null ? '' : draft.scoreLevels),
+          onChange: (ev) => set('scoreLevels', ev.target.value),
+        }),
+      }),
+      scoreLevelsList.length > 0
+        ? h(
+            'div',
+            { className: 'nw-scorecfg-ladder', 'aria-hidden': 'true' },
+            scoreLevelsList.map((name, index) =>
+              h('span', { key: name + '-' + String(index), className: 'nw-scorecfg-lv' }, name),
+            ),
+          )
+        : h(
+            'p',
+            { className: 'nw-scorecfg-note' },
+            NW.t('当前不定级：评分面板只显示总分、维度分、总评和建议。'),
+          ),
+    );
+
     return modal(
       NW.t('设置'),
       h(
@@ -3028,6 +3180,8 @@
                 onChange: (ev) => set('ttsApiVoice', ev.target.value),
               }),
             }),
+            // R270：打分标准 + 定级档位（不再写死六维与固定档位）。
+            scoreEditor,
           ),
         ),
         // ------------------------------------------------------ 6 投稿 ----
@@ -5654,6 +5808,11 @@
   //   · 「生成章节」只把标题带进章节，**绝不**把摘要塞进正文（【裁定 Q6】）
   //   · Esc 落在输入框里只退出编辑、不关对话框（U-2）
   // ===========================================================================
+  /** R269 · 旁注：挂在章后面的无边框 note 子节点（与顶层「伏笔 / 设定」note 卡片区分）。 */
+  function isAsideOutline(row) {
+    return !!row && String(row.kind || '') === 'note' && row.parentId != null && row.parentId !== '';
+  }
+
   NW.dialogs.Outline = function Outline(props) {
     const p = props || {};
     const page = p.page === true;
@@ -5662,11 +5821,19 @@
     const focusChapterId = p.focusChapterId == null ? '' : String(p.focusChapterId);
     const [scope, setScope] = useState(focusChapterId ? 'chapter' : 'book');
     const [rows, setRows] = useState(null); // null = 读取中
+    const rowsRef = useRef(rows);
+    rowsRef.current = rows;
     const [chapters, setChapters] = useState(Array.isArray(p.chapters) ? p.chapters : []);
     const [rootTitle, setRootTitle] = useState('');
     const [selectedId, setSelectedId] = useState('');
     // R245：整屏页默认只显示导图；选中节点后才浮出内容面板。
     const [panelOpen, setPanelOpen] = useState(false);
+    // R269：从画布外面（本章工作台）新建旁注后，让画布把输入框直接挂到这条旁注上。
+    const [editReq, setEditReq] = useState({ id: '', seq: 0 });
+    const requestEdit = useCallback((id) => {
+      setPanelOpen(false);
+      setEditReq((prev) => ({ id: String(id), seq: prev.seq + 1 }));
+    }, []);
     // R246：内容栏开合不再重新 fit（缩放会跳），只把画布平移半个侧栏宽。
     const [panSignal, setPanSignal] = useState({ seq: 0, dx: 0 });
     const panelPrevRef = useRef(false);
@@ -5682,6 +5849,15 @@
     // 不用再点一次输入框。只依赖 panelOpen / selectedId，不跟着 rows 重读抢焦点。
     useEffect(() => {
       if (!panelOpen || !selectedId) return;
+      // R269 · 旁注在画布上点一下就进入输入；内容栏只在键盘 / 搜索选中它时才打开，
+      // 这时不要把光标抢进内容栏（会把画布上刚挂上的输入框顶掉）。
+      const list = rowsRef.current;
+      if (Array.isArray(list)) {
+        for (let i = 0; i < list.length; i += 1) {
+          const row = list[i];
+          if (row && String(row.id) === String(selectedId) && isAsideOutline(row)) return;
+        }
+      }
       const input = titleRef.current;
       if (input && typeof input.focus === 'function') {
         input.focus();
@@ -5786,13 +5962,16 @@
       let writing = 0;
       let words = 0;
       let volumes = 0;
+      let chapters = 0;
       for (let i = 0; i < list.length; i += 1) {
         const node = list[i];
         const chapter = node && node.chapter;
         const n = chapter ? Number(chapter.wordCount) || 0 : 0;
         if (node && node.state === 'done') done += 1;
         if (node && node.state === 'writing') writing += 1;
+        // R269：无边框旁注不进「N 章」的计数——它们不是章节节点。
         if (node && String(node.kind || 'chapter') === 'volume') volumes += 1;
+        else if (!isAsideOutline(node)) chapters += 1;
         words += n;
       }
       // R265 · 两级大纲里「卷」是上层不是一节：顶栏分开报「N 卷 · M 章」，
@@ -5803,7 +5982,7 @@
         writing: writing,
         words: words,
         volumes: volumes,
-        chapters: list.length - volumes,
+        chapters: chapters,
       };
     }, [viewRows]);
 
@@ -5935,6 +6114,56 @@
       }
     };
 
+    /**
+     * R269 · 在章后面挂一条「旁注」：kind=note、parentId=这一章，先建一条空记录，
+     * 画布把输入框直接挂上去开始打字；什么都没写就删掉（deleteNote），盘上不留
+     * 空旁注。只能挂在章下面——卷／场景／顶层旁注都不收。
+     */
+    const addNote = async (chapterId) => {
+      if (!novelId || busy) return null;
+      const parent = (Array.isArray(rows) ? rows : []).find((row) => String(row.id) === String(chapterId));
+      if (!parent || String(parent.kind || 'chapter') !== 'chapter') return null;
+      setBusy('新建旁注中…');
+      setError('');
+      try {
+        const created = await NW.db.createOutline(novelId, {
+          parentId: String(parent.id),
+          kind: 'note',
+          title: '',
+        });
+        if (!created || !created.id) {
+          setError('这一章后面放不下旁注');
+          return null;
+        }
+        await reload();
+        return created;
+      } catch (err) {
+        setError(errText(err, '新建旁注失败'));
+        return null;
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** R269 · 删一条旁注：就是一行小字，不弹确认。 */
+    const deleteNote = async (node) => {
+      if (!node || !node.id || busy) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteOutline(node.id);
+        if (String(selectedId) === String(node.id)) {
+          setSelectedId('');
+          setPanelOpen(false);
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '删除旁注失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
     const renameNode = async (id, title) => {
       const text = String(title || '').trim();
       if (!text) return;
@@ -5955,6 +6184,12 @@
       if (!selected) return;
       const text = String(titleDraft || '').trim();
       if (!text) {
+        // R269 · 旁注清空 = 删掉；不弹「标题不能为空」。
+        if (isAsideOutline(selected)) {
+          setTitleDraft('');
+          await deleteNote(selected);
+          return;
+        }
         setTitleDraft(String(selected.title || ''));
         toast('标题不能为空', 'warn');
         return;
@@ -6074,14 +6309,29 @@
       // R261 · 两级大纲：卷只能放最外层；卷下面只能放「章」；下面还挂着章的卷
       // 不能改成别的类型（章是叶子）。先在这里拦下，别等写盘被拒后报「保存失败」。
       if (nextKind !== 'volume' && node.hasChildren === true) {
-        toast('下面还挂着章节的卷不能改成别的类型', 'warn');
+        // R269：章下面只可能是旁注（note），卷下面只可能是章。
+        toast(
+          String(node.kind || '') === 'chapter'
+            ? '下面还挂着旁注的章不能改成别的类型（先删掉旁注）'
+            : '下面还挂着章节的卷不能改成别的类型',
+          'warn',
+        );
         return;
       }
       const parentRow = node.parentId == null
         ? null
         : (rows || []).find((row) => String(row.id) === String(node.parentId)) || null;
+      if (nextKind === 'volume' && node.hasChildren === true
+        && (rows || []).some((row) => row && String(row.parentId || '') === String(node.id) && isAsideOutline(row))) {
+        toast('下面挂着旁注的章不能改成「卷」', 'warn');
+        return;
+      }
       if (parentRow && nextKind === 'volume') {
         toast('卷只能放在最外层', 'warn');
+        return;
+      }
+      if (parentRow && parentRow.kind === 'chapter') {
+        toast('旁注不能改类型：它挂在章后面，不是章节节点', 'warn');
         return;
       }
       if (parentRow && parentRow.kind === 'volume' && nextKind !== 'chapter') {
@@ -6244,6 +6494,63 @@
       const kind = String(selected.kind || 'chapter');
       const canBind = kind === 'chapter' || kind === 'scene';
       const statusValue = selected.stateAuto ? 'auto' : String(selected.status || 'auto');
+      // R269 · 旁注：内容栏里只留「这一句写什么」+ 挂在哪一章后面 + 删除；
+      // 类型 / 写作状态 / 摘要 / 关联章节对一行无边框小字没有意义。
+      if (isAsideOutline(selected)) {
+        const asideParent = (Array.isArray(rows) ? rows : []).find((row) => String(row.id) === String(selected.parentId)) || null;
+        const asideLength = String(titleDraft || '').length;
+        return h(
+          'div',
+          { className: 'nw-outline-detail nw-outline-detail-aside' },
+          h(
+            'div',
+            { className: 'nw-omp-field nw-omp-field-title' },
+            h(
+              'div',
+              { className: 'nw-omp-field-head' },
+              h('span', { className: 'nw-omp-field-label' }, '旁注'),
+              h('span', { className: 'nw-omp-field-count' }, asideLength + ' / 200'),
+            ),
+            h('input', {
+              className: 'nw-input',
+              ref: titleRef,
+              value: titleDraft,
+              maxLength: 200,
+              spellCheck: false,
+              placeholder: '这一句写什么？',
+              'aria-label': '旁注内容',
+              onChange: (ev) => setTitleDraft(ev.target.value),
+              onBlur: saveTitle,
+              onKeyDown: (ev) => {
+                if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
+                  ev.preventDefault();
+                  if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+                }
+              },
+            }),
+          ),
+          h(
+            'div',
+            { className: 'nw-outline-bind', 'data-state': 'note' },
+            h(
+              'div',
+              { className: 'nw-omp-bindhead' },
+              h('span', { className: 'nw-omp-field-label' }, '挂在哪一章后面'),
+            ),
+            h(
+              'div',
+              { className: 'nw-outline-bindstate', 'data-state': 'note' },
+              (asideParent ? '「' + String(asideParent.title || '未命名') + '」' : '这一章')
+                + ' · 画布上是一行无边框的小字，点它就能直接改；清空就删掉。',
+            ),
+            h(
+              'div',
+              { className: 'nw-outline-bindacts' },
+              NW.ui.btn({ kind: 'danger', disabled: !!busy, onClick: () => deleteNote(selected), children: '删除旁注' }),
+            ),
+          ),
+        );
+      }
       const bindText = state === 'bound'
         ? chapter
           ? '已绑定：' + String(chapter.title || '未命名章节') + ' · ' + words + ' 字'
@@ -6473,7 +6780,7 @@
           h(
             'p',
             { className: 'nw-outline-footnote' },
-            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章是叶子。选中章后用顶部的「新建下一章」在它后面接一章。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
+            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章里不再拆小节。选中章后用顶部的「新建下一章」在它后面接一章。章卡片上的铅笔是「加旁注」：在章后面挂一行无边框的小字，点它就能直接打字，清空即删。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
           ),
         ),
       );
@@ -6611,6 +6918,17 @@
                   },
                   children: '去全书画布编辑',
                 }),
+                // R269 · 章后面可以挂无边框旁注：建好之后画布直接进入输入状态（不弹内容栏）。
+                NW.ui.btn({
+                  disabled: !!busy,
+                  title: '在章后面加一条无边框旁注，建好直接打字',
+                  onClick: async () => {
+                    if (!focusNode) return;
+                    const created = await addNote(focusNode.id);
+                    if (created && created.id != null) requestEdit(created.id);
+                  },
+                  children: '加一条旁注',
+                }),
                 NW.ui.btn({
                   disabled: !!busy,
                   onClick: () => jumpToChapter(focusChapterId),
@@ -6651,7 +6969,16 @@
               setPanelOpen(false);
               return createNode(id, { afterId: String(id) });
             },
-            onDelete: (node) => removeNode(node),
+            // R269 · 章后面加一条无边框旁注：新建后画布直接把输入框挂上去。
+            onAddNote: (id) => {
+              setPanelOpen(false);
+              return addNote(id);
+            },
+            onDeleteNote: deleteNote,
+            editId: editReq.id,
+            editSeq: editReq.seq,
+            // 旁注不弹确认（就是一行小字）；卡片的删除按钮和键盘 Delete 都走这里。
+            onDelete: (node) => (isAsideOutline(node) ? deleteNote(node) : removeNode(node)),
             onBindChapter: (id, chapterId) => (
               chapterId == null ? unbind({ id: id }) : bindExisting({ id: id }, chapterId)
             ),
@@ -6696,13 +7023,15 @@
                         h(
                           'span',
                           { className: 'nw-omp-tag', 'data-kind': String(selected.kind || 'chapter') },
-                          KIND_NAMES[String(selected.kind || 'chapter')] || '章',
+                          isAsideOutline(selected) ? '旁注' : (KIND_NAMES[String(selected.kind || 'chapter')] || '章'),
                         ),
-                        h(
-                          'span',
-                          { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
-                          STATE_NAMES[String(selected.state || 'todo')] || '待写',
-                        ),
+                        isAsideOutline(selected)
+                          ? null
+                          : h(
+                              'span',
+                              { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
+                              STATE_NAMES[String(selected.state || 'todo')] || '待写',
+                            ),
                         selected.chapter
                           ? h(
                               'span',

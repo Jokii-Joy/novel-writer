@@ -48,6 +48,37 @@
   const TREE_GAP = 44;
   const TREE_RAIL = 10;    // 竖轨距父卡左缘的距离（从父卡底缘往下引）
 
+  // R269 · 旁注：挂在「章」节点后面的子节点（kind === 'note' 且 parentId !== null）。
+  // 画面上是一条无边框的小字（没有卡片底、没有描边、没有阴影），点一下就能直接打字。
+  // 它比卡片矮一截、宽度按字数收紧，行距也收紧 —— 读起来像是章节点后面跟了一句批注。
+  const NOTE_H = 30;        // 旁注行高（卡片是 48）
+  const NOTE_MIN_W = 120;
+  const NOTE_MAX_W = MAX_W;
+  const NOTE_PAD_X = 32;    // 左 4px 文字内边距 + 右 26px 给悬停出现的删除钮留位 + 2px 余量
+  const NOTE_V_GAP = 18;    // 横排：同一章下面相邻两条旁注之间的行距（卡片之间是 V_GAP）
+  const NOTE_TREE_GAP = 20; // 竖排：旁注行之后的行距（卡片之后是 TREE_GAP，要给卡下操作条让位）
+
+  /** 是不是「章后面的无边框旁注」——区别于顶层的「伏笔 / 设定」note 节点。 */
+  function isNoteChild(node) {
+    return !!node && String(node.kind || '') === 'note' && node.parentId != null && node.parentId !== '';
+  }
+
+  /** 旁注宽度：只量标题（旁注不显示摘要），左右留出内边距，夹在 [NOTE_MIN_W, NOTE_MAX_W]。 */
+  function noteWidth(title) {
+    const raw = measureTextWidth(title) + NOTE_PAD_X;
+    return Math.max(NOTE_MIN_W, Math.min(NOTE_MAX_W, Math.ceil(raw)));
+  }
+
+  /** 节点高度：旁注比卡片矮一截，其余一律 NODE_H。 */
+  function nodeBoxHeight(node) {
+    return isNoteChild(node) ? NOTE_H : NODE_H;
+  }
+
+  /** 该节点之后要留的行距：旁注收紧，卡片用标准间距。 */
+  function gapAfterNode(node) {
+    return isNoteChild(node) ? NOTE_V_GAP : V_GAP;
+  }
+
   function nodeHeight() {
     // 固定两行（标题 + 摘要/章节），高度恒定：悬停、选中都不改变几何，
     // 否则鼠标一移整棵树就会跳。
@@ -145,12 +176,14 @@
     // 先量每个节点的宽度（一次遍历），并按 depth 累计该层最大宽度。
     for (let i = 0; i < visible.length; i += 1) {
       const node = visible[i];
+      const noteChild = isNoteChild(node);
       const summary = String(
         node.displaySummary != null ? node.displaySummary : node.summary,
       );
-      const w = nodeWidth(node.title, summary);
+      // R269：旁注只显示标题，宽度也只按标题量；卡片按标题 + 摘要量。
+      const w = noteChild ? noteWidth(String(node.title || '')) : nodeWidth(node.title, summary);
       node._w = w;
-      node._h = NODE_H;
+      node._h = noteChild ? NOTE_H : NODE_H;
       const depth = Number(node.depth) || 0;
       const prev = depthWidth.get(depth);
       if (prev == null || w > prev) depthWidth.set(depth, w);
@@ -186,8 +219,9 @@
       }
       let sum = 0;
       for (let k = 0; k < node._kids.length; k += 1) {
+        // R269：上一颗是旁注时行距收紧（gapAfterNode），卡片之间仍是 V_GAP。
+        if (k > 0) sum += gapAfterNode(node._kids[k - 1]);
         sum += node._kids[k]._subH;
-        if (k > 0) sum += V_GAP;
       }
       // 子树至少要有自己那么高（父节点不能被子树压扁）。
       node._subH = Math.max(node._h, sum);
@@ -201,21 +235,22 @@
       const box = { x: x, y: top + (node._subH - h) / 2, w: node._w, h: h, depth: depth, id: String(node.id) };
       boxes.set(String(node.id), box);
       if (parentBox) {
-        links.push({ from: parentBox, to: box, id: String(node.id) });
+        // R269：note:true → 画布给这条连线用更轻的样式（旁注是批注，不是结构）。
+        links.push({ from: parentBox, to: box, id: String(node.id), note: isNoteChild(node) });
       }
       let cursor = top;
       for (let k = 0; k < node._kids.length; k += 1) {
         const kid = node._kids[k];
         place(kid, cursor, box);
-        cursor += kid._subH + V_GAP;
+        cursor += kid._subH + gapAfterNode(kid);
       }
     };
 
     // 一级分支（parentId === null）挂在中心主题右侧。
     let totalH = 0;
     for (let i = 0; i < roots.length; i += 1) {
+      if (i > 0) totalH += gapAfterNode(roots[i - 1]);
       totalH += roots[i]._subH;
-      if (i > 0) totalH += V_GAP;
     }
     rootBox.h = NODE_H + 6;
     rootBox.y = rootless ? 0 : Math.max(0, (totalH - rootBox.h) / 2);
@@ -225,7 +260,7 @@
     for (let i = 0; i < roots.length; i += 1) {
       // rootless：一级分支从 x=0 开始，自己就是最左的卡，不连虚拟书名。
       place(roots[i], cursor, rootless ? null : rootBox);
-      cursor += roots[i]._subH + V_GAP;
+      cursor += roots[i]._subH + gapAfterNode(roots[i]);
     }
 
     // 包围盒：给「初始自适应居中」用。
@@ -278,6 +313,7 @@
       ? null
       : { x: TREE_PAD, y: 0, w: stageW - TREE_PAD * 2, h: NODE_H + 6, depth: -1, id: '__root__' };
     let cursorY = rootBox ? rootBox.h + TREE_GAP : 0;
+    let lastGap = TREE_GAP;
 
     const railPath = (parentBox, box, segStart) => {
       const railX = parentBox.x + TREE_RAIL;
@@ -295,19 +331,22 @@
     // 返回这张卡的中点 y，给下一颗兄弟当竖轨的起点。
     const placeRow = (node, level, parentBox, segStart) => {
       const x = TREE_PAD + (rootless ? level : level + 1) * TREE_INDENT;
+      const noteChild = isNoteChild(node);
       const box = {
         x: x,
         y: cursorY,
         w: Math.max(160, stageW - x - TREE_PAD),
-        h: NODE_H,
+        // R269：旁注一行小字，比卡片矮；它没有挂在卡下的操作条，行距也收紧。
+        h: noteChild ? NOTE_H : NODE_H,
         depth: Number(node.depth) || 0,
         id: String(node.id),
       };
       boxes.set(box.id, box);
       if (parentBox) {
-        links.push({ id: box.id, d: railPath(parentBox, box, segStart), vertical: true });
+        links.push({ id: box.id, d: railPath(parentBox, box, segStart), vertical: true, note: noteChild });
       }
-      cursorY += box.h + TREE_GAP;
+      lastGap = noteChild ? NOTE_TREE_GAP : TREE_GAP;
+      cursorY += box.h + lastGap;
       const midY = box.y + box.h / 2;
       let start = box.y + box.h; // 子节点共用的竖轨从这张卡的底缘起
       for (let k = 0; k < node._kids.length; k += 1) {
@@ -322,7 +361,7 @@
     }
 
     // 底部多留 16px：最后一行的操作条挂在卡片下沿时也不被舞台裁掉。
-    const totalH = Math.max(1, cursorY - TREE_GAP + 16);
+    const totalH = Math.max(1, cursorY - lastGap + 16);
     return {
       boxes: boxes,
       links: links,
@@ -505,11 +544,13 @@
 
   NW.outlineLayout = {
     NODE_H: NODE_H,
+    NOTE_H: NOTE_H,
     V_GAP: V_GAP,
     H_GAP: H_GAP,
     MIN_W: MIN_W,
     MAX_W: MAX_W,
     ROOT_W: ROOT_W,
+    isNoteChild: isNoteChild,
     nodeWidth: nodeWidth,
     layoutTree: layoutTree,
     subtree: subtree,

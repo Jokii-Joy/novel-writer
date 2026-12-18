@@ -95,6 +95,14 @@
     submitModel: null,
     adviceProvider: null,
     adviceModel: null,
+    /**
+     * R270: 稿件打分的「标准」与「定级档位」。打分不再是写死的六维：
+     * - scoreRubric: null = 用内置六维标准（NW.SCORE_RUBRIC_DEFAULT）；非 null
+     *   时是 `[{key,label,weight,criteria}]`，随每次 `score` 请求发给宿主。
+     * - scoreLevels: 从低到高的定级档位（顿号/逗号/分号/换行分隔）；'' = 不定级。
+     */
+    scoreRubric: null,
+    scoreLevels: '小学生、中学生、大学生、市刊、省刊、名刊',
     autoLockMinutes: 15,
     lockEnabled: false,
     /** R113: lock screen look — false = follow the current theme, true = always the night room. */
@@ -119,6 +127,62 @@
     contactInfo: '',
     backup: { kind: 'none', autoSync: false, lastSync: 0 },
     shortcuts: {},
+  };
+
+  /**
+   * R270 — 内置的稿件打分标准（六维，与 host `lib/ai.js` 的默认 prompt 一致）。
+   * 设置里 `scoreRubric: null` 表示使用它；「恢复默认」即把它清回 null。
+   */
+  NW.SCORE_RUBRIC_DEFAULT = [
+    { key: 'structure', label: '结构', weight: 20, criteria: '开头是否抓人、结尾是否落地、段落推进有没有递进、有没有可以整段挪走的部分' },
+    { key: 'character', label: '人物', weight: 20, criteria: '动机是否成立、行为是否前后一致、配角是不是只是工具人' },
+    { key: 'diction', label: '语言', weight: 20, criteria: '用词是否平庸、句式是否重复、有无翻译腔与形容词堆叠' },
+    { key: 'rhythm', label: '节奏', weight: 15, criteria: '该紧的地方拖沓、该慢的地方一笔带过' },
+    { key: 'dialogue', label: '对话', weight: 15, criteria: '台词像不像这个人会说的话、是不是每条都只在交换信息' },
+    { key: 'logic', label: '逻辑', weight: 10, criteria: '时间、因果、常识、道具与地点是否自洽' },
+  ];
+
+  /** R270 — 定级档位字符串/数组 → 去重后的有序数组（设置页与请求共用）。 */
+  NW.parseScoreLevels = function (value) {
+    const raw = Array.isArray(value)
+      ? value
+      : String(value == null ? '' : value).split(/[、,，;；\n]+/);
+    const levels = [];
+    for (const item of raw) {
+      const name = String(item == null ? '' : item).replace(/\s+/g, ' ').trim().slice(0, 16);
+      if (!name || levels.includes(name)) continue;
+      levels.push(name);
+      if (levels.length >= 12) break;
+    }
+    return levels;
+  };
+
+  /**
+   * R270 — 设置 → 发给 `score` 路由的 rubric（维度 + 定级档位）。
+   * scoreRubric 为空/无效时回退内置六维；此时仍带上用户设置的档位。
+   */
+  NW.scoreRubricFor = function (settings) {
+    const source = settings && typeof settings === 'object' ? settings : {};
+    const custom = Array.isArray(source.scoreRubric)
+      ? source.scoreRubric
+          .filter((row) => row && typeof row === 'object' && String(row.label == null ? '' : row.label).trim())
+          .map((row) => ({
+            key: typeof row.key === 'string' ? row.key : '',
+            label: String(row.label).replace(/\s+/g, ' ').trim().slice(0, 24),
+            weight: Number(row.weight) > 0 ? Number(row.weight) : 0,
+            criteria: String(row.criteria == null ? '' : row.criteria).trim().slice(0, 800),
+          }))
+          .slice(0, 12)
+      : [];
+    const dimensions = custom.length > 0
+      ? custom
+      : NW.SCORE_RUBRIC_DEFAULT.map((row) => Object.assign({}, row));
+    return {
+      dimensions,
+      levels: NW.parseScoreLevels(
+        source.scoreLevels === undefined ? '小学生、中学生、大学生、市刊、省刊、名刊' : source.scoreLevels,
+      ),
+    };
   };
 
   let dbPromise = null;
@@ -2561,15 +2625,20 @@
     const data = input || {};
     const novelId = String(data.novelId || '');
     if (!novelId) return null;
-    const title = String(data.title == null ? '' : data.title).trim().slice(0, 80) || '未命名大纲';
+    const parentId = data.parentId == null || data.parentId === '' ? null : String(data.parentId);
     const kindRaw = String(data.kind || '');
-    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(title, data.chapterId);
+    const rawTitle = String(data.title == null ? '' : data.title).trim();
+    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(rawTitle, data.chapterId);
+    // R269 · 旁注（挂在章节点后面的无边框子节点）：文字存在 title 里，上限放到 200 字，
+    // 允许先空着 —— 画布上新建旁注即进入输入状态，什么都没写就删掉这条空记录。
+    const isAside = kind === 'note' && parentId !== null;
+    const title = isAside ? rawTitle.slice(0, 200) : (rawTitle.slice(0, 80) || '未命名大纲');
     // 只有「章 / 场景」能绑章节。卷节点、伏笔/设定节点即使旧数据里有 chapterId，
     // 读出来也不再当成绑定 —— 这是 L2 修掉的逻辑漏洞。
     const canBind = kind === 'chapter' || kind === 'scene';
     const out = {
       novelId: novelId,
-      parentId: data.parentId == null || data.parentId === '' ? null : String(data.parentId),
+      parentId: parentId,
       chapterId: canBind && typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
       kind: kind,
       title: title,
@@ -2607,12 +2676,15 @@
     // O-1 成环：把节点拖进自己的子树。复用既有 collectDescendants（store 无关、
     // 自带 seen 防环、返回所有后代 id 且不含 rootId）。
     if (collectDescendants(all, row.id).indexOf(parentId) >= 0) return false;
-    if (outlineKindOf(found) !== 'volume') {
-      // 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
-      return oldParentId != null && String(oldParentId) === String(parentId);
-    }
-    // 卷下面只能放章（卷、设定都不能再往里塞）。
-    return outlineKindOf(row) === 'chapter';
+    // R269 · 两级大纲 + 章后的无边框旁注：卷下面只能放章；章后面只能放旁注（note，
+    // 且旁注不能再往下挂）；别的组合一律拒绝。
+    //   · 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
+    const parentKind = outlineKindOf(found);
+    const rowKind = outlineKindOf(row);
+    const sameParent = oldParentId != null && String(oldParentId) === String(parentId);
+    if (parentKind === 'volume') return rowKind === 'chapter';
+    if (parentKind === 'chapter') return rowKind === 'note' || sameParent;
+    return sameParent;
   }
 
   /**
@@ -2924,10 +2996,18 @@
       const oldParentId = current.parentId == null ? null : String(current.parentId);
       if (clean.parentId !== oldParentId || clean.kind !== currentKind) {
         if (!outlineParentOk(all, Object.assign({}, clean, { id: current.id }), clean.parentId, current.parentId)) return undefined;
-        // 自己下面还挂着子节点时，不能把「卷」改成别的类型（章是叶子）。
-        if (clean.kind !== 'volume') {
-          for (let i = 0; i < all.length; i += 1) {
-            if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+      }
+      // R269 · 改类型时，下面挂着的东西必须仍然放得下：卷只收章；章只收旁注
+      // （note）；场景 / 伏笔不配子节点。换成卷时还要逐个确认子节点都是章。
+      if (clean.kind !== currentKind) {
+        const kids = [];
+        for (let i = 0; i < all.length; i += 1) {
+          if (all[i] && String(all[i].parentId || '') === String(current.id)) kids.push(all[i]);
+        }
+        if (kids.length) {
+          if (clean.kind !== 'volume') return undefined;
+          for (let i = 0; i < kids.length; i += 1) {
+            if (outlineKindOf(kids[i]) !== 'chapter') return undefined;
           }
         }
       }
@@ -2966,6 +3046,8 @@
       if (!current) return undefined;
       const nextChapterId = typeof chapterId === 'string' && chapterId ? chapterId : null;
       const currentKind = outlineKindOf(current);
+      // R269：旁注是挂在章后面的无边框子节点，不绑章节 —— 绑了会变成「章挂在章下」。
+      if (currentKind === 'note' && current.parentId != null) return undefined;
       // 卷 / 伏笔本来不能绑章节；用户明确绑了，就把它当成一章（显式动作优先）。
       const nextKind = nextChapterId && (currentKind === 'volume' || currentKind === 'note')
         ? 'chapter'

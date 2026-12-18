@@ -354,7 +354,9 @@ function makeDb(seed) {
         parentId: input.parentId == null ? null : String(input.parentId),
         chapterId: input.chapterId == null ? null : String(input.chapterId),
         kind: String(input.kind || 'scene'),
-        title: String(input.title || '未命名大纲'),
+        // R269：章下面的旁注（note + parentId）允许空标题 —— 建好直接进入输入状态。
+        title: String(input.title == null ? '' : input.title).trim()
+          || (String(input.kind || '') === 'note' && input.parentId != null ? '' : '未命名大纲'),
         summary: String(input.summary || ''),
         order: at,
         collapsed: false,
@@ -426,9 +428,13 @@ function makeDb(seed) {
       if (nextParent != null) {
         if (nextParent === String(id)) return false;
         if (descendantsOf(String(id)).indexOf(nextParent) >= 0) return false;
-        // R261：只有「卷」能收子节点，并且只能收「章」。
+        // R261：只有「卷」能收子节点，并且只能收「章」；R269：章后面只能挂旁注（note）。
         const host = outline(nextParent);
-        if (!host || String(host.kind || '') !== 'volume' || String(row.kind || '') !== 'chapter') return false;
+        const hostKind = host ? String(host.kind || '') : '';
+        const rowKind = String(row.kind || '');
+        const hostOk = (hostKind === 'volume' && rowKind === 'chapter')
+          || (hostKind === 'chapter' && rowKind === 'note');
+        if (!host || !hostOk) return false;
       }
       row.parentId = nextParent;
       const siblings = state.outlines
@@ -1301,9 +1307,13 @@ async function mountPage(seed, focusChapterId) {
   const db = makeDb(seed);
   NW.db = db;
   const toasts = [];
+  const confirms = [];
   let closed = 0;
   let confirmResult = true;
-  NW.ui.confirm = () => Promise.resolve(confirmResult);
+  NW.ui.confirm = (text, opts) => {
+    confirms.push({ text: String(text), opts: opts || {} });
+    return Promise.resolve(confirmResult);
+  };
   const props = {
     page: true,
     novelId: 'n1',
@@ -1324,6 +1334,7 @@ async function mountPage(seed, focusChapterId) {
   return {
     db,
     toasts,
+    confirms,
     props,
     get tree() {
       return tree;
@@ -1519,6 +1530,202 @@ async function pageTests() {
   const leaf = NW.outlineLayout.subtree(rows, 'B').map((r) => String(r.id)).join(',');
   check('R261 §5.6 章节点的子树只有自己（叶子）', leaf === 'B', leaf);
   check('§5.6 找不到根时返回空数组', NW.outlineLayout.subtree(rows, 'nope').length === 0);
+
+  // --- 5.8 R269：章后面的无边框旁注 -------------------------------------------
+  // 章卡片操作条上的「旁注」→ 在章下面建一条 kind=note 的子节点 → 画成没有边框的
+  // 一行字 → 点它直接进入输入（回车 / 失焦保存，Esc 取消，清空 = 删掉，不弹确认）。
+  {
+    const m5 = await mountPage(PAGE_SEED(), '');
+    let t5 = m5.tree;
+    const chCard = cardOf(t5, '第一章节点');
+    const addNoteBtn = chCard ? within(chCard, 'nw-outline-act').find((n) => n.props['data-act'] === 'add-note') : null;
+    check('R269 §5.8 章卡片操作条有「旁注」（add-note）', !!addNoteBtn);
+    const volActs = within(cardOf(t5, '卷二'), 'nw-outline-act').map((n) => n.props['data-act']);
+    check('R269 §5.8 卷卡片没有「旁注」', volActs.indexOf('add-note') < 0, volActs.join(','));
+
+    let w = m5.db.calls.length;
+    await addNoteBtn.props.onClick({ stopPropagation: noop });
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    const noteCreate = m5.db.calls.slice(w).find((c) => c.name === 'createOutline');
+    check(
+      'R269 §5.8 点旁注 → 在章下面建 kind=note 的子节点（空标题）',
+      !!noteCreate && noteCreate.args.input.parentId === 'B'
+        && noteCreate.args.input.kind === 'note' && noteCreate.args.input.title === '',
+      JSON.stringify(noteCreate),
+    );
+    const noteRow = m5.db.state.outlines.find((r) => r.parentId === 'B' && r.kind === 'note');
+    const noteId = noteRow ? String(noteRow.id) : '';
+    const noteEl = byClass(t5, 'nw-outline-note')[0];
+    check(
+      'R269 §5.8 旁注画成无边框节点（nw-outline-note，没有行 / 摘要 / 把手 / 折叠钮）',
+      !!noteEl && String(noteEl.props.className || '').includes('nw-outline-note')
+        && within(noteEl, 'nw-outline-row').length === 0
+        && within(noteEl, 'nw-outline-sub').length === 0
+        && within(noteEl, 'nw-outline-grip').length === 0
+        && within(noteEl, 'nw-outline-fold').length === 0,
+    );
+    const edit0 = within(noteEl, 'nw-outline-note-edit')[0];
+    check('R269 §5.8 新建旁注直接进入输入状态（空值，上限 200 字）', !!edit0 && edit0.props.value === '' && edit0.props.maxLength === 200);
+    check('R269 §5.8 旁注不选中、不弹内容栏', byClass(t5, 'nw-omp-inspector').length === 0);
+
+    // 直接打字 → 回车保存
+    w = m5.db.calls.length;
+    edit0.props.onChange({ target: { value: '这里埋一封信的伏笔' } });
+    t5 = await m5.rerender();
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0]
+      .props.onKeyDown({ key: 'Enter', preventDefault: noop, nativeEvent: { isComposing: false } });
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    const ren = m5.db.calls.slice(w).find((c) => c.name === 'updateOutline');
+    check('R269 §5.8 回车把旁注文字写盘（updateOutline.title）', !!ren && ren.args.patch.title === '这里埋一封信的伏笔', JSON.stringify(ren));
+    check(
+      'R269 §5.8 保存后退出输入、显示那一行字',
+      byClass(t5, 'nw-outline-note-edit').length === 0
+        && textOf(byClass(t5, 'nw-outline-note-text')[0]) === '这里埋一封信的伏笔',
+    );
+    const noteLink = byClass(t5, 'nw-outline-link-note')[0];
+    check('R269 §5.8 通向旁注的连线带 .nw-outline-link-note', !!noteLink && noteLink.props['data-note'] === '1');
+
+    // 布局：旁注是章的子节点（横排：排在章卡右边的一列，高 = NOTE_H）
+    const noteCardEl = byClass(t5, 'nw-outline-note')[0];
+    const chapCardEl = cardOf(t5, '第一章节点');
+    const leftOf = (el) => Number(String(el.props.style.left).replace('px', ''));
+    const heightOf = (el) => Number(String(el.props.style.height).replace('px', ''));
+    check(
+      'R269 §5.8 旁注排在章节点右侧那一列、比卡片矮（NOTE_H）',
+      leftOf(noteCardEl) > leftOf(chapCardEl) && heightOf(noteCardEl) === NW.outlineLayout.NOTE_H
+        && heightOf(chapCardEl) === NW.outlineLayout.NODE_H,
+      'note.left=' + leftOf(noteCardEl) + ' chap.left=' + leftOf(chapCardEl) + ' note.h=' + heightOf(noteCardEl),
+    );
+
+    // 点旁注（单击）直接进入输入，不再弹内容栏
+    noteCardEl.props.onClick({ stopPropagation: noop });
+    t5 = await m5.rerender();
+    const edit2 = within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0];
+    check('R269 §5.8 单击旁注直接进入输入（带出原文）', !!edit2 && edit2.props.value === '这里埋一封信的伏笔' && byClass(t5, 'nw-omp-inspector').length === 0);
+
+    // 输入法选词时的回车不算保存
+    w = m5.db.calls.length;
+    edit2.props.onChange({ target: { value: '这里埋一封信的伏笔，后面再收' } });
+    t5 = await m5.rerender();
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0]
+      .props.onKeyDown({ key: 'Enter', preventDefault: noop, nativeEvent: { isComposing: true } });
+    t5 = await m5.rerender();
+    check(
+      'R269 §5.8 输入法选词的回车不触发保存',
+      m5.db.calls.slice(w).every((c) => c.name !== 'updateOutline') && byClass(t5, 'nw-outline-note-edit').length === 1,
+    );
+    // 失焦保存
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0].props.onBlur();
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    check(
+      'R269 §5.8 失焦也保存',
+      m5.db.calls.slice(w).some((c) => c.name === 'updateOutline' && c.args.patch.title === '这里埋一封信的伏笔，后面再收'),
+    );
+
+    // 顶栏「N 章」不把旁注算成章（B / C / E = 3 章）
+    const statsEl = byClass(t5, 'nw-omp-stats')[0];
+    const statsText = statsEl ? textOf(statsEl) : '';
+    check('R269 §5.8 顶栏「N 章」不算旁注（3 章不是 4 章）', statsText.includes('3 章') && !statsText.includes('4 章'), statsText);
+
+    // Esc 取消：正在打的字不写盘；原本是空旁注 → 直接丢弃
+    w = m5.db.calls.length;
+    const add2 = within(cardOf(t5, '第二章节点'), 'nw-outline-act').find((n) => n.props['data-act'] === 'add-note');
+    await add2.props.onClick({ stopPropagation: noop });
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    const blankNote = byClass(t5, 'nw-outline-note-edit')[0];
+    blankNote.props.onChange({ target: { value: '打了一半不要了' } });
+    t5 = await m5.rerender();
+    const escInput = byClass(t5, 'nw-outline-note-edit')[0];
+    escInput.props.onKeyDown({ key: 'Escape', preventDefault: noop, currentTarget: { blur: noop } });
+    escInput.props.onBlur();
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    check(
+      'R269 §5.8 Esc 取消：不打字上盘，空旁注直接丢弃（不弹确认）',
+      m5.db.calls.slice(w).every((c) => c.name !== 'updateOutline')
+        && m5.db.calls.slice(w).some((c) => c.name === 'deleteOutline')
+        && m5.confirms.length === 0,
+      JSON.stringify(m5.db.calls.slice(w).map((c) => c.name)),
+    );
+
+    // 清空 = 删除：把已有旁注的文字删光 → 直接删掉
+    const w3 = m5.db.calls.length;
+    byClass(t5, 'nw-outline-note')[0].props.onClick({ stopPropagation: noop });
+    t5 = await m5.rerender();
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0].props.onChange({ target: { value: '' } });
+    t5 = await m5.rerender();
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0].props.onBlur();
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    check(
+      'R269 §5.8 清空文字 = 删掉这条旁注（deleteOutline，不弹确认）',
+      m5.db.calls.slice(w3).some((c) => c.name === 'deleteOutline' && c.args.id === noteId)
+        && m5.confirms.length === 0 && byClass(t5, 'nw-outline-note').length === 0,
+      JSON.stringify(m5.db.calls.slice(w3).map((c) => c.name)),
+    );
+
+    // 悬停条上的「×」：编辑态不出现；退出输入后只有这一颗；一点就删
+    const w4 = m5.db.calls.length;
+    const add3 = within(cardOf(t5, '第一章节点'), 'nw-outline-act').find((n) => n.props['data-act'] === 'add-note');
+    await add3.props.onClick({ stopPropagation: noop });
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    check('R269 §5.8 正在输入时不显示「×」', within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-act').length === 0);
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0].props.onChange({ target: { value: '又一条旁注' } });
+    t5 = await m5.rerender();
+    within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-note-edit')[0].props.onBlur();
+    t5 = await m5.rerender();
+    t5 = await m5.rerender();
+    const acts3 = within(byClass(t5, 'nw-outline-note')[0], 'nw-outline-act');
+    const delNote2 = acts3.find((n) => n.props['data-act'] === 'delete-note');
+    check('R269 §5.8 旁注悬停条只有一颗「×」', acts3.length === 1 && !!delNote2);
+    if (delNote2) {
+      await delNote2.props.onClick({ stopPropagation: noop });
+      t5 = await m5.rerender();
+      t5 = await m5.rerender();
+      check(
+        'R269 §5.8 点「×」删掉这条旁注（不弹确认）',
+        m5.db.calls.slice(w4).some((c) => c.name === 'deleteOutline') && m5.confirms.length === 0,
+      );
+    }
+
+    // 只看本章：章下面有旁注时，本章视图画「章 + 旁注」，不再退回单卡工作台
+    const seedN = PAGE_SEED();
+    seedN.outlines.push({
+      id: 'NB', novelId: 'n1', parentId: 'B', chapterId: null, kind: 'note',
+      title: '本章要点：灯要亮着', summary: '', order: 0, collapsed: false, createdAt: 9, updatedAt: 9,
+    });
+    const m6 = await mountPage(seedN, 'c1');
+    const t6 = m6.tree;
+    check(
+      'R269 §5.8 只看本章：章 + 旁注一起画（章节点的子树不再只有自己）',
+      byClass(t6, 'nw-outline-note').length === 1 && !!cardOf(t6, '第一章节点')
+        && textOf(byClass(t6, 'nw-outline-note-text')[0]) === '本章要点：灯要亮着',
+    );
+    const subN = NW.outlineLayout.subtree(enrichOutlines(seedN.outlines, seedN.chapters), 'B').map((r) => String(r.id)).join(',');
+    check('R269 §5.8 subtree(章) = 章 + 它的旁注', subN === 'B,NB', subN);
+
+    // 本章工作台（章下还没旁注）：给一颗「加一条旁注」，建好直接进输入
+    const m7 = await mountPage(PAGE_SEED(), 'c2');
+    const addFromLeaf = findButton(m7.tree, '加一条旁注');
+    check('R269 §5.8 本章工作台有「加一条旁注」', !!addFromLeaf);
+    const w7 = m7.db.calls.length;
+    await addFromLeaf.props.onClick();
+    let t7 = await m7.rerender();
+    t7 = await m7.rerender();
+    t7 = await m7.rerender();
+    const create7 = m7.db.calls.slice(w7).find((c) => c.name === 'createOutline');
+    check(
+      'R269 §5.8 工作台加旁注 → 挂在本章节点下、建好直接进入输入',
+      !!create7 && create7.args.input.parentId === 'C' && create7.args.input.kind === 'note'
+        && byClass(t7, 'nw-outline-note-edit').length === 1,
+      JSON.stringify(create7),
+    );
+  }
 }
 
 await outlineTests();

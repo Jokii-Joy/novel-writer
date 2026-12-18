@@ -642,6 +642,14 @@ window.__ModuleLoader__.load({
     submitModel: null,
     adviceProvider: null,
     adviceModel: null,
+    /**
+     * R270: 稿件打分的「标准」与「定级档位」。打分不再是写死的六维：
+     * - scoreRubric: null = 用内置六维标准（NW.SCORE_RUBRIC_DEFAULT）；非 null
+     *   时是 `[{key,label,weight,criteria}]`，随每次 `score` 请求发给宿主。
+     * - scoreLevels: 从低到高的定级档位（顿号/逗号/分号/换行分隔）；'' = 不定级。
+     */
+    scoreRubric: null,
+    scoreLevels: '小学生、中学生、大学生、市刊、省刊、名刊',
     autoLockMinutes: 15,
     lockEnabled: false,
     /** R113: lock screen look — false = follow the current theme, true = always the night room. */
@@ -666,6 +674,62 @@ window.__ModuleLoader__.load({
     contactInfo: '',
     backup: { kind: 'none', autoSync: false, lastSync: 0 },
     shortcuts: {},
+  };
+
+  /**
+   * R270 — 内置的稿件打分标准（六维，与 host `lib/ai.js` 的默认 prompt 一致）。
+   * 设置里 `scoreRubric: null` 表示使用它；「恢复默认」即把它清回 null。
+   */
+  NW.SCORE_RUBRIC_DEFAULT = [
+    { key: 'structure', label: '结构', weight: 20, criteria: '开头是否抓人、结尾是否落地、段落推进有没有递进、有没有可以整段挪走的部分' },
+    { key: 'character', label: '人物', weight: 20, criteria: '动机是否成立、行为是否前后一致、配角是不是只是工具人' },
+    { key: 'diction', label: '语言', weight: 20, criteria: '用词是否平庸、句式是否重复、有无翻译腔与形容词堆叠' },
+    { key: 'rhythm', label: '节奏', weight: 15, criteria: '该紧的地方拖沓、该慢的地方一笔带过' },
+    { key: 'dialogue', label: '对话', weight: 15, criteria: '台词像不像这个人会说的话、是不是每条都只在交换信息' },
+    { key: 'logic', label: '逻辑', weight: 10, criteria: '时间、因果、常识、道具与地点是否自洽' },
+  ];
+
+  /** R270 — 定级档位字符串/数组 → 去重后的有序数组（设置页与请求共用）。 */
+  NW.parseScoreLevels = function (value) {
+    const raw = Array.isArray(value)
+      ? value
+      : String(value == null ? '' : value).split(/[、,，;；\n]+/);
+    const levels = [];
+    for (const item of raw) {
+      const name = String(item == null ? '' : item).replace(/\s+/g, ' ').trim().slice(0, 16);
+      if (!name || levels.includes(name)) continue;
+      levels.push(name);
+      if (levels.length >= 12) break;
+    }
+    return levels;
+  };
+
+  /**
+   * R270 — 设置 → 发给 `score` 路由的 rubric（维度 + 定级档位）。
+   * scoreRubric 为空/无效时回退内置六维；此时仍带上用户设置的档位。
+   */
+  NW.scoreRubricFor = function (settings) {
+    const source = settings && typeof settings === 'object' ? settings : {};
+    const custom = Array.isArray(source.scoreRubric)
+      ? source.scoreRubric
+          .filter((row) => row && typeof row === 'object' && String(row.label == null ? '' : row.label).trim())
+          .map((row) => ({
+            key: typeof row.key === 'string' ? row.key : '',
+            label: String(row.label).replace(/\s+/g, ' ').trim().slice(0, 24),
+            weight: Number(row.weight) > 0 ? Number(row.weight) : 0,
+            criteria: String(row.criteria == null ? '' : row.criteria).trim().slice(0, 800),
+          }))
+          .slice(0, 12)
+      : [];
+    const dimensions = custom.length > 0
+      ? custom
+      : NW.SCORE_RUBRIC_DEFAULT.map((row) => Object.assign({}, row));
+    return {
+      dimensions,
+      levels: NW.parseScoreLevels(
+        source.scoreLevels === undefined ? '小学生、中学生、大学生、市刊、省刊、名刊' : source.scoreLevels,
+      ),
+    };
   };
 
   let dbPromise = null;
@@ -3108,15 +3172,20 @@ window.__ModuleLoader__.load({
     const data = input || {};
     const novelId = String(data.novelId || '');
     if (!novelId) return null;
-    const title = String(data.title == null ? '' : data.title).trim().slice(0, 80) || '未命名大纲';
+    const parentId = data.parentId == null || data.parentId === '' ? null : String(data.parentId);
     const kindRaw = String(data.kind || '');
-    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(title, data.chapterId);
+    const rawTitle = String(data.title == null ? '' : data.title).trim();
+    const kind = OUTLINE_KINDS[kindRaw] ? kindRaw : inferOutlineKind(rawTitle, data.chapterId);
+    // R269 · 旁注（挂在章节点后面的无边框子节点）：文字存在 title 里，上限放到 200 字，
+    // 允许先空着 —— 画布上新建旁注即进入输入状态，什么都没写就删掉这条空记录。
+    const isAside = kind === 'note' && parentId !== null;
+    const title = isAside ? rawTitle.slice(0, 200) : (rawTitle.slice(0, 80) || '未命名大纲');
     // 只有「章 / 场景」能绑章节。卷节点、伏笔/设定节点即使旧数据里有 chapterId，
     // 读出来也不再当成绑定 —— 这是 L2 修掉的逻辑漏洞。
     const canBind = kind === 'chapter' || kind === 'scene';
     const out = {
       novelId: novelId,
-      parentId: data.parentId == null || data.parentId === '' ? null : String(data.parentId),
+      parentId: parentId,
       chapterId: canBind && typeof data.chapterId === 'string' && data.chapterId ? data.chapterId : null,
       kind: kind,
       title: title,
@@ -3154,12 +3223,15 @@ window.__ModuleLoader__.load({
     // O-1 成环：把节点拖进自己的子树。复用既有 collectDescendants（store 无关、
     // 自带 seen 防环、返回所有后代 id 且不含 rootId）。
     if (collectDescendants(all, row.id).indexOf(parentId) >= 0) return false;
-    if (outlineKindOf(found) !== 'volume') {
-      // 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
-      return oldParentId != null && String(oldParentId) === String(parentId);
-    }
-    // 卷下面只能放章（卷、设定都不能再往里塞）。
-    return outlineKindOf(row) === 'chapter';
+    // R269 · 两级大纲 + 章后的无边框旁注：卷下面只能放章；章后面只能放旁注（note，
+    // 且旁注不能再往下挂）；别的组合一律拒绝。
+    //   · 旧数据里的「章 → 场景 / 章」不自动迁移；同一个旧父下面挪顺序仍然可以。
+    const parentKind = outlineKindOf(found);
+    const rowKind = outlineKindOf(row);
+    const sameParent = oldParentId != null && String(oldParentId) === String(parentId);
+    if (parentKind === 'volume') return rowKind === 'chapter';
+    if (parentKind === 'chapter') return rowKind === 'note' || sameParent;
+    return sameParent;
   }
 
   /**
@@ -3471,10 +3543,18 @@ window.__ModuleLoader__.load({
       const oldParentId = current.parentId == null ? null : String(current.parentId);
       if (clean.parentId !== oldParentId || clean.kind !== currentKind) {
         if (!outlineParentOk(all, Object.assign({}, clean, { id: current.id }), clean.parentId, current.parentId)) return undefined;
-        // 自己下面还挂着子节点时，不能把「卷」改成别的类型（章是叶子）。
-        if (clean.kind !== 'volume') {
-          for (let i = 0; i < all.length; i += 1) {
-            if (all[i] && String(all[i].parentId || '') === String(current.id)) return undefined;
+      }
+      // R269 · 改类型时，下面挂着的东西必须仍然放得下：卷只收章；章只收旁注
+      // （note）；场景 / 伏笔不配子节点。换成卷时还要逐个确认子节点都是章。
+      if (clean.kind !== currentKind) {
+        const kids = [];
+        for (let i = 0; i < all.length; i += 1) {
+          if (all[i] && String(all[i].parentId || '') === String(current.id)) kids.push(all[i]);
+        }
+        if (kids.length) {
+          if (clean.kind !== 'volume') return undefined;
+          for (let i = 0; i < kids.length; i += 1) {
+            if (outlineKindOf(kids[i]) !== 'chapter') return undefined;
           }
         }
       }
@@ -3513,6 +3593,8 @@ window.__ModuleLoader__.load({
       if (!current) return undefined;
       const nextChapterId = typeof chapterId === 'string' && chapterId ? chapterId : null;
       const currentKind = outlineKindOf(current);
+      // R269：旁注是挂在章后面的无边框子节点，不绑章节 —— 绑了会变成「章挂在章下」。
+      if (currentKind === 'note' && current.parentId != null) return undefined;
       // 卷 / 伏笔本来不能绑章节；用户明确绑了，就把它当成一章（显式动作优先）。
       const nextKind = nextChapterId && (currentKind === 'volume' || currentKind === 'note')
         ? 'chapter'
@@ -6352,6 +6434,21 @@ window.__ModuleLoader__.load({
     if (body.novelTitle) payload.novelTitle = String(body.novelTitle);
     if (Array.isArray(body.focus)) payload.focus = body.focus.join(',');
     else if (body.focus) payload.focus = String(body.focus);
+    // R270：可自定的打分标准 + 定级档位。调用方不给 rubric → 宿主按内置六维、不定级；
+    // 给了就必须带上 `dimensions` 数组（宿主会再做一次归一与上限）。
+    if (body.rubric && typeof body.rubric === 'object' && Array.isArray(body.rubric.dimensions)) {
+      payload.rubric = {
+        dimensions: body.rubric.dimensions.map((row) => ({
+          key: row && typeof row.key === 'string' ? row.key : '',
+          label: row && row.label != null ? String(row.label) : '',
+          weight: row ? row.weight : 0,
+          criteria: row && row.criteria != null ? String(row.criteria) : '',
+        })),
+      };
+      if (Array.isArray(body.rubric.levels)) {
+        payload.rubric.levels = body.rubric.levels.map((name) => String(name));
+      }
+    }
     // B21：可选取消 —— `input.signal`。abort 一律以 `code:'aborted'` 拒绝，
     // 所以 `scoreSafe` 不会为一次用户取消弹模型选择框。
     const requestOptions = { timeoutMs: AI_TIMEOUT_MS };
@@ -9542,6 +9639,54 @@ window.__ModuleLoader__.load({
   border:1px dashed var(--nw-line);border-radius:var(--nw-r-control);
 }
 .nw-journal-formacts{display:flex;gap:6px;justify-content:flex-end;}
+/* R270 —— 设置 · AI 打分标准与定级档位编辑器 */
+.nw-scorecfg{
+  display:flex;flex-direction:column;gap:10px;min-width:0;
+  margin-top:18px;padding-top:14px;border-top:1px solid var(--nw-panel-border);
+}
+.nw-scorecfg .nw-field{margin-bottom:0;}
+.nw-scorecfg-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
+.nw-scorecfg-title{font-size:13px;font-weight:600;color:var(--nw-fg);}
+.nw-scorecfg-reset{height:26px;padding:0 8px;font-size:var(--nw-fs-2xs);border-radius:var(--nw-r-pill);}
+.nw-scorecfg-note{margin:0;font-size:var(--nw-fs-2xs);line-height:1.6;color:var(--nw-fg-soft);}
+.nw-scorecfg-rows{display:flex;flex-direction:column;gap:8px;}
+.nw-scorecfg-row{
+  display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 10px 10px;
+  border:1px solid var(--nw-line-soft);border-radius:var(--nw-r-control);background:var(--nw-sunken);
+  transition:border-color var(--nw-t-fast,160ms) var(--nw-e-out,ease);
+}
+.nw-scorecfg-row:focus-within{border-color:color-mix(in srgb,var(--nw-brand) 45%,var(--nw-line-soft));}
+.nw-scorecfg-rowhead{display:flex;align-items:center;gap:6px;min-width:0;}
+.nw-scorecfg-index{font-size:9.5px;letter-spacing:.14em;color:var(--nw-fg-soft);}
+.nw-scorecfg-key{
+  padding:1px 6px;border-radius:var(--nw-r-chip);background:var(--nw-surface-2);
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:9px;letter-spacing:.02em;color:var(--nw-fg-soft);
+}
+.nw-scorecfg-del{
+  margin-left:auto;display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;padding:0;border-radius:50%;border:1px solid transparent;background:transparent;
+  color:var(--nw-fg-soft);font-size:15px;line-height:1;cursor:pointer;
+  transition:color var(--nw-t-fast,160ms) ease,background var(--nw-t-fast,160ms) ease,border-color var(--nw-t-fast,160ms) ease;
+}
+.nw-scorecfg-del:hover:not(:disabled){color:var(--nw-danger);border-color:var(--nw-line-soft);background:var(--nw-surface-2);}
+.nw-scorecfg-del:disabled{opacity:.35;cursor:default;}
+.nw-scorecfg-del:focus-visible{outline:2px solid var(--nw-brand);outline-offset:1px;}
+.nw-scorecfg-fields{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:8px;align-items:end;}
+.nw-scorecfg-criteria{resize:vertical;min-height:54px;line-height:1.6;font-size:12px;}
+.nw-scorecfg-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.nw-scorecfg-count{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+.nw-scorecfg-ladder{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.nw-scorecfg-lv{
+  display:inline-flex;align-items:center;padding:1px 8px;border-radius:var(--nw-r-pill);
+  border:1px solid var(--nw-line-soft);font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);
+}
+.nw-scorecfg-lv + .nw-scorecfg-lv::before{content:'›';margin-right:4px;margin-left:-2px;color:var(--nw-fg-faint,var(--nw-fg-soft));opacity:.7;}
+@media (max-width:520px){
+  .nw-scorecfg-fields{grid-template-columns:minmax(0,1fr) 78px;}
+}
+@media (prefers-reduced-motion:reduce){
+  .nw-scorecfg-row,.nw-scorecfg-del{transition:none;}
+}
 `);
 })();
 
@@ -10577,6 +10722,37 @@ window.__ModuleLoader__.load({
   const TREE_GAP = 44;
   const TREE_RAIL = 10;    // 竖轨距父卡左缘的距离（从父卡底缘往下引）
 
+  // R269 · 旁注：挂在「章」节点后面的子节点（kind === 'note' 且 parentId !== null）。
+  // 画面上是一条无边框的小字（没有卡片底、没有描边、没有阴影），点一下就能直接打字。
+  // 它比卡片矮一截、宽度按字数收紧，行距也收紧 —— 读起来像是章节点后面跟了一句批注。
+  const NOTE_H = 30;        // 旁注行高（卡片是 48）
+  const NOTE_MIN_W = 120;
+  const NOTE_MAX_W = MAX_W;
+  const NOTE_PAD_X = 32;    // 左 4px 文字内边距 + 右 26px 给悬停出现的删除钮留位 + 2px 余量
+  const NOTE_V_GAP = 18;    // 横排：同一章下面相邻两条旁注之间的行距（卡片之间是 V_GAP）
+  const NOTE_TREE_GAP = 20; // 竖排：旁注行之后的行距（卡片之后是 TREE_GAP，要给卡下操作条让位）
+
+  /** 是不是「章后面的无边框旁注」——区别于顶层的「伏笔 / 设定」note 节点。 */
+  function isNoteChild(node) {
+    return !!node && String(node.kind || '') === 'note' && node.parentId != null && node.parentId !== '';
+  }
+
+  /** 旁注宽度：只量标题（旁注不显示摘要），左右留出内边距，夹在 [NOTE_MIN_W, NOTE_MAX_W]。 */
+  function noteWidth(title) {
+    const raw = measureTextWidth(title) + NOTE_PAD_X;
+    return Math.max(NOTE_MIN_W, Math.min(NOTE_MAX_W, Math.ceil(raw)));
+  }
+
+  /** 节点高度：旁注比卡片矮一截，其余一律 NODE_H。 */
+  function nodeBoxHeight(node) {
+    return isNoteChild(node) ? NOTE_H : NODE_H;
+  }
+
+  /** 该节点之后要留的行距：旁注收紧，卡片用标准间距。 */
+  function gapAfterNode(node) {
+    return isNoteChild(node) ? NOTE_V_GAP : V_GAP;
+  }
+
   function nodeHeight() {
     // 固定两行（标题 + 摘要/章节），高度恒定：悬停、选中都不改变几何，
     // 否则鼠标一移整棵树就会跳。
@@ -10674,12 +10850,14 @@ window.__ModuleLoader__.load({
     // 先量每个节点的宽度（一次遍历），并按 depth 累计该层最大宽度。
     for (let i = 0; i < visible.length; i += 1) {
       const node = visible[i];
+      const noteChild = isNoteChild(node);
       const summary = String(
         node.displaySummary != null ? node.displaySummary : node.summary,
       );
-      const w = nodeWidth(node.title, summary);
+      // R269：旁注只显示标题，宽度也只按标题量；卡片按标题 + 摘要量。
+      const w = noteChild ? noteWidth(String(node.title || '')) : nodeWidth(node.title, summary);
       node._w = w;
-      node._h = NODE_H;
+      node._h = noteChild ? NOTE_H : NODE_H;
       const depth = Number(node.depth) || 0;
       const prev = depthWidth.get(depth);
       if (prev == null || w > prev) depthWidth.set(depth, w);
@@ -10715,8 +10893,9 @@ window.__ModuleLoader__.load({
       }
       let sum = 0;
       for (let k = 0; k < node._kids.length; k += 1) {
+        // R269：上一颗是旁注时行距收紧（gapAfterNode），卡片之间仍是 V_GAP。
+        if (k > 0) sum += gapAfterNode(node._kids[k - 1]);
         sum += node._kids[k]._subH;
-        if (k > 0) sum += V_GAP;
       }
       // 子树至少要有自己那么高（父节点不能被子树压扁）。
       node._subH = Math.max(node._h, sum);
@@ -10730,21 +10909,22 @@ window.__ModuleLoader__.load({
       const box = { x: x, y: top + (node._subH - h) / 2, w: node._w, h: h, depth: depth, id: String(node.id) };
       boxes.set(String(node.id), box);
       if (parentBox) {
-        links.push({ from: parentBox, to: box, id: String(node.id) });
+        // R269：note:true → 画布给这条连线用更轻的样式（旁注是批注，不是结构）。
+        links.push({ from: parentBox, to: box, id: String(node.id), note: isNoteChild(node) });
       }
       let cursor = top;
       for (let k = 0; k < node._kids.length; k += 1) {
         const kid = node._kids[k];
         place(kid, cursor, box);
-        cursor += kid._subH + V_GAP;
+        cursor += kid._subH + gapAfterNode(kid);
       }
     };
 
     // 一级分支（parentId === null）挂在中心主题右侧。
     let totalH = 0;
     for (let i = 0; i < roots.length; i += 1) {
+      if (i > 0) totalH += gapAfterNode(roots[i - 1]);
       totalH += roots[i]._subH;
-      if (i > 0) totalH += V_GAP;
     }
     rootBox.h = NODE_H + 6;
     rootBox.y = rootless ? 0 : Math.max(0, (totalH - rootBox.h) / 2);
@@ -10754,7 +10934,7 @@ window.__ModuleLoader__.load({
     for (let i = 0; i < roots.length; i += 1) {
       // rootless：一级分支从 x=0 开始，自己就是最左的卡，不连虚拟书名。
       place(roots[i], cursor, rootless ? null : rootBox);
-      cursor += roots[i]._subH + V_GAP;
+      cursor += roots[i]._subH + gapAfterNode(roots[i]);
     }
 
     // 包围盒：给「初始自适应居中」用。
@@ -10807,6 +10987,7 @@ window.__ModuleLoader__.load({
       ? null
       : { x: TREE_PAD, y: 0, w: stageW - TREE_PAD * 2, h: NODE_H + 6, depth: -1, id: '__root__' };
     let cursorY = rootBox ? rootBox.h + TREE_GAP : 0;
+    let lastGap = TREE_GAP;
 
     const railPath = (parentBox, box, segStart) => {
       const railX = parentBox.x + TREE_RAIL;
@@ -10824,19 +11005,22 @@ window.__ModuleLoader__.load({
     // 返回这张卡的中点 y，给下一颗兄弟当竖轨的起点。
     const placeRow = (node, level, parentBox, segStart) => {
       const x = TREE_PAD + (rootless ? level : level + 1) * TREE_INDENT;
+      const noteChild = isNoteChild(node);
       const box = {
         x: x,
         y: cursorY,
         w: Math.max(160, stageW - x - TREE_PAD),
-        h: NODE_H,
+        // R269：旁注一行小字，比卡片矮；它没有挂在卡下的操作条，行距也收紧。
+        h: noteChild ? NOTE_H : NODE_H,
         depth: Number(node.depth) || 0,
         id: String(node.id),
       };
       boxes.set(box.id, box);
       if (parentBox) {
-        links.push({ id: box.id, d: railPath(parentBox, box, segStart), vertical: true });
+        links.push({ id: box.id, d: railPath(parentBox, box, segStart), vertical: true, note: noteChild });
       }
-      cursorY += box.h + TREE_GAP;
+      lastGap = noteChild ? NOTE_TREE_GAP : TREE_GAP;
+      cursorY += box.h + lastGap;
       const midY = box.y + box.h / 2;
       let start = box.y + box.h; // 子节点共用的竖轨从这张卡的底缘起
       for (let k = 0; k < node._kids.length; k += 1) {
@@ -10851,7 +11035,7 @@ window.__ModuleLoader__.load({
     }
 
     // 底部多留 16px：最后一行的操作条挂在卡片下沿时也不被舞台裁掉。
-    const totalH = Math.max(1, cursorY - TREE_GAP + 16);
+    const totalH = Math.max(1, cursorY - lastGap + 16);
     return {
       boxes: boxes,
       links: links,
@@ -11034,11 +11218,13 @@ window.__ModuleLoader__.load({
 
   NW.outlineLayout = {
     NODE_H: NODE_H,
+    NOTE_H: NOTE_H,
     V_GAP: V_GAP,
     H_GAP: H_GAP,
     MIN_W: MIN_W,
     MAX_W: MAX_W,
     ROOT_W: ROOT_W,
+    isNoteChild: isNoteChild,
     nodeWidth: nodeWidth,
     layoutTree: layoutTree,
     subtree: subtree,
@@ -27353,7 +27539,11 @@ const SEL_EMIT_MS = 120;
               // R241 · F2：版本行分数徽标。`score` 缺失 → **不渲染徽标**
               // （不是「0 分」——没打过分和打了 0 分是两件事）。
               row.score && row.score.total != null
-                ? NW.h('span', { className: 'nw-score-badge' }, String(row.score.total) + NW.t(' 分'))
+                ? NW.h(
+                    'span',
+                    { className: 'nw-score-badge' },
+                    String(row.score.total) + NW.t(' 分') + (row.score.grade ? ' · ' + row.score.grade : ''),
+                  )
                 : null,
             ),
             NW.h(
@@ -27646,6 +27836,7 @@ const SEL_EMIT_MS = 120;
               novelTitle: p.novelTitle || '',
               provider: p.scoreProvider || '',
               model: p.scoreModel || '',
+              rubric: p.scoreRubric || undefined,
             }),
           )
         : null,
@@ -28193,6 +28384,8 @@ const SEL_EMIT_MS = 120;
           novelTitle: p.novelTitle || '',
           provider: p.provider || undefined,
           model: p.model || undefined,
+          // R270：设置里的打分标准与定级档位，随请求发给宿主。
+          rubric: p.rubric && Array.isArray(p.rubric.dimensions) ? p.rubric : undefined,
           signal: controller ? controller.signal : undefined,
           onRetry: (candidate) => {
             setProgress(NW.t('正在改用') + ' ' + (candidate && candidate.label ? candidate.label : '') + ' ' + NW.t('重试…'));
@@ -28318,6 +28511,18 @@ const SEL_EMIT_MS = 120;
               NW.h('strong', null, String(score.total == null ? '' : score.total)),
               NW.h('span', null, NW.t('分')),
             ),
+            // R270：定级结果（设置里档位为 '' 时 grade 为 null → 不渲染）。
+            score.grade
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-grade' },
+                  NW.h('span', { className: 'nw-score-grade-kicker' }, NW.t('定级')),
+                  NW.h('strong', { className: 'nw-score-grade-name' }, String(score.grade)),
+                  score.gradeReason
+                    ? NW.h('span', { className: 'nw-score-grade-reason' }, String(score.gradeReason))
+                    : null,
+                )
+              : null,
             NW.h(
               'ul',
               { className: 'nw-score-dims' },
@@ -28937,6 +29142,16 @@ const SEL_EMIT_MS = 120;
 .nw-score-total{display:flex;align-items:baseline;gap:4px;}
 .nw-score-total strong{font-size:28px;font-weight:600;color:var(--nw-fg);font-variant-numeric:tabular-nums;}
 .nw-score-total span{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+/* R270：定级结果 —— 用印色小签把「档位」和总分区分开，理由跟在后面。 */
+.nw-score-grade{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;}
+.nw-score-grade-kicker{font-size:var(--nw-fs-2xs);letter-spacing:.12em;color:var(--nw-fg-soft);}
+.nw-score-grade-name{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:var(--nw-r-chip);
+  border:1px solid color-mix(in srgb,var(--nw-brand) 34%,transparent);
+  background:color-mix(in srgb,var(--nw-brand) 7%,transparent);
+  font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--nw-brand);
+}
+.nw-score-grade-reason{font-size:var(--nw-fs-2xs);line-height:1.55;color:var(--nw-fg-soft);min-width:0;}
 .nw-score-dims{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
 .nw-score-dim{display:flex;flex-direction:column;gap:3px;min-width:0;}
 .nw-score-dimhead{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;}
@@ -30566,6 +30781,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         return false;
       }
     });
+    // R269: 自动换主题的渐变器在下面才定义（它要用 rootRef）；matchMedia 监听
+    // 挂得早，用这两个 ref 把「当前是不是自动模式」和淡入函数递过去。
+    const themeAutoRef = useRef(false);
+    const themeFadeRef = useRef(null);
     useEffect(() => {
       if (typeof window.matchMedia !== 'function') return undefined;
       let mq = null;
@@ -30574,7 +30793,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       } catch (err) {
         return undefined;
       }
-      const onChange = (ev) => setSystemDark(!!(ev && ev.matches));
+      const onChange = (ev) => {
+        const next = !!(ev && ev.matches);
+        // R269: 跟随系统时，系统深浅切换也走同一段淡入，不再是硬切。
+        if (themeAutoRef.current && themeFadeRef.current) themeFadeRef.current(() => setSystemDark(next));
+        else setSystemDark(next);
+      };
       if (mq.addEventListener) mq.addEventListener('change', onChange);
       else if (mq.addListener) mq.addListener(onChange);
       return () => {
@@ -34702,6 +34926,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           : 0;
     // R77 (B2): 主题最终落到哪一套。手动时就是 settings.theme，自动时按系统亮暗取。
     const autoTheme = settings.themeAuto === true;
+    themeAutoRef.current = autoTheme;
     const themeLight = String(settings.themeLight || '');
     // Keep the freshest light theme in a ref so the rotate closure never reads a
     // stale render value; the effect is rebuilt after a rotation, and the ref
@@ -34712,6 +34937,81 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const effectiveTheme = autoTheme
       ? String(settings[systemDark ? 'themeDark' : 'themeLight'] || (systemDark ? 'night' : 'claude'))
       : String(settings.theme || 'claude');
+    // R269: 自动换主题（系统深浅变化 / 半小时轮换）时的「渐变」过程。
+    // 支持 View Transitions 的 Chromium 走一次真正的交叉淡入：旧画面快照与
+    // 新画面快照用 0.9s 溶开（时长见 96-motion.js 的 ::view-transition-* 规则），
+    // 整块面板一起过渡，不会出现「壳先变色、纸后变色」的接缝。旧引擎退回
+    // R135 的 CSS 慢过渡（data-theme-slow）。手动点主题不经过这里，仍然即时。
+    const startThemeSlow = useCallback(() => {
+      const node = rootRef.current;
+      if (!node) return;
+      node.setAttribute('data-theme-slow', '1');
+      clearTimeout(themeSlowTimerRef.current);
+      themeSlowTimerRef.current = window.setTimeout(() => {
+        themeSlowTimerRef.current = 0;
+        if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
+      }, 1500);
+    }, []);
+    const runThemeFade = useCallback(
+      (mutate) => {
+        let reduced = false;
+        try {
+          reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        } catch (err) {
+          reduced = false;
+        }
+        const doc = typeof document !== 'undefined' ? document : null;
+        if (reduced || !doc) {
+          mutate();
+          return;
+        }
+        const node = rootRef.current;
+        if (!node || typeof doc.startViewTransition !== 'function') {
+          // 旧引擎：挂 1.2s 的颜色慢过渡，再换主题。
+          startThemeSlow();
+          mutate();
+          return;
+        }
+        const mark = () => {
+          try {
+            doc.documentElement.setAttribute('data-nw-theme-vt', '1');
+            return true;
+          } catch (err) {
+            return false;
+          }
+        };
+        const unmark = () => {
+          try {
+            doc.documentElement.removeAttribute('data-nw-theme-vt');
+          } catch (err) {
+            /* ignore */
+          }
+        };
+        try {
+          mark();
+          const transition = doc.startViewTransition(() => {
+            mutate();
+            // React 的乐观更新在微任务里提交，纸面/墨色的 CSS 过渡还有 120~240ms。
+            // 等它们落定再让浏览器抓「新」画面：这期间页面显示的是冻结的旧快照，
+            // 不会闪；随后才是 0.9s 的交叉淡入。不要用 rAF 等——更新回调挂起时
+            // 渲染被浏览器抑制，rAF 不保证会来，会触发 DOM update 超时。
+            return new Promise((resolve) => {
+              window.setTimeout(resolve, 320);
+            });
+          });
+          if (transition && transition.finished && typeof transition.finished.then === 'function') {
+            transition.finished.then(unmark, unmark);
+          } else unmark();
+        } catch (err) {
+          unmark();
+          // 浏览器可能因文档隐藏等原因拒绝；退回 CSS 慢过渡，不能让换主题失败。
+          startThemeSlow();
+          mutate();
+        }
+      },
+      [startThemeSlow],
+    );
+    themeFadeRef.current = runThemeFade;
     // Hand the editor/read view a settings object whose `theme` is the resolved
     // one. Identity is stable while nothing changes, so panels do not re-render
     // on every tick.
@@ -34780,17 +35080,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         lastRotatedAt = now;
         rememberRotated(now);
         const next = pickOne(String(themeLightRef.current || ''));
-        // R135: 半小时自动轮换是「换一屋子的光」，只有它走 1.2s 的慢过渡。
-        // 96-motion.js 的 [data-theme-slow] 规则需要有人真的挂上这个属性。
-        if (rootRef.current) {
-          rootRef.current.setAttribute('data-theme-slow', '1');
-          clearTimeout(themeSlowTimerRef.current);
-          themeSlowTimerRef.current = setTimeout(() => {
-            themeSlowTimerRef.current = 0;
-            if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
-          }, 1500);
-        }
-        applySettings({ themeLight: next, themeRotatedAt: now });
+        // R135/R269: 半小时自动轮换是「换一屋子的光」，走交叉淡入而不是硬切。
+        runThemeFade(() => applySettings({ themeLight: next, themeRotatedAt: now }));
         return true;
       };
       const currentLight = themeLightRef.current;
@@ -34828,7 +35119,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         document.removeEventListener('visibilitychange', wake);
         window.removeEventListener('focus', wake);
       };
-    }, [autoTheme, systemDark, themeLight, themeRotatedAt, applySettings]);
+    }, [autoTheme, systemDark, themeLight, themeRotatedAt, applySettings, runThemeFade]);
     const themeSettings = useMemo(
       () => (settings.theme === effectiveTheme ? settings : Object.assign({}, settings, { theme: effectiveTheme })),
       [settings, effectiveTheme],
@@ -35426,6 +35717,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                           novelTitle: activeNovel ? activeNovel.title : '',
                           scoreProvider: settings.submitProvider || '',
                           scoreModel: settings.submitModel || '',
+                          // R270：打分标准与定级档位都来自设置（未自定义 → 内置六维）。
+                          scoreRubric: NW.scoreRubricFor(settings),
                         })
                       : null,
                   ),
@@ -42320,6 +42613,158 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         NW.ui.toggle({ checked: !!checked, onChange: onChange, label: label }),
       );
 
+    // ------------------------------------------------------------------ R270 --
+    // AI 打分标准 & 定级档位的设置编辑器。
+    // `draft.scoreRubric === null` 表示沿用内置六维（NW.SCORE_RUBRIC_DEFAULT），
+    // 第一次改动某一维时把六维整体复制成自定义数组写进设置；「恢复内置标准」清回 null。
+    // 副本不共享内置数组的引用，避免改一行把内置常量也改了。
+    const scoreDefaultRows = Array.isArray(NW.SCORE_RUBRIC_DEFAULT) ? NW.SCORE_RUBRIC_DEFAULT : [];
+    const scoreRows =
+      Array.isArray(draft.scoreRubric) && draft.scoreRubric.length > 0 ? draft.scoreRubric : scoreDefaultRows;
+    const scoreLevelsList = typeof NW.parseScoreLevels === 'function' ? NW.parseScoreLevels(draft.scoreLevels) : [];
+    const editScoreRows = (next) => {
+      const safe = (Array.isArray(next) ? next : []).slice(0, 12).map((row) => Object.assign({}, row));
+      set('scoreRubric', safe.length > 0 ? safe : null);
+    };
+    const patchScoreRow = (index, patch) => {
+      editScoreRows(scoreRows.map((row, i) => (i === index ? Object.assign({}, row, patch) : row)));
+    };
+    const removeScoreRow = (index) => {
+      if (scoreRows.length <= 1) return;
+      editScoreRows(scoreRows.filter((_, i) => i !== index));
+    };
+    const addScoreRow = () => {
+      if (scoreRows.length >= 12) return;
+      editScoreRows(scoreRows.concat([{ key: '', label: '', weight: 10, criteria: '' }]));
+    };
+    const scoreEditor = h(
+      'div',
+      { className: 'nw-scorecfg' },
+      h(
+        'div',
+        { className: 'nw-scorecfg-head' },
+        h('span', { className: 'nw-scorecfg-title' }, NW.t('AI 打分标准')),
+        NW.ui.btn({
+          kind: 'ghost',
+          className: 'nw-scorecfg-reset',
+          onClick: () => set('scoreRubric', null),
+          title: NW.t('清掉自定义，回到内置六维标准'),
+          children: NW.t('恢复内置标准'),
+        }),
+      ),
+      h(
+        'p',
+        { className: 'nw-scorecfg-note' },
+        NW.t('AI 打分按下面每个维度分别给分，再按权重合成总分；维度名称、权重和评分标准都可以改。'),
+      ),
+      h(
+        'div',
+        { className: 'nw-scorecfg-rows' },
+        scoreRows.map((row, index) =>
+          h(
+            'div',
+            { key: String(index), className: 'nw-scorecfg-row' },
+            h(
+              'div',
+              { className: 'nw-scorecfg-rowhead' },
+              h('span', { className: 'nw-scorecfg-index' }, NW.t('维度 ') + String(index + 1)),
+              h('span', { className: 'nw-scorecfg-key' }, row.key ? String(row.key) : NW.t('自定义')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'nw-scorecfg-del',
+                  onClick: () => removeScoreRow(index),
+                  disabled: scoreRows.length <= 1,
+                  title: NW.t('删除这个维度'),
+                  'aria-label': NW.t('删除这个维度'),
+                },
+                '×',
+              ),
+            ),
+            h(
+              'div',
+              { className: 'nw-scorecfg-fields' },
+              NW.ui.field({
+                label: NW.t('名称'),
+                children: h('input', {
+                  type: 'text',
+                  className: 'nw-input',
+                  maxLength: 24,
+                  value: String(row.label == null ? '' : row.label),
+                  placeholder: NW.t('如：人物'),
+                  onChange: (ev) => patchScoreRow(index, { label: ev.target.value }),
+                }),
+              }),
+              NW.ui.field({
+                label: NW.t('权重'),
+                children: h('input', {
+                  type: 'number',
+                  className: 'nw-input',
+                  min: 0,
+                  max: 100,
+                  step: 1,
+                  value: row.weight == null || row.weight === '' ? '' : String(row.weight),
+                  onChange: (ev) =>
+                    patchScoreRow(index, { weight: ev.target.value === '' ? 0 : Number(ev.target.value) }),
+                }),
+              }),
+            ),
+            NW.ui.field({
+              label: NW.t('评分标准'),
+              children: h('textarea', {
+                className: 'nw-input nw-scorecfg-criteria',
+                rows: 2,
+                maxLength: 800,
+                value: String(row.criteria == null ? '' : row.criteria),
+                placeholder: NW.t('这一维主要看什么'),
+                onChange: (ev) => patchScoreRow(index, { criteria: ev.target.value }),
+              }),
+            }),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'nw-scorecfg-actions' },
+        NW.ui.btn({
+          kind: 'ghost',
+          onClick: addScoreRow,
+          disabled: scoreRows.length >= 12,
+          children: NW.t('+ 添加维度'),
+        }),
+        h(
+          'span',
+          { className: 'nw-scorecfg-count' },
+          NW.t('共 ') + String(scoreRows.length) + NW.t(' 维（最多 12 维）'),
+        ),
+      ),
+      NW.ui.field({
+        label: NW.t('定级档位'),
+        hint: NW.t('从低到高，用顿号或逗号分隔；留空 = 只打分、不定级。'),
+        children: h('input', {
+          type: 'text',
+          className: 'nw-input',
+          placeholder: '小学生、中学生、大学生、市刊、省刊、名刊',
+          value: String(draft.scoreLevels == null ? '' : draft.scoreLevels),
+          onChange: (ev) => set('scoreLevels', ev.target.value),
+        }),
+      }),
+      scoreLevelsList.length > 0
+        ? h(
+            'div',
+            { className: 'nw-scorecfg-ladder', 'aria-hidden': 'true' },
+            scoreLevelsList.map((name, index) =>
+              h('span', { key: name + '-' + String(index), className: 'nw-scorecfg-lv' }, name),
+            ),
+          )
+        : h(
+            'p',
+            { className: 'nw-scorecfg-note' },
+            NW.t('当前不定级：评分面板只显示总分、维度分、总评和建议。'),
+          ),
+    );
+
     return modal(
       NW.t('设置'),
       h(
@@ -42780,6 +43225,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                 onChange: (ev) => set('ttsApiVoice', ev.target.value),
               }),
             }),
+            // R270：打分标准 + 定级档位（不再写死六维与固定档位）。
+            scoreEditor,
           ),
         ),
         // ------------------------------------------------------ 6 投稿 ----
@@ -45406,6 +45853,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   //   · 「生成章节」只把标题带进章节，**绝不**把摘要塞进正文（【裁定 Q6】）
   //   · Esc 落在输入框里只退出编辑、不关对话框（U-2）
   // ===========================================================================
+  /** R269 · 旁注：挂在章后面的无边框 note 子节点（与顶层「伏笔 / 设定」note 卡片区分）。 */
+  function isAsideOutline(row) {
+    return !!row && String(row.kind || '') === 'note' && row.parentId != null && row.parentId !== '';
+  }
+
   NW.dialogs.Outline = function Outline(props) {
     const p = props || {};
     const page = p.page === true;
@@ -45414,11 +45866,19 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const focusChapterId = p.focusChapterId == null ? '' : String(p.focusChapterId);
     const [scope, setScope] = useState(focusChapterId ? 'chapter' : 'book');
     const [rows, setRows] = useState(null); // null = 读取中
+    const rowsRef = useRef(rows);
+    rowsRef.current = rows;
     const [chapters, setChapters] = useState(Array.isArray(p.chapters) ? p.chapters : []);
     const [rootTitle, setRootTitle] = useState('');
     const [selectedId, setSelectedId] = useState('');
     // R245：整屏页默认只显示导图；选中节点后才浮出内容面板。
     const [panelOpen, setPanelOpen] = useState(false);
+    // R269：从画布外面（本章工作台）新建旁注后，让画布把输入框直接挂到这条旁注上。
+    const [editReq, setEditReq] = useState({ id: '', seq: 0 });
+    const requestEdit = useCallback((id) => {
+      setPanelOpen(false);
+      setEditReq((prev) => ({ id: String(id), seq: prev.seq + 1 }));
+    }, []);
     // R246：内容栏开合不再重新 fit（缩放会跳），只把画布平移半个侧栏宽。
     const [panSignal, setPanSignal] = useState({ seq: 0, dx: 0 });
     const panelPrevRef = useRef(false);
@@ -45434,6 +45894,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     // 不用再点一次输入框。只依赖 panelOpen / selectedId，不跟着 rows 重读抢焦点。
     useEffect(() => {
       if (!panelOpen || !selectedId) return;
+      // R269 · 旁注在画布上点一下就进入输入；内容栏只在键盘 / 搜索选中它时才打开，
+      // 这时不要把光标抢进内容栏（会把画布上刚挂上的输入框顶掉）。
+      const list = rowsRef.current;
+      if (Array.isArray(list)) {
+        for (let i = 0; i < list.length; i += 1) {
+          const row = list[i];
+          if (row && String(row.id) === String(selectedId) && isAsideOutline(row)) return;
+        }
+      }
       const input = titleRef.current;
       if (input && typeof input.focus === 'function') {
         input.focus();
@@ -45538,13 +46007,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       let writing = 0;
       let words = 0;
       let volumes = 0;
+      let chapters = 0;
       for (let i = 0; i < list.length; i += 1) {
         const node = list[i];
         const chapter = node && node.chapter;
         const n = chapter ? Number(chapter.wordCount) || 0 : 0;
         if (node && node.state === 'done') done += 1;
         if (node && node.state === 'writing') writing += 1;
+        // R269：无边框旁注不进「N 章」的计数——它们不是章节节点。
         if (node && String(node.kind || 'chapter') === 'volume') volumes += 1;
+        else if (!isAsideOutline(node)) chapters += 1;
         words += n;
       }
       // R265 · 两级大纲里「卷」是上层不是一节：顶栏分开报「N 卷 · M 章」，
@@ -45555,7 +46027,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         writing: writing,
         words: words,
         volumes: volumes,
-        chapters: list.length - volumes,
+        chapters: chapters,
       };
     }, [viewRows]);
 
@@ -45687,6 +46159,56 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       }
     };
 
+    /**
+     * R269 · 在章后面挂一条「旁注」：kind=note、parentId=这一章，先建一条空记录，
+     * 画布把输入框直接挂上去开始打字；什么都没写就删掉（deleteNote），盘上不留
+     * 空旁注。只能挂在章下面——卷／场景／顶层旁注都不收。
+     */
+    const addNote = async (chapterId) => {
+      if (!novelId || busy) return null;
+      const parent = (Array.isArray(rows) ? rows : []).find((row) => String(row.id) === String(chapterId));
+      if (!parent || String(parent.kind || 'chapter') !== 'chapter') return null;
+      setBusy('新建旁注中…');
+      setError('');
+      try {
+        const created = await NW.db.createOutline(novelId, {
+          parentId: String(parent.id),
+          kind: 'note',
+          title: '',
+        });
+        if (!created || !created.id) {
+          setError('这一章后面放不下旁注');
+          return null;
+        }
+        await reload();
+        return created;
+      } catch (err) {
+        setError(errText(err, '新建旁注失败'));
+        return null;
+      } finally {
+        setBusy('');
+      }
+    };
+
+    /** R269 · 删一条旁注：就是一行小字，不弹确认。 */
+    const deleteNote = async (node) => {
+      if (!node || !node.id || busy) return;
+      setBusy('删除中…');
+      setError('');
+      try {
+        await NW.db.deleteOutline(node.id);
+        if (String(selectedId) === String(node.id)) {
+          setSelectedId('');
+          setPanelOpen(false);
+        }
+        await reload();
+      } catch (err) {
+        setError(errText(err, '删除旁注失败'));
+      } finally {
+        setBusy('');
+      }
+    };
+
     const renameNode = async (id, title) => {
       const text = String(title || '').trim();
       if (!text) return;
@@ -45707,6 +46229,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       if (!selected) return;
       const text = String(titleDraft || '').trim();
       if (!text) {
+        // R269 · 旁注清空 = 删掉；不弹「标题不能为空」。
+        if (isAsideOutline(selected)) {
+          setTitleDraft('');
+          await deleteNote(selected);
+          return;
+        }
         setTitleDraft(String(selected.title || ''));
         toast('标题不能为空', 'warn');
         return;
@@ -45826,14 +46354,29 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       // R261 · 两级大纲：卷只能放最外层；卷下面只能放「章」；下面还挂着章的卷
       // 不能改成别的类型（章是叶子）。先在这里拦下，别等写盘被拒后报「保存失败」。
       if (nextKind !== 'volume' && node.hasChildren === true) {
-        toast('下面还挂着章节的卷不能改成别的类型', 'warn');
+        // R269：章下面只可能是旁注（note），卷下面只可能是章。
+        toast(
+          String(node.kind || '') === 'chapter'
+            ? '下面还挂着旁注的章不能改成别的类型（先删掉旁注）'
+            : '下面还挂着章节的卷不能改成别的类型',
+          'warn',
+        );
         return;
       }
       const parentRow = node.parentId == null
         ? null
         : (rows || []).find((row) => String(row.id) === String(node.parentId)) || null;
+      if (nextKind === 'volume' && node.hasChildren === true
+        && (rows || []).some((row) => row && String(row.parentId || '') === String(node.id) && isAsideOutline(row))) {
+        toast('下面挂着旁注的章不能改成「卷」', 'warn');
+        return;
+      }
       if (parentRow && nextKind === 'volume') {
         toast('卷只能放在最外层', 'warn');
+        return;
+      }
+      if (parentRow && parentRow.kind === 'chapter') {
+        toast('旁注不能改类型：它挂在章后面，不是章节节点', 'warn');
         return;
       }
       if (parentRow && parentRow.kind === 'volume' && nextKind !== 'chapter') {
@@ -45996,6 +46539,63 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const kind = String(selected.kind || 'chapter');
       const canBind = kind === 'chapter' || kind === 'scene';
       const statusValue = selected.stateAuto ? 'auto' : String(selected.status || 'auto');
+      // R269 · 旁注：内容栏里只留「这一句写什么」+ 挂在哪一章后面 + 删除；
+      // 类型 / 写作状态 / 摘要 / 关联章节对一行无边框小字没有意义。
+      if (isAsideOutline(selected)) {
+        const asideParent = (Array.isArray(rows) ? rows : []).find((row) => String(row.id) === String(selected.parentId)) || null;
+        const asideLength = String(titleDraft || '').length;
+        return h(
+          'div',
+          { className: 'nw-outline-detail nw-outline-detail-aside' },
+          h(
+            'div',
+            { className: 'nw-omp-field nw-omp-field-title' },
+            h(
+              'div',
+              { className: 'nw-omp-field-head' },
+              h('span', { className: 'nw-omp-field-label' }, '旁注'),
+              h('span', { className: 'nw-omp-field-count' }, asideLength + ' / 200'),
+            ),
+            h('input', {
+              className: 'nw-input',
+              ref: titleRef,
+              value: titleDraft,
+              maxLength: 200,
+              spellCheck: false,
+              placeholder: '这一句写什么？',
+              'aria-label': '旁注内容',
+              onChange: (ev) => setTitleDraft(ev.target.value),
+              onBlur: saveTitle,
+              onKeyDown: (ev) => {
+                if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
+                  ev.preventDefault();
+                  if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+                }
+              },
+            }),
+          ),
+          h(
+            'div',
+            { className: 'nw-outline-bind', 'data-state': 'note' },
+            h(
+              'div',
+              { className: 'nw-omp-bindhead' },
+              h('span', { className: 'nw-omp-field-label' }, '挂在哪一章后面'),
+            ),
+            h(
+              'div',
+              { className: 'nw-outline-bindstate', 'data-state': 'note' },
+              (asideParent ? '「' + String(asideParent.title || '未命名') + '」' : '这一章')
+                + ' · 画布上是一行无边框的小字，点它就能直接改；清空就删掉。',
+            ),
+            h(
+              'div',
+              { className: 'nw-outline-bindacts' },
+              NW.ui.btn({ kind: 'danger', disabled: !!busy, onClick: () => deleteNote(selected), children: '删除旁注' }),
+            ),
+          ),
+        );
+      }
       const bindText = state === 'bound'
         ? chapter
           ? '已绑定：' + String(chapter.title || '未命名章节') + ' · ' + words + ' 字'
@@ -46225,7 +46825,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           h(
             'p',
             { className: 'nw-outline-footnote' },
-            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章是叶子。选中章后用顶部的「新建下一章」在它后面接一章。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
+            '卷不是必须的：全书卡上的加号直接在根上新建顶层章，卷卡上的加号在卷下加章；章里不再拆小节。选中章后用顶部的「新建下一章」在它后面接一章。章卡片上的铅笔是「加旁注」：在章后面挂一行无边框的小字，点它就能直接打字，清空即删。改名 / 删除 / 关联章节也可以在画布卡片上完成。',
           ),
         ),
       );
@@ -46363,6 +46963,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   },
                   children: '去全书画布编辑',
                 }),
+                // R269 · 章后面可以挂无边框旁注：建好之后画布直接进入输入状态（不弹内容栏）。
+                NW.ui.btn({
+                  disabled: !!busy,
+                  title: '在章后面加一条无边框旁注，建好直接打字',
+                  onClick: async () => {
+                    if (!focusNode) return;
+                    const created = await addNote(focusNode.id);
+                    if (created && created.id != null) requestEdit(created.id);
+                  },
+                  children: '加一条旁注',
+                }),
                 NW.ui.btn({
                   disabled: !!busy,
                   onClick: () => jumpToChapter(focusChapterId),
@@ -46403,7 +47014,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               setPanelOpen(false);
               return createNode(id, { afterId: String(id) });
             },
-            onDelete: (node) => removeNode(node),
+            // R269 · 章后面加一条无边框旁注：新建后画布直接把输入框挂上去。
+            onAddNote: (id) => {
+              setPanelOpen(false);
+              return addNote(id);
+            },
+            onDeleteNote: deleteNote,
+            editId: editReq.id,
+            editSeq: editReq.seq,
+            // 旁注不弹确认（就是一行小字）；卡片的删除按钮和键盘 Delete 都走这里。
+            onDelete: (node) => (isAsideOutline(node) ? deleteNote(node) : removeNode(node)),
             onBindChapter: (id, chapterId) => (
               chapterId == null ? unbind({ id: id }) : bindExisting({ id: id }, chapterId)
             ),
@@ -46448,13 +47068,15 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                         h(
                           'span',
                           { className: 'nw-omp-tag', 'data-kind': String(selected.kind || 'chapter') },
-                          KIND_NAMES[String(selected.kind || 'chapter')] || '章',
+                          isAsideOutline(selected) ? '旁注' : (KIND_NAMES[String(selected.kind || 'chapter')] || '章'),
                         ),
-                        h(
-                          'span',
-                          { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
-                          STATE_NAMES[String(selected.state || 'todo')] || '待写',
-                        ),
+                        isAsideOutline(selected)
+                          ? null
+                          : h(
+                              'span',
+                              { className: 'nw-omp-tag', 'data-state': String(selected.state || 'todo') },
+                              STATE_NAMES[String(selected.state || 'todo')] || '待写',
+                            ),
                         selected.chapter
                           ? h(
                               'span',
@@ -49833,6 +50455,27 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
   --nw-dur-theme:1.2s;
 }
 
+/* R269: 自动换主题（跟随系统深浅变化 / 半小时轮换）时，90-app.js 调
+   document.startViewTransition，并把 data-nw-theme-vt 挂到 documentElement 上
+   直到过渡结束：旧画面快照与新画面快照用 0.9s 真正交叉淡入。UA 默认只有
+   0.25s；用属性门控，宿主自己的 view transition 不受影响。手动点主题不走这里。 */
+html[data-nw-theme-vt="1"]::view-transition-old(root),
+html[data-nw-theme-vt="1"]::view-transition-new(root){
+  animation-duration:.9s;
+  animation-timing-function:cubic-bezier(.2,.7,.2,1);
+}
+/* R269 fallback（不支持 View Transitions 的旧引擎）：仍会挂 data-theme-slow="1"。
+   这时把后代元素的颜色类属性一起放开到 1.2s，否则只有根节点在慢慢走，纸面、
+   侧栏、按钮还是硬切。渐变结束后属性摘掉，不影响平时的悬停节奏。 */
+.nw-root[data-theme-slow="1"],
+.nw-root[data-theme-slow="1"] *,
+.nw-root[data-theme-slow="1"] *::before,
+.nw-root[data-theme-slow="1"] *::after{
+  transition-property:color,background-color,border-color,outline-color,box-shadow,fill,stroke,text-decoration-color;
+  transition-duration:var(--nw-dur-theme,1.2s);
+  transition-timing-function:var(--nw-ease,ease);
+}
+
 @keyframes nw-fade-up{
   from{opacity:0;transform:translateY(6px);}
   to{opacity:1;transform:none;}
@@ -49985,6 +50628,16 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     }
     return hosts;
   }
+
+  /**
+   * R269 · 旁注：挂在「章」后面的无边框子节点（kind === 'note' 且有 parentId）。
+   * 它跟顶层那种带边框的「伏笔 / 设定」note 卡片不是一回事：画面上只有一行
+   * 小字（没有底、没有描边、没有阴影），点一下就能直接打字。
+   */
+  function isAsideNode(node) {
+    return !!node && String(node.kind || '') === 'note' && node.parentId != null && node.parentId !== '';
+  }
+  const NOTE_TITLE_MAX = 200;
 
   NW.OutlineCanvas = function OutlineCanvas(props) {
     const p = props || {};
@@ -50194,6 +50847,37 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         x: Math.round(w / 2 - (box.x + box.w / 2) * zoom),
         y: Math.round(hgt / 2 - (box.y + box.h / 2) * zoom),
       });
+      window.setTimeout(() => setSmooth(false), 280);
+    }, []);
+
+    /**
+     * R269：「旁注」挂出来的是新的一列（横排）或新的一行（竖排），很可能落在视口外。
+     * 只平移、不改缩放，把这张卡挪进可视区；已经看得见就什么都不做。
+     */
+    const ensureVisible = useCallback((id) => {
+      const el = stageRef.current;
+      const box = layoutRef.current.boxes.get(String(id));
+      if (!el || !box) return;
+      const w = el.clientWidth || 0;
+      const hgt = el.clientHeight || 0;
+      if (!w || !hgt) return;
+      const v = viewRef.current;
+      const left = box.x * v.zoom + v.x;
+      const top = box.y * v.zoom + v.y;
+      const right = (box.x + box.w) * v.zoom + v.x;
+      const bottom = (box.y + box.h) * v.zoom + v.y;
+      const padL = 24;
+      const padT = 64; // 顶部浮动工具条
+      const padB = 24;
+      let dx = 0;
+      let dy = 0;
+      if (left < padL) dx = padL - left;
+      else if (right > w - padL) dx = (w - padL) - right;
+      if (top < padT) dy = padT - top;
+      else if (bottom > hgt - padB) dy = (hgt - padB) - bottom;
+      if (!dx && !dy) return;
+      setSmooth(true);
+      setView({ zoom: v.zoom, x: Math.round(v.x + dx), y: Math.round(v.y + dy) });
       window.setTimeout(() => setSmooth(false), 280);
     }, []);
 
@@ -50581,7 +51265,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     }, [nodes, queryNorm]);
     const searchHit = matchIds ? matchIds.size : 0;
 
+    // R269：旁注按 Esc 是「取消」而不是「提交」——blur 由浏览器同步触发，先记个标记。
+    const cancelEditRef = useRef(false);
+
+    /** R269：旁注清空了没有内容可留，直接删掉（新建后没打字就失焦 / 按 Esc）。 */
+    const dropEmptyAside = (node) => {
+      if (!node || !isAsideNode(node)) return;
+      if (typeof p.onDeleteNote === 'function') p.onDeleteNote(node, { quiet: true });
+    };
+
     const beginEdit = (node) => {
+      cancelEditRef.current = false;
       setEditingId(String(node.id));
       setEditText(String(node.title || ''));
     };
@@ -50589,10 +51283,27 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const commitEdit = () => {
       const id = editingId;
       if (!id) return;
+      const cancelled = cancelEditRef.current;
+      cancelEditRef.current = false;
       const text = String(editText || '').trim();
       setEditingId('');
       const node = nodeByIdRef.current.get(id);
       if (!node) return;
+      // R269 · 旁注：Esc 取消（新建的空旁注直接丢弃）；清空 = 删除，不需要确认；
+      // 其余情况跟卡片标题一样走 onRename。
+      if (isAsideNode(node)) {
+        if (cancelled) {
+          if (!String(node.title || '').trim()) dropEmptyAside(node);
+          return;
+        }
+        if (!text) {
+          dropEmptyAside(node);
+          return;
+        }
+        if (text === String(node.title || '').trim()) return;
+        if (typeof p.onRename === 'function') p.onRename(id, text);
+        return;
+      }
       if (!text) {
         if (typeof p.onToast === 'function') p.onToast('标题不能为空', 'warn');
         return;
@@ -50600,6 +51311,18 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       if (text === String(node.title || '')) return;
       if (typeof p.onRename === 'function') p.onRename(id, text);
     };
+
+    // R269 · 从画布外面（「本章骨架」工作台 / 节点内容栏）新建旁注后，把输入框直接
+    // 挂到新节点上：p.editSeq 每变一次就重新认一次节点（同一个节点也能再次聚焦）。
+    useEffect(() => {
+      const wantId = String(p.editId || '');
+      if (!wantId) return;
+      const node = nodeByIdRef.current.get(wantId);
+      if (!node || !isAsideNode(node)) return;
+      cancelEditRef.current = false;
+      setEditingId(wantId);
+      setEditText(String(node.title || ''));
+    }, [p.editId, p.editSeq]);
 
     // ---- 渲染 ------------------------------------------------------------------
     const chapterOptions = (Array.isArray(p.chapters) ? p.chapters : [])
@@ -50612,6 +51335,107 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       const node = nodeById.get(key);
       if (!node) return;
       const isEditing = editingId === key;
+      const aside = isAsideNode(node);
+      // R269 · 旁注：无边框的一行小字。点一下直接进入输入（不选中、不开右侧面板），
+      // 回车 / 失焦保存，Esc 取消，清空即删。悬停只露一颗「×」。
+      if (aside) {
+        const asideText = String(node.title || '');
+        cards.push(
+          h(
+            'div',
+            {
+              key: key,
+              className: 'nw-outline-node nw-outline-note',
+              'data-depth': String(box.depth),
+              'data-selected': p.selectedId === key ? '1' : '0',
+              'data-kind': 'note',
+              'data-match': !matchIds || matchIds.has(key) ? '1' : '0',
+              'data-emph': '1',
+              'data-editing': isEditing ? '1' : '0',
+              'data-acts': 'side',
+              'data-acts-hidden': actsHiddenFor === key ? '1' : '0',
+              style: {
+                left: box.x + 'px',
+                top: box.y + 'px',
+                width: box.w + 'px',
+                height: box.h + 'px',
+              },
+              onClick: (ev) => {
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                if (editingId === key) return;
+                beginEdit(node);
+              },
+              onDoubleClick: (ev) => {
+                ev.stopPropagation();
+                if (editingId !== key) beginEdit(node);
+              },
+              onPointerEnter: () => {
+                if (actsHiddenFor) setActsHiddenFor('');
+              },
+            },
+            isEditing
+              ? h('input', {
+                  className: 'nw-input nw-outline-edit nw-outline-note-edit',
+                  value: editText,
+                  maxLength: NOTE_TITLE_MAX,
+                  autoFocus: true,
+                  spellCheck: false,
+                  placeholder: '写点什么，回车保存',
+                  'aria-label': '旁注内容',
+                  onChange: (ev) => setEditText(ev.target.value),
+                  onClick: (ev) => ev.stopPropagation(),
+                  onBlur: commitEdit,
+                  onPointerDown: (ev) => ev.stopPropagation(),
+                  onDoubleClick: (ev) => ev.stopPropagation(),
+                  onKeyDown: (ev) => {
+                    // 中文输入法选词时的回车不算「保存」。
+                    if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
+                      ev.preventDefault();
+                      commitEdit();
+                    } else if (ev.key === 'Escape') {
+                      ev.preventDefault();
+                      cancelEditRef.current = true;
+                      if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+                    }
+                  },
+                })
+              : asideText
+                ? h('span', { className: 'nw-outline-note-text', title: asideText }, asideText)
+                : h('span', { className: 'nw-outline-note-ph' }, '点这里写旁注…'),
+            isEditing
+              ? null
+              : h(
+                  'div',
+                  {
+                    className: 'nw-outline-actions nw-outline-note-actions',
+                    onPointerDown: (ev) => ev.stopPropagation(),
+                    onClick: (ev) => ev.stopPropagation(),
+                  },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-outline-act',
+                      'data-act': 'delete-note',
+                      title: '删掉这条旁注',
+                      'aria-label': '删掉这条旁注',
+                      onClick: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        setActsHiddenFor(key);
+                        if (typeof p.onDeleteNote === 'function') p.onDeleteNote(node);
+                      },
+                    },
+                    NW.icon('x', { size: 12 }),
+                  ),
+                ),
+          ),
+        );
+        return;
+      }
       let dropKind = '';
       if (drag && drag.hit) {
         if (drag.hit.parentId === key) dropKind = 'child';
@@ -50732,7 +51556,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   onPointerDown: (ev) => ev.stopPropagation(),
                   onDoubleClick: (ev) => ev.stopPropagation(),
                   onKeyDown: (ev) => {
-                    if (ev.key === 'Enter') {
+                    if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
                       ev.preventDefault();
                       commitEdit();
                     } else if (ev.key === 'Escape') {
@@ -50846,6 +51670,36 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                   h('span', null, '加章'),
                 )
               : null,
+            // R269 · 章后面可以挂「旁注」：一条无边框的小字，建好就直接进入输入状态。
+            kind === 'chapter' && typeof p.onAddNote === 'function'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-outline-act',
+                    'data-act': 'add-note',
+                    title: '在章后面加一条旁注（无边框，可直接输入）',
+                    'aria-label': '加一条旁注',
+                    onClick: async (ev) => {
+                      if (ev && ev.stopPropagation) ev.stopPropagation();
+                      setActsHiddenFor(key);
+                      if (p.busy) return;
+                      const created = await p.onAddNote(key);
+                      if (created && created.id != null) {
+                        cancelEditRef.current = false;
+                        setEditingId(String(created.id));
+                        setEditText(String(created.title || ''));
+                        // 新旁注那一列 / 那一行可能落在视口外：等布局重算完把它挪进来。
+                        const newId = String(created.id);
+                        window.setTimeout(() => ensureVisible(newId), 90);
+                        window.setTimeout(() => ensureVisible(newId), 360);
+                      }
+                    },
+                  },
+                  NW.icon('pencil', { size: 14 }),
+                  h('span', null, '旁注'),
+                )
+              : null,
             h(
               'label',
               {
@@ -50909,7 +51763,9 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const linkPaths = layout.links.map((link) =>
       h('path', {
         key: String(link.id),
-        className: 'nw-outline-link',
+        // R269：通向旁注的连线挂 .nw-outline-link-note（更轻的一根线：旁注是批注，不是结构）。
+        className: 'nw-outline-link' + (link.note ? ' nw-outline-link-note' : ''),
+        'data-note': link.note ? '1' : '0',
         // 竖排树的连线是「竖轨」：路径在布局层就算好了（分段绘制，不叠色）。
         d: link.d || NW.outlineLayout.bezierPath(link.from, link.to),
       }),
@@ -54251,6 +55107,110 @@ aside.nw-suggest:hover{box-shadow:none;}
     .nw-omp-bar{padding-top:calc(8px + env(safe-area-inset-top,0px));}
     .nw-chr-top{height:calc(56px + env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px);}
   }
+}
+`);
+})();
+
+/* ==== 98i-outline-note.js ==== */
+;(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 98i-outline-note.js — R269 大纲 · 章后面「无边框旁注」的一层样式。
+  //
+  // 旁注是挂在章节点后面的子节点（kind === 'note' 且有 parentId），数据、布局、
+  // 交互在 10-db / 47-outline-layout / 96-outline-canvas / 95-dialogs 里；这里只管
+  // 它「看起来是一句批注」：
+  //   · 没有卡片底、没有描边、没有阴影、没有圆角 —— 和 98f-atelier 给卡片的那套
+  //     「纸卡 + 阴影 + 悬停抬边」整体对消（同选择器多一层 .nw-outline-note，
+  //     优先级高一级，且本文件排在最后，等优先级时也后赢）；
+  //   · 打字时也不加边框：只多一条下划线，光标就落在字里（「无边框，但可以直接输入」）；
+  //   · 悬停才露右端那颗「×」（位置在布局给的右侧 26px 内边距里，不压字）；
+  //   · 连线细一点淡一点：旁注是批注，不是结构。
+  // 不改几何：宽高仍由 47-outline-layout.js 写在内联 style 上。
+  // ===========================================================================
+
+  NW.CSS_PARTS = NW.CSS_PARTS || [];
+  NW.CSS_PARTS.push(`
+/* ============================================ R269 大纲 · 章后无边框旁注 ==== */
+.nw-outline-node.nw-outline-note,
+.nw-outline-node.nw-outline-note:hover,
+.nw-outline-node.nw-outline-note[data-selected="1"],
+.nw-outline-node.nw-outline-note[data-current="1"]{
+  display:flex;flex-direction:row;align-items:center;justify-content:flex-start;
+  gap:0;padding:0 26px 0 4px;
+  border:0;border-radius:0;
+  background:none;
+  box-shadow:none;
+  z-index:auto;
+}
+.nw-outline-node.nw-outline-note:hover{z-index:4;}
+.nw-outline-node.nw-outline-note[data-selected="1"]{z-index:4;}
+.nw-outline-node.nw-outline-note::after,
+.nw-outline-node.nw-outline-note[data-selected="1"]::after{display:none;}
+
+.nw-outline-note-text{
+  display:block;flex:1 1 auto;min-width:0;max-width:100%;
+  font-family:var(--nw-reading-font);
+  font-size:13px;line-height:20px;letter-spacing:.01em;
+  color:var(--nw-fg-soft);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:color var(--nw-t-fast) var(--nw-e-out);
+}
+.nw-outline-node.nw-outline-note:hover .nw-outline-note-text,
+.nw-outline-node.nw-outline-note[data-selected="1"] .nw-outline-note-text{color:var(--nw-fg);}
+.nw-outline-note-ph{
+  display:block;flex:1 1 auto;min-width:0;
+  font-family:var(--nw-reading-font);font-size:12.5px;line-height:20px;
+  color:var(--nw-fg-soft);opacity:.42;font-style:italic;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+
+/* 输入态：还是那一行字、那个位置，只多一条下划线。 */
+.nw-outline-node.nw-outline-note[data-editing="1"]{padding-right:4px;cursor:text;}
+.nw-outline-note-edit{
+  flex:1 1 auto;width:100%;min-width:0;height:22px;padding:0 2px;
+  border:0;border-bottom:1px solid var(--nw-line-strong);
+  border-radius:0;background:transparent;box-shadow:none;
+  font-family:var(--nw-reading-font);font-size:13px;line-height:22px;
+  color:var(--nw-fg);
+}
+.nw-outline-note-edit:focus{outline:none;border-bottom-color:var(--nw-brand);background:transparent;}
+.nw-outline-note-edit::placeholder{color:var(--nw-fg-soft);opacity:.45;font-style:italic;}
+
+/* 悬停才露的「×」：贴着旁注右端，落在右侧内边距里，不压字、不带底。 */
+.nw-outline-node.nw-outline-note .nw-outline-note-actions{
+  left:auto;right:0;top:50%;bottom:auto;z-index:6;
+  padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;
+  transform:translateY(-50%);
+}
+.nw-outline-node.nw-outline-note:hover:not([data-acts-hidden="1"]) .nw-outline-note-actions,
+.nw-outline-node.nw-outline-note .nw-outline-note-actions:focus-within{
+  opacity:1;pointer-events:auto;transform:translateY(-50%);
+}
+.nw-outline-node.nw-outline-note .nw-outline-act[data-act="delete-note"]{width:18px;height:18px;border-radius:4px;}
+.nw-outline-node.nw-outline-note .nw-outline-act[data-act="delete-note"]:hover{
+  background:color-mix(in srgb, var(--nw-danger) 12%, transparent);color:var(--nw-danger);
+}
+.nw-outline-node.nw-outline-note .nw-outline-act[data-act="delete-note"]:focus-visible{
+  outline:2px solid var(--nw-find-ring, var(--nw-brand));outline-offset:-2px;
+}
+
+/* 连线：旁注的线细一点、淡一点。 */
+.nw-outline-link.nw-outline-link-note{stroke-width:1;opacity:.5;}
+
+/* 搜索压暗沿用卡片的 data-match；状态图例不影响旁注（它不参与写作状态）。 */
+.nw-outline-node.nw-outline-note[data-match="0"]{opacity:.3;}
+
+/* 内容栏里的旁注详情：只有标题 + 挂在哪章 + 删除，间距略收。 */
+.nw-outline-detail.nw-outline-detail-aside{gap:12px;}
+
+/* 触屏：没有 hover，「×」给到 30px 命中；选中态也不改它的定位。 */
+@media (hover: none) and (pointer: coarse){
+  .nw-outline-node.nw-outline-note{padding-right:32px;}
+  .nw-outline-node.nw-outline-note .nw-outline-act[data-act="delete-note"]{width:30px;height:30px;}
+  .nw-outline-node.nw-outline-note .nw-outline-note-actions,
+  .nw-outline-node.nw-outline-note[data-selected="1"] .nw-outline-note-actions{transform:translateY(-50%);}
 }
 `);
 })();

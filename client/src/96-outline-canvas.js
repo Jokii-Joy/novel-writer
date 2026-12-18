@@ -85,6 +85,16 @@
     return hosts;
   }
 
+  /**
+   * R269 · 旁注：挂在「章」后面的无边框子节点（kind === 'note' 且有 parentId）。
+   * 它跟顶层那种带边框的「伏笔 / 设定」note 卡片不是一回事：画面上只有一行
+   * 小字（没有底、没有描边、没有阴影），点一下就能直接打字。
+   */
+  function isAsideNode(node) {
+    return !!node && String(node.kind || '') === 'note' && node.parentId != null && node.parentId !== '';
+  }
+  const NOTE_TITLE_MAX = 200;
+
   NW.OutlineCanvas = function OutlineCanvas(props) {
     const p = props || {};
     const nodes = Array.isArray(p.nodes) ? p.nodes : [];
@@ -293,6 +303,37 @@
         x: Math.round(w / 2 - (box.x + box.w / 2) * zoom),
         y: Math.round(hgt / 2 - (box.y + box.h / 2) * zoom),
       });
+      window.setTimeout(() => setSmooth(false), 280);
+    }, []);
+
+    /**
+     * R269：「旁注」挂出来的是新的一列（横排）或新的一行（竖排），很可能落在视口外。
+     * 只平移、不改缩放，把这张卡挪进可视区；已经看得见就什么都不做。
+     */
+    const ensureVisible = useCallback((id) => {
+      const el = stageRef.current;
+      const box = layoutRef.current.boxes.get(String(id));
+      if (!el || !box) return;
+      const w = el.clientWidth || 0;
+      const hgt = el.clientHeight || 0;
+      if (!w || !hgt) return;
+      const v = viewRef.current;
+      const left = box.x * v.zoom + v.x;
+      const top = box.y * v.zoom + v.y;
+      const right = (box.x + box.w) * v.zoom + v.x;
+      const bottom = (box.y + box.h) * v.zoom + v.y;
+      const padL = 24;
+      const padT = 64; // 顶部浮动工具条
+      const padB = 24;
+      let dx = 0;
+      let dy = 0;
+      if (left < padL) dx = padL - left;
+      else if (right > w - padL) dx = (w - padL) - right;
+      if (top < padT) dy = padT - top;
+      else if (bottom > hgt - padB) dy = (hgt - padB) - bottom;
+      if (!dx && !dy) return;
+      setSmooth(true);
+      setView({ zoom: v.zoom, x: Math.round(v.x + dx), y: Math.round(v.y + dy) });
       window.setTimeout(() => setSmooth(false), 280);
     }, []);
 
@@ -680,7 +721,17 @@
     }, [nodes, queryNorm]);
     const searchHit = matchIds ? matchIds.size : 0;
 
+    // R269：旁注按 Esc 是「取消」而不是「提交」——blur 由浏览器同步触发，先记个标记。
+    const cancelEditRef = useRef(false);
+
+    /** R269：旁注清空了没有内容可留，直接删掉（新建后没打字就失焦 / 按 Esc）。 */
+    const dropEmptyAside = (node) => {
+      if (!node || !isAsideNode(node)) return;
+      if (typeof p.onDeleteNote === 'function') p.onDeleteNote(node, { quiet: true });
+    };
+
     const beginEdit = (node) => {
+      cancelEditRef.current = false;
       setEditingId(String(node.id));
       setEditText(String(node.title || ''));
     };
@@ -688,10 +739,27 @@
     const commitEdit = () => {
       const id = editingId;
       if (!id) return;
+      const cancelled = cancelEditRef.current;
+      cancelEditRef.current = false;
       const text = String(editText || '').trim();
       setEditingId('');
       const node = nodeByIdRef.current.get(id);
       if (!node) return;
+      // R269 · 旁注：Esc 取消（新建的空旁注直接丢弃）；清空 = 删除，不需要确认；
+      // 其余情况跟卡片标题一样走 onRename。
+      if (isAsideNode(node)) {
+        if (cancelled) {
+          if (!String(node.title || '').trim()) dropEmptyAside(node);
+          return;
+        }
+        if (!text) {
+          dropEmptyAside(node);
+          return;
+        }
+        if (text === String(node.title || '').trim()) return;
+        if (typeof p.onRename === 'function') p.onRename(id, text);
+        return;
+      }
       if (!text) {
         if (typeof p.onToast === 'function') p.onToast('标题不能为空', 'warn');
         return;
@@ -699,6 +767,18 @@
       if (text === String(node.title || '')) return;
       if (typeof p.onRename === 'function') p.onRename(id, text);
     };
+
+    // R269 · 从画布外面（「本章骨架」工作台 / 节点内容栏）新建旁注后，把输入框直接
+    // 挂到新节点上：p.editSeq 每变一次就重新认一次节点（同一个节点也能再次聚焦）。
+    useEffect(() => {
+      const wantId = String(p.editId || '');
+      if (!wantId) return;
+      const node = nodeByIdRef.current.get(wantId);
+      if (!node || !isAsideNode(node)) return;
+      cancelEditRef.current = false;
+      setEditingId(wantId);
+      setEditText(String(node.title || ''));
+    }, [p.editId, p.editSeq]);
 
     // ---- 渲染 ------------------------------------------------------------------
     const chapterOptions = (Array.isArray(p.chapters) ? p.chapters : [])
@@ -711,6 +791,107 @@
       const node = nodeById.get(key);
       if (!node) return;
       const isEditing = editingId === key;
+      const aside = isAsideNode(node);
+      // R269 · 旁注：无边框的一行小字。点一下直接进入输入（不选中、不开右侧面板），
+      // 回车 / 失焦保存，Esc 取消，清空即删。悬停只露一颗「×」。
+      if (aside) {
+        const asideText = String(node.title || '');
+        cards.push(
+          h(
+            'div',
+            {
+              key: key,
+              className: 'nw-outline-node nw-outline-note',
+              'data-depth': String(box.depth),
+              'data-selected': p.selectedId === key ? '1' : '0',
+              'data-kind': 'note',
+              'data-match': !matchIds || matchIds.has(key) ? '1' : '0',
+              'data-emph': '1',
+              'data-editing': isEditing ? '1' : '0',
+              'data-acts': 'side',
+              'data-acts-hidden': actsHiddenFor === key ? '1' : '0',
+              style: {
+                left: box.x + 'px',
+                top: box.y + 'px',
+                width: box.w + 'px',
+                height: box.h + 'px',
+              },
+              onClick: (ev) => {
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                if (editingId === key) return;
+                beginEdit(node);
+              },
+              onDoubleClick: (ev) => {
+                ev.stopPropagation();
+                if (editingId !== key) beginEdit(node);
+              },
+              onPointerEnter: () => {
+                if (actsHiddenFor) setActsHiddenFor('');
+              },
+            },
+            isEditing
+              ? h('input', {
+                  className: 'nw-input nw-outline-edit nw-outline-note-edit',
+                  value: editText,
+                  maxLength: NOTE_TITLE_MAX,
+                  autoFocus: true,
+                  spellCheck: false,
+                  placeholder: '写点什么，回车保存',
+                  'aria-label': '旁注内容',
+                  onChange: (ev) => setEditText(ev.target.value),
+                  onClick: (ev) => ev.stopPropagation(),
+                  onBlur: commitEdit,
+                  onPointerDown: (ev) => ev.stopPropagation(),
+                  onDoubleClick: (ev) => ev.stopPropagation(),
+                  onKeyDown: (ev) => {
+                    // 中文输入法选词时的回车不算「保存」。
+                    if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
+                      ev.preventDefault();
+                      commitEdit();
+                    } else if (ev.key === 'Escape') {
+                      ev.preventDefault();
+                      cancelEditRef.current = true;
+                      if (ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur();
+                    }
+                  },
+                })
+              : asideText
+                ? h('span', { className: 'nw-outline-note-text', title: asideText }, asideText)
+                : h('span', { className: 'nw-outline-note-ph' }, '点这里写旁注…'),
+            isEditing
+              ? null
+              : h(
+                  'div',
+                  {
+                    className: 'nw-outline-actions nw-outline-note-actions',
+                    onPointerDown: (ev) => ev.stopPropagation(),
+                    onClick: (ev) => ev.stopPropagation(),
+                  },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'nw-outline-act',
+                      'data-act': 'delete-note',
+                      title: '删掉这条旁注',
+                      'aria-label': '删掉这条旁注',
+                      onClick: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation();
+                        setActsHiddenFor(key);
+                        if (typeof p.onDeleteNote === 'function') p.onDeleteNote(node);
+                      },
+                    },
+                    NW.icon('x', { size: 12 }),
+                  ),
+                ),
+          ),
+        );
+        return;
+      }
       let dropKind = '';
       if (drag && drag.hit) {
         if (drag.hit.parentId === key) dropKind = 'child';
@@ -831,7 +1012,7 @@
                   onPointerDown: (ev) => ev.stopPropagation(),
                   onDoubleClick: (ev) => ev.stopPropagation(),
                   onKeyDown: (ev) => {
-                    if (ev.key === 'Enter') {
+                    if (ev.key === 'Enter' && !(ev.nativeEvent && ev.nativeEvent.isComposing) && ev.keyCode !== 229) {
                       ev.preventDefault();
                       commitEdit();
                     } else if (ev.key === 'Escape') {
@@ -945,6 +1126,36 @@
                   h('span', null, '加章'),
                 )
               : null,
+            // R269 · 章后面可以挂「旁注」：一条无边框的小字，建好就直接进入输入状态。
+            kind === 'chapter' && typeof p.onAddNote === 'function'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'nw-outline-act',
+                    'data-act': 'add-note',
+                    title: '在章后面加一条旁注（无边框，可直接输入）',
+                    'aria-label': '加一条旁注',
+                    onClick: async (ev) => {
+                      if (ev && ev.stopPropagation) ev.stopPropagation();
+                      setActsHiddenFor(key);
+                      if (p.busy) return;
+                      const created = await p.onAddNote(key);
+                      if (created && created.id != null) {
+                        cancelEditRef.current = false;
+                        setEditingId(String(created.id));
+                        setEditText(String(created.title || ''));
+                        // 新旁注那一列 / 那一行可能落在视口外：等布局重算完把它挪进来。
+                        const newId = String(created.id);
+                        window.setTimeout(() => ensureVisible(newId), 90);
+                        window.setTimeout(() => ensureVisible(newId), 360);
+                      }
+                    },
+                  },
+                  NW.icon('pencil', { size: 14 }),
+                  h('span', null, '旁注'),
+                )
+              : null,
             h(
               'label',
               {
@@ -1008,7 +1219,9 @@
     const linkPaths = layout.links.map((link) =>
       h('path', {
         key: String(link.id),
-        className: 'nw-outline-link',
+        // R269：通向旁注的连线挂 .nw-outline-link-note（更轻的一根线：旁注是批注，不是结构）。
+        className: 'nw-outline-link' + (link.note ? ' nw-outline-link-note' : ''),
+        'data-note': link.note ? '1' : '0',
         // 竖排树的连线是「竖轨」：路径在布局层就算好了（分段绘制，不叠色）。
         d: link.d || NW.outlineLayout.bezierPath(link.from, link.to),
       }),

@@ -252,7 +252,11 @@
               // R241 · F2：版本行分数徽标。`score` 缺失 → **不渲染徽标**
               // （不是「0 分」——没打过分和打了 0 分是两件事）。
               row.score && row.score.total != null
-                ? NW.h('span', { className: 'nw-score-badge' }, String(row.score.total) + NW.t(' 分'))
+                ? NW.h(
+                    'span',
+                    { className: 'nw-score-badge' },
+                    String(row.score.total) + NW.t(' 分') + (row.score.grade ? ' · ' + row.score.grade : ''),
+                  )
                 : null,
             ),
             NW.h(
@@ -545,6 +549,7 @@
               novelTitle: p.novelTitle || '',
               provider: p.scoreProvider || '',
               model: p.scoreModel || '',
+              rubric: p.scoreRubric || undefined,
             }),
           )
         : null,
@@ -1092,6 +1097,8 @@
           novelTitle: p.novelTitle || '',
           provider: p.provider || undefined,
           model: p.model || undefined,
+          // R270：设置里的打分标准与定级档位，随请求发给宿主。
+          rubric: p.rubric && Array.isArray(p.rubric.dimensions) ? p.rubric : undefined,
           signal: controller ? controller.signal : undefined,
           onRetry: (candidate) => {
             setProgress(NW.t('正在改用') + ' ' + (candidate && candidate.label ? candidate.label : '') + ' ' + NW.t('重试…'));
@@ -1217,6 +1224,18 @@
               NW.h('strong', null, String(score.total == null ? '' : score.total)),
               NW.h('span', null, NW.t('分')),
             ),
+            // R270：定级结果（设置里档位为 '' 时 grade 为 null → 不渲染）。
+            score.grade
+              ? NW.h(
+                  'div',
+                  { className: 'nw-score-grade' },
+                  NW.h('span', { className: 'nw-score-grade-kicker' }, NW.t('定级')),
+                  NW.h('strong', { className: 'nw-score-grade-name' }, String(score.grade)),
+                  score.gradeReason
+                    ? NW.h('span', { className: 'nw-score-grade-reason' }, String(score.gradeReason))
+                    : null,
+                )
+              : null,
             NW.h(
               'ul',
               { className: 'nw-score-dims' },
@@ -1836,6 +1855,16 @@
 .nw-score-total{display:flex;align-items:baseline;gap:4px;}
 .nw-score-total strong{font-size:28px;font-weight:600;color:var(--nw-fg);font-variant-numeric:tabular-nums;}
 .nw-score-total span{font-size:var(--nw-fs-2xs);color:var(--nw-fg-soft);}
+/* R270：定级结果 —— 用印色小签把「档位」和总分区分开，理由跟在后面。 */
+.nw-score-grade{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;}
+.nw-score-grade-kicker{font-size:var(--nw-fs-2xs);letter-spacing:.12em;color:var(--nw-fg-soft);}
+.nw-score-grade-name{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:var(--nw-r-chip);
+  border:1px solid color-mix(in srgb,var(--nw-brand) 34%,transparent);
+  background:color-mix(in srgb,var(--nw-brand) 7%,transparent);
+  font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--nw-brand);
+}
+.nw-score-grade-reason{font-size:var(--nw-fs-2xs);line-height:1.55;color:var(--nw-fg-soft);min-width:0;}
 .nw-score-dims{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
 .nw-score-dim{display:flex;flex-direction:column;gap:3px;min-width:0;}
 .nw-score-dimhead{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;}

@@ -1587,6 +1587,10 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         return false;
       }
     });
+    // R269: 自动换主题的渐变器在下面才定义（它要用 rootRef）；matchMedia 监听
+    // 挂得早，用这两个 ref 把「当前是不是自动模式」和淡入函数递过去。
+    const themeAutoRef = useRef(false);
+    const themeFadeRef = useRef(null);
     useEffect(() => {
       if (typeof window.matchMedia !== 'function') return undefined;
       let mq = null;
@@ -1595,7 +1599,12 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
       } catch (err) {
         return undefined;
       }
-      const onChange = (ev) => setSystemDark(!!(ev && ev.matches));
+      const onChange = (ev) => {
+        const next = !!(ev && ev.matches);
+        // R269: 跟随系统时，系统深浅切换也走同一段淡入，不再是硬切。
+        if (themeAutoRef.current && themeFadeRef.current) themeFadeRef.current(() => setSystemDark(next));
+        else setSystemDark(next);
+      };
       if (mq.addEventListener) mq.addEventListener('change', onChange);
       else if (mq.addListener) mq.addListener(onChange);
       return () => {
@@ -5723,6 +5732,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           : 0;
     // R77 (B2): 主题最终落到哪一套。手动时就是 settings.theme，自动时按系统亮暗取。
     const autoTheme = settings.themeAuto === true;
+    themeAutoRef.current = autoTheme;
     const themeLight = String(settings.themeLight || '');
     // Keep the freshest light theme in a ref so the rotate closure never reads a
     // stale render value; the effect is rebuilt after a rotation, and the ref
@@ -5733,6 +5743,81 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
     const effectiveTheme = autoTheme
       ? String(settings[systemDark ? 'themeDark' : 'themeLight'] || (systemDark ? 'night' : 'claude'))
       : String(settings.theme || 'claude');
+    // R269: 自动换主题（系统深浅变化 / 半小时轮换）时的「渐变」过程。
+    // 支持 View Transitions 的 Chromium 走一次真正的交叉淡入：旧画面快照与
+    // 新画面快照用 0.9s 溶开（时长见 96-motion.js 的 ::view-transition-* 规则），
+    // 整块面板一起过渡，不会出现「壳先变色、纸后变色」的接缝。旧引擎退回
+    // R135 的 CSS 慢过渡（data-theme-slow）。手动点主题不经过这里，仍然即时。
+    const startThemeSlow = useCallback(() => {
+      const node = rootRef.current;
+      if (!node) return;
+      node.setAttribute('data-theme-slow', '1');
+      clearTimeout(themeSlowTimerRef.current);
+      themeSlowTimerRef.current = window.setTimeout(() => {
+        themeSlowTimerRef.current = 0;
+        if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
+      }, 1500);
+    }, []);
+    const runThemeFade = useCallback(
+      (mutate) => {
+        let reduced = false;
+        try {
+          reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        } catch (err) {
+          reduced = false;
+        }
+        const doc = typeof document !== 'undefined' ? document : null;
+        if (reduced || !doc) {
+          mutate();
+          return;
+        }
+        const node = rootRef.current;
+        if (!node || typeof doc.startViewTransition !== 'function') {
+          // 旧引擎：挂 1.2s 的颜色慢过渡，再换主题。
+          startThemeSlow();
+          mutate();
+          return;
+        }
+        const mark = () => {
+          try {
+            doc.documentElement.setAttribute('data-nw-theme-vt', '1');
+            return true;
+          } catch (err) {
+            return false;
+          }
+        };
+        const unmark = () => {
+          try {
+            doc.documentElement.removeAttribute('data-nw-theme-vt');
+          } catch (err) {
+            /* ignore */
+          }
+        };
+        try {
+          mark();
+          const transition = doc.startViewTransition(() => {
+            mutate();
+            // React 的乐观更新在微任务里提交，纸面/墨色的 CSS 过渡还有 120~240ms。
+            // 等它们落定再让浏览器抓「新」画面：这期间页面显示的是冻结的旧快照，
+            // 不会闪；随后才是 0.9s 的交叉淡入。不要用 rAF 等——更新回调挂起时
+            // 渲染被浏览器抑制，rAF 不保证会来，会触发 DOM update 超时。
+            return new Promise((resolve) => {
+              window.setTimeout(resolve, 320);
+            });
+          });
+          if (transition && transition.finished && typeof transition.finished.then === 'function') {
+            transition.finished.then(unmark, unmark);
+          } else unmark();
+        } catch (err) {
+          unmark();
+          // 浏览器可能因文档隐藏等原因拒绝；退回 CSS 慢过渡，不能让换主题失败。
+          startThemeSlow();
+          mutate();
+        }
+      },
+      [startThemeSlow],
+    );
+    themeFadeRef.current = runThemeFade;
     // Hand the editor/read view a settings object whose `theme` is the resolved
     // one. Identity is stable while nothing changes, so panels do not re-render
     // on every tick.
@@ -5801,17 +5886,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         lastRotatedAt = now;
         rememberRotated(now);
         const next = pickOne(String(themeLightRef.current || ''));
-        // R135: 半小时自动轮换是「换一屋子的光」，只有它走 1.2s 的慢过渡。
-        // 96-motion.js 的 [data-theme-slow] 规则需要有人真的挂上这个属性。
-        if (rootRef.current) {
-          rootRef.current.setAttribute('data-theme-slow', '1');
-          clearTimeout(themeSlowTimerRef.current);
-          themeSlowTimerRef.current = setTimeout(() => {
-            themeSlowTimerRef.current = 0;
-            if (rootRef.current) rootRef.current.removeAttribute('data-theme-slow');
-          }, 1500);
-        }
-        applySettings({ themeLight: next, themeRotatedAt: now });
+        // R135/R269: 半小时自动轮换是「换一屋子的光」，走交叉淡入而不是硬切。
+        runThemeFade(() => applySettings({ themeLight: next, themeRotatedAt: now }));
         return true;
       };
       const currentLight = themeLightRef.current;
@@ -5849,7 +5925,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         document.removeEventListener('visibilitychange', wake);
         window.removeEventListener('focus', wake);
       };
-    }, [autoTheme, systemDark, themeLight, themeRotatedAt, applySettings]);
+    }, [autoTheme, systemDark, themeLight, themeRotatedAt, applySettings, runThemeFade]);
     const themeSettings = useMemo(
       () => (settings.theme === effectiveTheme ? settings : Object.assign({}, settings, { theme: effectiveTheme })),
       [settings, effectiveTheme],
@@ -6447,6 +6523,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
                           novelTitle: activeNovel ? activeNovel.title : '',
                           scoreProvider: settings.submitProvider || '',
                           scoreModel: settings.submitModel || '',
+                          // R270：打分标准与定级档位都来自设置（未自定义 → 内置六维）。
+                          scoreRubric: NW.scoreRubricFor(settings),
                         })
                       : null,
                   ),
