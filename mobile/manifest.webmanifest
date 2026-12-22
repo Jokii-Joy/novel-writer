@@ -1,0 +1,26 @@
+{
+  "name": "精神空间 · 手机版",
+  "short_name": "精神空间",
+  "description": "在同一局域网里，把电脑上的精神空间手稿同步到手机，随时翻看和续写。",
+  "lang": "zh-CN",
+  "start_url": "/m",
+  "scope": "/m",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4eee1",
+  "theme_color": "#f4eee1",
+  "icons": [
+    {
+      "src": "/m/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/m/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -17,6 +17,7 @@
  */
 import { registerRoutes } from './lib/routes.js';
 import { setDataRoot } from './lib/paths.js';
+import * as lanServer from './lib/lansync-server.js';
 
 export const name = 'novel-writer';
 // Kept in step with package.json by hand: `ping` reports this, and a stale value
@@ -42,8 +43,10 @@ export function apply(ctx, config) {
   ctx.inject(['webServer'], (hostCtx) => {
     hostCtx.effect(() => {
       let dispose = () => {};
+      let mounted = false;
       try {
         dispose = registerRoutes(hostCtx, { options, state }) || (() => {});
+        mounted = true;
       } catch (error) {
         // A route conflict (another plugin already owns the prefix) must not take
         // the whole Harness down with it.
@@ -54,8 +57,23 @@ export function apply(ctx, config) {
       }
       state.mountedAt = Date.now();
 
+      // Phone access must work the moment DSH is open — the user should not have
+      // to visit a settings page first. The LAN listener is independent of the
+      // loopback-only DSH web server; failure (port busy, no network) only
+      // disables phone sync and never blocks the desktop plugin.
+      if (mounted) {
+        lanServer.start({ ctx: hostCtx }).catch((error) => {
+          console.error('[novel-writer] LAN listener did not start:', error && error.message ? error.message : error);
+        });
+      }
+
       return () => {
         state.registered = false;
+        try {
+          lanServer.stop();
+        } catch (error) {
+          console.error('[novel-writer] failed to stop LAN listener:', error);
+        }
         try {
           dispose();
         } catch (error) {

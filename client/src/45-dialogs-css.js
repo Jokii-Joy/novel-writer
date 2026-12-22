@@ -482,6 +482,29 @@
 .nw-rowlabel{display:flex;flex-direction:column;gap:2px;min-width:0;}
 .nw-rowhint{font-size:var(--nw-fs-micro);line-height:1.45;max-width:52ch;}
 
+/* 手机同步（设置 → 手机）：二维码 + 一次性地址，不装 App。 */
+.nw-phone-lead{margin:0 0 10px;font-size:var(--nw-fs-second);line-height:1.75;color:var(--nw-fg-soft);max-width:62ch;}
+.nw-phone-pair{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;padding:8px 0 6px;}
+.nw-phone-qr{flex:none;width:208px;height:208px;padding:8px;background:#fff;border:1px solid var(--nw-line-soft);border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.07);}
+.nw-phone-qr img{display:block;width:100%;height:100%;object-fit:contain;}
+.nw-phone-copy{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:10px;}
+.nw-phone-title{font-size:var(--nw-fs-base);font-weight:600;color:var(--nw-fg);line-height:1.5;}
+.nw-phone-steps{margin:0;padding-left:20px;font-size:var(--nw-fs-second);line-height:1.8;color:var(--nw-fg-soft);}
+.nw-phone-url{font-family:var(--nw-mono, ui-monospace, Menlo, Consolas, monospace);font-size:var(--nw-fs-micro);line-height:1.6;word-break:break-all;padding:8px 10px;border-radius:8px;background:var(--nw-sunken);color:var(--nw-fg);user-select:all;}
+.nw-phone-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.nw-phone-meta{font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);line-height:1.65;}
+.nw-phone-ok{color:var(--nw-brand);font-size:var(--nw-fs-second);line-height:1.6;font-weight:600;}
+.nw-phone-error{color:var(--nw-danger);font-size:var(--nw-fs-second);line-height:1.6;}
+.nw-phone-service{display:flex;align-items:center;gap:8px;font-size:var(--nw-fs-micro);color:var(--nw-fg-soft);line-height:1.6;padding:4px 0 8px;}
+.nw-phone-dot{width:7px;height:7px;border-radius:50%;background:var(--nw-fg-soft);flex:none;opacity:.55;}
+.nw-phone-dot[data-on="1"]{background:var(--nw-brand);opacity:1;}
+.nw-phone-alts{display:flex;flex-direction:column;gap:4px;font-size:var(--nw-fs-micro);line-height:1.65;color:var(--nw-fg-soft);}
+.nw-phone-alts code{font-family:var(--nw-mono, ui-monospace, Menlo, Consolas, monospace);word-break:break-all;user-select:all;}
+.nw-phone-peers{padding-top:10px;margin-top:2px;border-top:1px solid var(--nw-line-soft);display:flex;flex-direction:column;gap:9px;}
+.nw-phone-peers-title{font-size:var(--nw-fs-micro);font-weight:600;letter-spacing:.04em;color:var(--nw-fg-soft);}
+.nw-phone-peer{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.nw-phone-peer-name{font-size:var(--nw-fs-second);color:var(--nw-fg);font-weight:600;line-height:1.5;}
+
 /* SMTP provider presets — small pill buttons, one per mail service. */
 .nw-preset-wrap{display:flex;flex-wrap:wrap;gap:var(--nw-sp-0);}
 .nw-preset{

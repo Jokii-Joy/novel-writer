@@ -346,6 +346,7 @@
     { id: 'privacy', label: '隐私与锁定', icon: 'lock' },
     { id: 'ai', label: 'AI', icon: 'sparkle' },
     { id: 'submit', label: '投稿', icon: 'mail' },
+    { id: 'mobile', label: '手机', icon: 'phone' },
     { id: 'keys', label: '快捷键', icon: 'keyboard' },
   ];
 
@@ -1908,6 +1909,16 @@
       hint: '',
     });
     const [imapPresets, setImapPresets] = useState([]);
+    // 设置 → 手机：一次性二维码配对（手机浏览器直接打开，不装 App）。
+    const [mobile, setMobile] = useState({
+      loading: false,
+      busy: '',
+      error: '',
+      info: null,
+      offer: null,
+      copiedUrl: '',
+      pairedNotice: '',
+    });
 
     // The host passes these callbacks in, but a dialog can be rendered in a
     // harness build that omits one of them; degrade instead of throwing.
@@ -2557,6 +2568,167 @@
       );
     };
 
+    // ---- 设置 → 手机：读取状态、轮询扫码结果、生成/取消配对码 ----------------
+    const mobileOfferSig = mobile.offer
+      ? String(mobile.offer.expiresAt || 0) + ':' + String(mobile.offer.token || '').slice(0, 6)
+      : '';
+
+    useEffect(() => {
+      if (tab !== 'mobile') return undefined;
+      let alive = true;
+      setMobile((prev) => Object.assign({}, prev, { loading: true, error: '' }));
+      Promise.resolve()
+        .then(() => {
+          if (!(NW.io && NW.io.pair && NW.io.pair.info)) throw new Error('当前版本不支持手机同步');
+          return Promise.all([
+            NW.io.pair.info(),
+            typeof NW.io.pair.status === 'function'
+              ? NW.io.pair.status().catch(() => ({ active: false }))
+              : Promise.resolve({ active: false }),
+          ]);
+        })
+        .then(([info, status]) => {
+          if (!alive) return;
+          setMobile((prev) =>
+            Object.assign({}, prev, {
+              loading: false,
+              info: info || prev.info,
+              offer: status && status.active ? status : null,
+            }),
+          );
+        })
+        .catch((err) => {
+          if (alive) {
+            setMobile((prev) =>
+              Object.assign({}, prev, { loading: false, error: errText(err, '读取手机同步状态失败') }),
+            );
+          }
+        });
+      return () => {
+        alive = false;
+      };
+    }, [tab]);
+
+    useEffect(() => {
+      if (tab !== 'mobile' || !mobileOfferSig) return undefined;
+      let alive = true;
+      const timer = setInterval(() => {
+        if (!(NW.io && NW.io.pair && NW.io.pair.status && NW.io.pair.info)) return;
+        Promise.all([NW.io.pair.status(), NW.io.pair.info()])
+          .then(([status, info]) => {
+            if (!alive) return;
+            if (!status || !status.active) {
+              setMobile((prev) => {
+                const before = prev.info && Array.isArray(prev.info.peers) ? prev.info.peers.length : 0;
+                const after = info && Array.isArray(info.peers) ? info.peers.length : 0;
+                return Object.assign({}, prev, {
+                  offer: null,
+                  info: info || prev.info,
+                  error: '',
+                  pairedNotice:
+                    after > before
+                      ? '配对成功，手机已经连上了。现在就可以在手机上写，内容会自动同步回来。'
+                      : '二维码已失效（超时或已取消），请重新生成。',
+                });
+              });
+            } else {
+              setMobile((prev) => Object.assign({}, prev, { offer: status, info: info || prev.info }));
+            }
+          })
+          .catch(() => {});
+      }, 1600);
+      return () => {
+        alive = false;
+        clearInterval(timer);
+      };
+    }, [tab, mobileOfferSig]);
+
+    const startMobilePairing = async () => {
+      setMobile((prev) =>
+        Object.assign({}, prev, { busy: '正在生成配对码…', error: '', pairedNotice: '', copiedUrl: '' }),
+      );
+      try {
+        if (!(NW.io && NW.io.pair && NW.io.pair.start)) throw new Error('当前版本不支持手机同步');
+        const offer = await NW.io.pair.start();
+        if (!offer || !offer.webUrl || !offer.webSvg) {
+          throw new Error('电脑没有返回可用的手机地址，请检查是否连接了局域网');
+        }
+        let info = null;
+        try {
+          info = await NW.io.pair.info();
+        } catch (err) {
+          info = null;
+        }
+        setMobile((prev) => Object.assign({}, prev, { busy: '', error: '', offer, info: info || prev.info }));
+      } catch (err) {
+        setMobile((prev) =>
+          Object.assign({}, prev, { busy: '', error: errText(err, '生成配对码失败') }),
+        );
+      }
+    };
+
+    const cancelMobilePairing = async () => {
+      setMobile((prev) => Object.assign({}, prev, { busy: '正在取消…', error: '' }));
+      try {
+        if (NW.io && NW.io.pair && typeof NW.io.pair.cancel === 'function') await NW.io.pair.cancel();
+        setMobile((prev) => Object.assign({}, prev, { busy: '', offer: null, pairedNotice: '' }));
+      } catch (err) {
+        setMobile((prev) => Object.assign({}, prev, { busy: '', error: errText(err, '取消配对码失败') }));
+      }
+    };
+
+    const copyMobileUrl = async (url) => {
+      const text = String(url || '');
+      if (!text) return;
+      try {
+        if (NW.io && NW.io.clipboard && typeof NW.io.clipboard.write === 'function') {
+          await NW.io.clipboard.write(text);
+        } else if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+        } else {
+          throw new Error('clipboard-unavailable');
+        }
+        setMobile((prev) => Object.assign({}, prev, { copiedUrl: text, error: '' }));
+        notify('手机地址已复制', 'ok');
+      } catch (err) {
+        setMobile((prev) =>
+          Object.assign({}, prev, { error: '复制失败，请直接选中上面的地址手动复制。' }),
+        );
+      }
+    };
+
+    const removeMobilePeer = async (peer) => {
+      const name = String((peer && peer.name) || '这台手机');
+      let ok = false;
+      try {
+        ok = await NW.ui.confirm(
+          '移除「' + name + '」？移除后这台手机需要重新扫码才能同步。',
+          { title: '移除手机', danger: true, okText: '移除' },
+        );
+      } catch (err) {
+        ok = false;
+      }
+      if (!ok) return;
+      try {
+        if (!(NW.io && NW.io.pair && typeof NW.io.pair.remove === 'function')) {
+          throw new Error('当前版本不支持移除手机');
+        }
+        const result = await NW.io.pair.remove(peer.id);
+        setMobile((prev) =>
+          Object.assign({}, prev, {
+            error: '',
+            info:
+              prev.info && result && Array.isArray(result.peers)
+                ? Object.assign({}, prev.info, { peers: result.peers })
+                : prev.info,
+          }),
+        );
+        notify('已移除「' + name + '」', 'ok');
+      } catch (err) {
+        setMobile((prev) => Object.assign({}, prev, { error: errText(err, '移除手机失败') }));
+      }
+    };
+
     // R16 ⑥: a 4th `hint` argument now renders as a real note under the row —
     // before it only reached the tooltip, and the 标点 switch needs to explain
     // what it changes.
@@ -2719,6 +2891,210 @@
             NW.t('当前不定级：评分面板只显示总分、维度分、总评和建议。'),
           ),
     );
+
+    // ---- 设置 → 手机：面板（配对二维码 + 已连接手机） ------------------------
+    const mobilePanel = (() => {
+      const info = mobile.info || {};
+      const offer = mobile.offer;
+      const peers = Array.isArray(info.peers) ? info.peers : [];
+      const fmtWhen = (ts) => {
+        const n = Number(ts) || 0;
+        if (!n) return '';
+        try {
+          const d = new Date(n);
+          const pad = (v) => (v < 10 ? '0' + v : '' + v);
+          return d.getMonth() + 1 + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        } catch (err) {
+          return '';
+        }
+      };
+      const qrSrc =
+        offer && offer.webSvg
+          ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(String(offer.webSvg))
+          : '';
+      const urls =
+        offer && Array.isArray(offer.webUrls)
+          ? offer.webUrls
+          : offer && offer.webUrl
+            ? [offer.webUrl]
+            : [];
+      const otherUrls = urls.filter((u) => u && u !== (offer && offer.webUrl));
+      const children = [];
+
+      children.push(
+        h(
+          'p',
+          { className: 'nw-phone-lead' },
+          NW.t(
+            '手机不用装 App，也不用更新插件。手机和电脑连同一个 Wi‑Fi，用微信「扫一扫」下面的二维码，就会在手机浏览器打开精神空间手机版。在手机上写的内容会自动同步回这台电脑，电脑上写的也会自动出现在手机上。',
+          ),
+        ),
+      );
+      children.push(
+        h(
+          'div',
+          { className: 'nw-phone-service' },
+          h('span', { className: 'nw-phone-dot', 'data-on': info.running ? '1' : '0' }),
+          h(
+            'span',
+            null,
+            info.running
+              ? NW.t('电脑端手机同步服务已启动') + (info.port ? NW.t('（端口 ') + info.port + '）' : '')
+              : NW.t('电脑端手机同步服务尚未启动（生成配对码时会自动启动）'),
+          ),
+        ),
+      );
+      if (mobile.loading) {
+        children.push(
+          h('div', { className: 'nw-inline', style: { padding: '6px 0' } }, NW.ui.spinner(NW.t('正在读取手机同步状态…'))),
+        );
+      }
+      if (mobile.error) {
+        children.push(
+          h('div', { className: 'nw-phone-error', role: 'alert', style: { padding: '4px 0' } }, mobile.error),
+        );
+      }
+      if (mobile.pairedNotice) {
+        children.push(
+          h('div', { className: 'nw-phone-ok', role: 'status', style: { padding: '4px 0' } }, mobile.pairedNotice),
+        );
+      }
+
+      if (offer) {
+        children.push(
+          h(
+            'div',
+            { className: 'nw-phone-pair' },
+            h(
+              'div',
+              { className: 'nw-phone-qr' },
+              qrSrc
+                ? h('img', {
+                    src: qrSrc,
+                    alt: NW.t('用微信扫一扫打开精神空间手机版'),
+                    width: 190,
+                    height: 190,
+                  })
+                : h('span', { className: 'nw-phone-meta' }, NW.t('二维码暂时不可用')),
+            ),
+            h(
+              'div',
+              { className: 'nw-phone-copy' },
+              h('div', { className: 'nw-phone-title' }, NW.t('用微信「扫一扫」，在手机上打开')),
+              h(
+                'ol',
+                { className: 'nw-phone-steps' },
+                h('li', null, NW.t('手机和电脑连同一个 Wi‑Fi。')),
+                h(
+                  'li',
+                  null,
+                  NW.t('手机打开微信「扫一扫」，对准左边的二维码；也可以用手机浏览器直接打开下面的地址。'),
+                ),
+                h(
+                  'li',
+                  null,
+                  NW.t('打开后会自动配对并同步。想在桌面上一键进入，就在手机浏览器菜单里把它「添加到主屏幕」。'),
+                ),
+              ),
+              h('div', { className: 'nw-phone-url' }, String(offer.webUrl || '')),
+              h(
+                'div',
+                { className: 'nw-phone-actions' },
+                NW.ui.btn({
+                  kind: 'primary',
+                  onClick: () => copyMobileUrl(offer.webUrl),
+                  children: mobile.copiedUrl === offer.webUrl ? NW.t('已复制地址') : NW.t('复制手机地址'),
+                }),
+                NW.ui.btn({
+                  kind: 'default',
+                  onClick: startMobilePairing,
+                  disabled: !!mobile.busy,
+                  children: NW.t('换一个二维码'),
+                }),
+                NW.ui.btn({
+                  kind: 'ghost',
+                  onClick: cancelMobilePairing,
+                  disabled: !!mobile.busy,
+                  children: NW.t('取消'),
+                }),
+              ),
+              h(
+                'div',
+                { className: 'nw-phone-meta' },
+                (offer.expiresAt
+                  ? NW.t('有效期至 ') + fmtWhen(offer.expiresAt) + NW.t('，扫码后立即失效。')
+                  : NW.t('二维码扫码后即失效。')) +
+                  NW.t('只能在同一 Wi‑Fi 下使用，别把这个地址发给别人。') +
+                  (mobile.busy ? ' ' + mobile.busy : NW.t('等待手机扫码…')),
+              ),
+              otherUrls.length
+                ? h(
+                    'div',
+                    { className: 'nw-phone-alts' },
+                    h('span', null, NW.t('主地址打不开？电脑还有这些局域网地址，复制到手机浏览器试试：')),
+                    otherUrls.map((u, idx) => h('code', { key: 'alt-' + String(idx) }, u)),
+                  )
+                : null,
+            ),
+          ),
+        );
+      } else {
+        children.push(
+          h(
+            'div',
+            { className: 'nw-phone-actions', style: { padding: '6px 0 4px' } },
+            NW.ui.btn({
+              kind: 'primary',
+              onClick: startMobilePairing,
+              disabled: !!mobile.busy,
+              children: mobile.busy || NW.t('生成手机配对码'),
+            }),
+          ),
+        );
+        children.push(
+          h(
+            'div',
+            { className: 'nw-phone-meta' },
+            NW.t(
+              '点一下生成二维码，再用微信扫一扫。只要电脑开着 DSH 和精神空间、手机连同一个 Wi‑Fi，就能随时在手机浏览器里写和自动同步；以后更新插件只需要更新电脑端。',
+            ),
+          ),
+        );
+      }
+
+      if (peers.length) {
+        children.push(
+          h(
+            'div',
+            { className: 'nw-phone-peers' },
+            h('div', { className: 'nw-phone-peers-title' }, NW.t('已连接的手机（') + peers.length + NW.t('）')),
+            peers.map((peer) =>
+              h(
+                'div',
+                { className: 'nw-phone-peer', key: String(peer.id || '') },
+                h(
+                  'div',
+                  null,
+                  h('div', { className: 'nw-phone-peer-name' }, String(peer.name || NW.t('手机浏览器'))),
+                  h(
+                    'div',
+                    { className: 'nw-phone-meta' },
+                    peer.lastSyncAt ? NW.t('上次同步 ') + fmtWhen(peer.lastSyncAt) : NW.t('尚未同步'),
+                  ),
+                ),
+                NW.ui.btn({
+                  kind: 'ghost',
+                  onClick: () => removeMobilePeer(peer),
+                  children: NW.t('移除'),
+                }),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return h.apply(null, ['div', { className: 'nw-phone' }].concat(children));
+    })();
 
     return modal(
       NW.t('设置'),
@@ -3466,7 +3842,9 @@
           ),
           { ref: submitSectionRef },
         ),
-        // ---------------------------------------------------- 7 快捷键 ----
+        // ---------------------------------------------------- 7 手机同步 ----
+        section('手机同步', mobilePanel),
+        // ---------------------------------------------------- 8 快捷键 ----
         section(
           '快捷键',
           h(

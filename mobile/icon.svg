@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="精神空间">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#357668"/>
+      <stop offset="1" stop-color="#224d45"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbf6ea"/>
+      <stop offset="1" stop-color="#eadfc9"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <circle cx="64" cy="30" r="5" fill="#e2b96b"/>
+  <path d="M28 45c13-6 24-5 36 4 12-9 23-10 36-4v47c-13-6-24-5-36 3-12-8-23-9-36-3z" fill="url(#paper)"/>
+  <path d="M64 49v46" stroke="#2c5b51" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M37 58c7-2 13-1 18 2M37 68c7-2 13-1 18 2M37 78c7-2 13-1 18 2M91 58c-7-2-13-1-18 2M91 68c-7-2-13-1-18 2M91 78c-7-2-13-1-18 2" stroke="#b8a988" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M69 34c6-5 12-6 18-4-1 7-5 12-12 13-3 0-6-3-6-9z" fill="#e2b96b"/>
+</svg>

@@ -1783,6 +1783,24 @@
     return api('pair.info', {}, { timeoutMs: 30000 });
   }
 
+  // 手机版：设置里的「手机」页用这组入口生成一次性配对二维码、查询是否已被扫走，
+  // 并管理已配对的手机。pair.start 同时会确保局域网监听已启动并返回 webUrl/webSvg。
+  function pairStart() {
+    return api('pair.start', {}, { timeoutMs: 45000 });
+  }
+
+  function pairStatus() {
+    return api('pair.status', {}, { timeoutMs: 20000 });
+  }
+
+  function pairCancel() {
+    return api('pair.cancel', {}, { timeoutMs: 15000 });
+  }
+
+  function pairRemove(id) {
+    return api('pair.remove', { id: String(id || '') }, { timeoutMs: 20000 });
+  }
+
   NW.apiUrl = apiUrl;
   NW.api = api;
 
@@ -1868,6 +1886,10 @@
     },
     pair: {
       info: pairInfo,
+      start: pairStart,
+      status: pairStatus,
+      cancel: pairCancel,
+      remove: pairRemove,
     },
   };
 
