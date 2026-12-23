@@ -17,6 +17,10 @@
   var SIG_DOMAIN = 'nw-lansync-request-v2';
   var STORAGE_KEY = 'nw-mobile-v1';
   var THEME_KEY = 'nw-mobile-theme';
+  var FONT_KEY = 'nw-mobile-editor-font-size';
+  var FONT_MIN = 15;
+  var FONT_MAX = 30;
+  var FONT_DEFAULT = 19;
   var MAX_OPS_PER_REQUEST = 30;
 
   // -------------------------------------------------------------------------
@@ -45,6 +49,11 @@
     var s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
     if (!s) return '还没有正文';
     return s.length > 42 ? s.slice(0, 42) + '…' : s;
+  }
+
+  function bookGlyph(title) {
+    var s = String(title == null ? '' : title).replace(/\s+/g, '');
+    return s ? s.charAt(0) : '书';
   }
 
   function formatClock(ts) {
@@ -283,7 +292,6 @@
   }
 
   var ICON = {
-    back: iconSvg('<path d="M15 5l-7 7 7 7"/>'),
     plus: iconSvg('<path d="M12 5v14M5 12h14"/>', 16),
     sync: iconSvg('<path d="M20 11a8 8 0 0 0-14.5-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.6L20 16"/><path d="M20 20v-4h-4"/>', 16),
     menu: iconSvg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
@@ -319,7 +327,7 @@
     var root = document.documentElement;
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#14110d' : '#f4eee1');
+    if (meta) meta.setAttribute('content', dark ? '#151412' : '#faf9f5');
     var btns = document.querySelectorAll('[data-action="toggle-theme"]');
     var label = dark ? '切换到白天模式' : '切换到夜间模式';
     for (var i = 0; i < btns.length; i += 1) {
@@ -343,33 +351,202 @@
   }
 
   // -------------------------------------------------------------------------
+  // manuscript font size (R282): remembered on this phone, 15–30 px
+  // -------------------------------------------------------------------------
+
+  function defaultEditorFontSize() {
+    try {
+      // Keep the old narrow-phone reading density until the writer picks a size.
+      return window.matchMedia && window.matchMedia('(max-width: 380px)').matches ? 18 : FONT_DEFAULT;
+    } catch (e) { return FONT_DEFAULT; }
+  }
+
+  function clampEditorFontSize(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return defaultEditorFontSize();
+    n = Math.round(n);
+    if (n < FONT_MIN) return FONT_MIN;
+    if (n > FONT_MAX) return FONT_MAX;
+    return n;
+  }
+
+  function storedEditorFontSize() {
+    try {
+      var raw = window.localStorage.getItem(FONT_KEY);
+      if (raw === null || raw === '') return 0;
+      var n = Math.round(Number(raw));
+      return isFinite(n) && n >= FONT_MIN && n <= FONT_MAX ? n : 0;
+    } catch (e) { return 0; }
+  }
+
+  function currentEditorFontSize() {
+    return storedEditorFontSize() || defaultEditorFontSize();
+  }
+
+  function applyEditorFontSize(value) {
+    var px = value == null ? currentEditorFontSize() : clampEditorFontSize(value);
+    var root = document.documentElement;
+    root.style.setProperty('--editor-font-size', px + 'px');
+    root.setAttribute('data-editor-font-size', String(px));
+    var label = document.getElementById('editorFontValue');
+    if (label) {
+      var def = defaultEditorFontSize();
+      label.textContent = String(px);
+      label.setAttribute('aria-label', '当前正文字号 ' + px + ' 像素，点按恢复默认 ' + def + ' 像素');
+      label.setAttribute('title', '当前正文字号 ' + px + 'px · 点按恢复默认 ' + def + 'px');
+    }
+    var dec = document.querySelector('[data-action="font-dec"]');
+    var inc = document.querySelector('[data-action="font-inc"]');
+    if (dec) dec.disabled = px <= FONT_MIN;
+    if (inc) inc.disabled = px >= FONT_MAX;
+    return px;
+  }
+
+  function setEditorFontSize(value) {
+    var px = clampEditorFontSize(value);
+    try { window.localStorage.setItem(FONT_KEY, String(px)); } catch (e) { /* private mode: still applies to this page */ }
+    return applyEditorFontSize(px);
+  }
+
+  function adjustEditorFontSize(delta) {
+    var before = currentEditorFontSize();
+    var next = setEditorFontSize(before + delta);
+    if (next !== before) showToast('正文字号 ' + next + 'px', 1200);
+    return next;
+  }
+
+  function resetEditorFontSize() {
+    var px = setEditorFontSize(defaultEditorFontSize());
+    showToast('已恢复默认字号 ' + px + 'px', 1400);
+    return px;
+  }
+
+  function fontSizeControlHtml() {
+    var size = currentEditorFontSize();
+    var def = defaultEditorFontSize();
+    return '<div class="font-ctl" role="group" aria-label="正文字号">' +
+      '<button type="button" class="font-step" data-action="font-dec" aria-label="缩小正文字号" title="缩小字号"' + (size <= FONT_MIN ? ' disabled' : '') + '>A−</button>' +
+      '<button type="button" class="font-size-val" id="editorFontValue" data-action="font-reset" aria-live="polite" aria-label="当前正文字号 ' + size + ' 像素，点按恢复默认 ' + def + ' 像素" title="当前 ' + size + 'px · 点按恢复默认 ' + def + 'px">' + size + '</button>' +
+      '<button type="button" class="font-step" data-action="font-inc" aria-label="放大正文字号" title="放大字号"' + (size >= FONT_MAX ? ' disabled' : '') + '>A+</button>' +
+      '</div>';
+  }
+
+  function initEditorFontSize() {
+    applyEditorFontSize();
+    try {
+      if (window.matchMedia) {
+        var mq = window.matchMedia('(max-width: 380px)');
+        var onChange = function () { if (!storedEditorFontSize()) applyEditorFontSize(defaultEditorFontSize()); };
+        if (mq.addEventListener) mq.addEventListener('change', onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // -------------------------------------------------------------------------
   // punctuation shortcut row docked above the soft keyboard
   // -------------------------------------------------------------------------
 
   var PUNCT_KEYS = [
+    { key: '\u3000\u3000', label: 'Tab', name: '两个全角空格缩进', tab: true },
     { key: '，', label: '，', name: '逗号' },
     { key: '。', label: '。', name: '句号' },
     { key: '、', label: '、', name: '顿号' },
     { key: '？', label: '？', name: '问号' },
     { key: '！', label: '！', name: '感叹号' },
     { open: '“', close: '”', label: '“”', name: '双引号' },
-    { key: '……', label: '……', name: '省略号' },
-    { key: '——', label: '——', name: '破折号' },
     { key: '：', label: '：', name: '冒号' },
-    { key: '；', label: '；', name: '分号' },
-    { open: '（', close: '）', label: '（）', name: '圆括号' },
-    { open: '《', close: '》', label: '《》', name: '书名号' },
     { open: '‘', close: '’', label: '‘’', name: '单引号' }
   ];
 
+  // R287：每个章节各留一份轻量撤销栈（只存输入前的快照，最多 80 步 / 60 万字符）。
+  // 原生的 beforeinput 捕捉键入、删除、粘贴与输入法落字；点按标点/Tab 时由
+  // insertPunctuation 在改字前手动留快照。没有任何网络调用，离线也可用。
+  var UNDO_MAX_STEPS = 80;
+  var UNDO_MAX_CHARS = 600000;
+  var undoHistory = Object.create(null);
+  var undoBase = Object.create(null);
+  var composingEditor = false;
+  var lastPunctPointer = { btn: null, at: 0 };
+
+  function undoStackFor(chapterId) {
+    var key = String(chapterId == null ? '' : chapterId);
+    if (!undoHistory[key]) undoHistory[key] = [];
+    return undoHistory[key];
+  }
+
+  function trimUndoStack(stack) {
+    while (stack.length > UNDO_MAX_STEPS) stack.shift();
+    var total = 0;
+    for (var i = 0; i < stack.length; i += 1) total += stack[i].value.length;
+    while (stack.length > 1 && total > UNDO_MAX_CHARS) total -= stack.shift().value.length;
+  }
+
+  function updateUndoUi() {
+    var btn = document.getElementById('punctUndo');
+    if (!btn) return;
+    var available = !!(state.chapterId && state.view === 'editor' && undoStackFor(state.chapterId).length);
+    btn.disabled = !available;
+    btn.setAttribute('aria-disabled', available ? 'false' : 'true');
+  }
+
+  function resetUndoHistory(chapterId) {
+    if (chapterId == null) {
+      Object.keys(undoHistory).forEach(function (key) { delete undoHistory[key]; });
+      Object.keys(undoBase).forEach(function (key) { delete undoBase[key]; });
+    } else {
+      delete undoHistory[String(chapterId)];
+      delete undoBase[String(chapterId)];
+    }
+    updateUndoUi();
+  }
+
+  function captureUndoSnapshot(area, chapterId, force) {
+    if (!area || chapterId == null || chapterId === '') return false;
+    var id = String(chapterId);
+    var stack = undoStackFor(id);
+    var value = String(area.value == null ? '' : area.value);
+    var top = stack[stack.length - 1];
+    // 连续输入法更新或移动光标会带出相同的值：相同值不重复压栈。
+    if (!force && top && top.value === value) return false;
+    var start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
+    var end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
+    if (start > end) { var swap = start; start = end; end = swap; }
+    start = Math.max(0, Math.min(value.length, start));
+    end = Math.max(start, Math.min(value.length, end));
+    stack.push({ value: value, start: start, end: end });
+    trimUndoStack(stack);
+    updateUndoUi();
+    return true;
+  }
+
+  function undoTyping() {
+    var chapterId = state.chapterId;
+    if (!chapterId) return false;
+    var area = document.getElementById('editorArea');
+    if (!area) return false;
+    var stack = undoStackFor(chapterId);
+    if (!stack.length) { updateUndoUi(); return false; }
+    var snapshot = stack.pop();
+    var value = String(snapshot.value == null ? '' : snapshot.value);
+    area.value = value;
+    var start = Math.max(0, Math.min(value.length, snapshot.start));
+    var end = Math.max(start, Math.min(value.length, snapshot.end));
+    try { area.setSelectionRange(start, end); } catch (e) { /* ignore */ }
+    onContentInput(area);
+    updateUndoUi();
+    return true;
+  }
+
   function renderPunctBar() {
-    var html = '<div class="punct-bar" id="punctBar" role="toolbar" aria-label="常用标点">';
+    var html = '<div class="punct-bar" id="punctBar" role="toolbar" aria-label="常用标点与缩进">';
     for (var i = 0; i < PUNCT_KEYS.length; i += 1) {
       var k = PUNCT_KEYS[i];
       var open = k.open || k.key || '';
       var close = k.close || '';
-      html += '<button type="button" class="punct-key" tabindex="-1" aria-label="插入' + esc(k.name) + '" data-punct="' + esc(k.label) + '" data-open="' + esc(open) + '"' + (close ? ' data-close="' + esc(close) + '"' : '') + '>' + esc(k.label) + '</button>';
+      html += '<button type="button" class="punct-key' + (k.tab ? ' punct-tab' : '') + '" tabindex="-1" aria-label="插入' + esc(k.name) + '" data-punct="' + esc(k.label) + '" data-open="' + esc(open) + '"' + (close ? ' data-close="' + esc(close) + '"' : '') + '>' + esc(k.label) + '</button>';
     }
+    html += '<button type="button" class="punct-key punct-undo" id="punctUndo" data-undo="1" tabindex="-1" aria-label="撤销上一步输入" disabled aria-disabled="true">撤销</button>';
     html += '</div>';
     return html;
   }
@@ -400,6 +577,8 @@
       caret = start + insert.length;
     }
     var next = value.slice(0, start) + insert + value.slice(end);
+    // 点按标点/Tab 前先记下原文、原选区，撤销才能回到这一次点按之前。
+    captureUndoSnapshot(area, state.chapterId, false);
     if (document.activeElement !== area) {
       try { area.focus({ preventScroll: true }); } catch (e) { try { area.focus(); } catch (e2) { /* ignore */ } }
     }
@@ -413,6 +592,12 @@
     onContentInput(area);
   }
 
+  function activatePunctButton(btn) {
+    if (!btn || btn.disabled) return;
+    if (btn.getAttribute('data-undo') === '1') { undoTyping(); return; }
+    insertPunctuation(btn);
+  }
+
   // -------------------------------------------------------------------------
   // visual viewport: keep the full-height editor and punctuation row sitting
   // directly above the soft keyboard on both iOS (overlay keyboard) and
@@ -420,6 +605,48 @@
   // -------------------------------------------------------------------------
 
   var viewportFrame = 0;
+  var keyboardBaseH = 0;
+  var keyboardOpen = false;
+  var KEYBOARD_MIN_PX = 120;
+
+  function virtualKeyboardHeight() {
+    try {
+      var vk = window.navigator && window.navigator.virtualKeyboard;
+      if (vk && vk.boundingRect) return Math.max(0, Number(vk.boundingRect.height) || 0);
+    } catch (e) { /* ignore */ }
+    return 0;
+  }
+
+  function editorAreaFocused() {
+    var active = document.activeElement;
+    return !!(active && active.id === 'editorArea');
+  }
+
+  // R276: a soft keyboard can close without blurring the textarea (Android back
+  // key and some iOS dismiss buttons), so focus alone is not enough to keep the
+  // punctuation row. Detect the keyboard from viewport geometry: iOS shrinks
+  // visualViewport while innerHeight stays tall; Android's resizes-content also
+  // shrinks innerHeight, so compare against the last closed-keyboard height.
+  // Only a transition from "keyboard seen" to "keyboard gone" hides the row, so
+  // desktop focus / hardware keyboards (no viewport change) keep it visible.
+  function syncKeyboardState(h, layoutInset) {
+    var vk = virtualKeyboardHeight();
+    if (!keyboardBaseH) keyboardBaseH = h;
+    var drop = keyboardBaseH - h;
+    var shown = drop >= KEYBOARD_MIN_PX || layoutInset >= KEYBOARD_MIN_PX || vk >= KEYBOARD_MIN_PX;
+    if (!editorAreaFocused()) {
+      keyboardOpen = false;
+      if (!shown && h > keyboardBaseH) keyboardBaseH = h;
+      return;
+    }
+    if (shown) {
+      keyboardOpen = true;
+      setTyping(true);
+    } else if (keyboardOpen) {
+      keyboardOpen = false;
+      setTyping(false);
+    }
+  }
 
   function syncViewportVars() {
     var root = document.documentElement;
@@ -437,6 +664,7 @@
     root.style.setProperty('--app-h', Math.round(h) + 'px');
     root.style.setProperty('--app-top', Math.round(top) + 'px');
     root.style.setProperty('--kb-inset', Math.round(kb) + 'px');
+    syncKeyboardState(h, kb);
   }
 
   function queueViewportSync() {
@@ -454,13 +682,24 @@
   function initViewport() {
     syncViewportVars();
     window.addEventListener('resize', queueViewportSync);
-    window.addEventListener('orientationchange', queueViewportSync);
+    window.addEventListener('orientationchange', function () {
+      queueViewportSync();
+      setTimeout(function () {
+        if (!keyboardOpen) keyboardBaseH = 0;
+        syncViewportVars();
+      }, 350);
+    });
     if (window.visualViewport) {
       try {
         window.visualViewport.addEventListener('resize', queueViewportSync);
         window.visualViewport.addEventListener('scroll', queueViewportSync);
       } catch (e) { /* ignore */ }
     }
+    try {
+      if (window.navigator && window.navigator.virtualKeyboard && window.navigator.virtualKeyboard.addEventListener) {
+        window.navigator.virtualKeyboard.addEventListener('geometrychange', queueViewportSync);
+      }
+    } catch (e) { /* ignore */ }
     document.addEventListener('focusin', function (ev) {
       if (ev.target && ev.target.id === 'editorArea') {
         setTyping(true);
@@ -468,9 +707,15 @@
       }
     });
     document.addEventListener('focusout', function (ev) {
-      if (ev.target && ev.target.id === 'editorArea') setTyping(false);
+      if (ev.target && ev.target.id === 'editorArea') {
+        keyboardOpen = false;
+        setTyping(false);
+      }
     });
-    window.addEventListener('blur', function () { setTyping(false); });
+    window.addEventListener('blur', function () {
+      keyboardOpen = false;
+      setTyping(false);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -499,6 +744,7 @@
     sheetOpen: false,
     modal: null,
     storageWarned: false,
+    exporting: false,
     booted: false
   };
 
@@ -507,6 +753,173 @@
   var toastTimer = null;
   var tickTimer = null;
   var syncInFlight = null;
+  var forceResync = false;
+
+  // -------------------------------------------------------------------------
+  // R283：应用内导航历史（让安卓系统返回键/WebView.goBack 逐级返回）
+  //
+  // 历史栈形如 [书架0] → [书1] → [章节2] → [浮层3]。视图由 pushState 进入；
+  // 浮层单独占一层，关闭浮层时 history.back() 只撤掉浮层。根层保持 depth 0，
+  // 此时 WebView.canGoBack() 为 false，原生壳才会退出应用。
+  // -------------------------------------------------------------------------
+  var historyDropPending = false;
+  var historyDropTimer = null;
+
+  function historyMarked(st) {
+    return !!(st && typeof st === 'object' && st.__nwm === 1 && typeof st.depth === 'number' && isFinite(st.depth));
+  }
+
+  function baseHistoryEntry() {
+    return { __nwm: 1, layer: 'view', depth: 0, view: 'shelf', bookId: null, chapterId: null };
+  }
+
+  function historyEntry(layer, depth) {
+    return {
+      __nwm: 1,
+      layer: layer,
+      depth: depth,
+      view: state.view,
+      bookId: state.bookId || null,
+      chapterId: state.chapterId || null,
+      kind: layer === 'overlay' ? (state.modal ? 'modal' : 'sheet') : ''
+    };
+  }
+
+  function currentHistoryDepth() {
+    var st = window.history.state;
+    return historyMarked(st) ? st.depth : 0;
+  }
+
+  function clearHistoryDropTimer() {
+    if (historyDropTimer) { clearTimeout(historyDropTimer); historyDropTimer = null; }
+  }
+
+  function normalizedViewFromHistory(st) {
+    var view = st && st.view;
+    var bookId = st && st.bookId ? String(st.bookId) : null;
+    var chapterId = st && st.chapterId ? String(st.chapterId) : null;
+    if (view === 'editor' && findChapter(bookId, chapterId)) return { view: 'editor', bookId: bookId, chapterId: chapterId };
+    if ((view === 'editor' || view === 'book') && findBook(bookId)) return { view: 'book', bookId: bookId, chapterId: null };
+    return { view: 'shelf', bookId: null, chapterId: null };
+  }
+
+  // 打开新视图：push 一层；若当前正停在浮层记录上（如「新建书」弹窗确认后直接
+  // 进入新书），用 replaceState 把浮层记录升级成视图记录，避免残留两层浮层。
+  function pushOrReplaceViewHistory() {
+    if (!state.session) return;
+    var st = window.history.state;
+    var marked = historyMarked(st);
+    var depth = marked ? st.depth : 0;
+    try {
+      if (marked && st.layer === 'overlay') window.history.replaceState(historyEntry('view', depth), '');
+      else window.history.pushState(historyEntry('view', depth + 1), '');
+    } catch (e) { /* 极旧 WebView 不支持 pushState 时仍保留原 SPA 行为 */ }
+  }
+
+  function replaceCurrentViewHistory() {
+    if (!state.session) return;
+    try { window.history.replaceState(historyEntry('view', currentHistoryDepth()), ''); } catch (e) { /* ignore */ }
+  }
+
+  // 回到书架/解除配对时，把历史收拢到根层；根层 depth 0，再按返回才退出应用。
+  function collapseHistoryToRoot() {
+    var st = window.history.state;
+    if (!historyMarked(st) || st.depth <= 0) return;
+    clearHistoryDropTimer();
+    historyDropPending = true;
+    try {
+      window.history.go(-st.depth);
+    } catch (e) {
+      historyDropPending = false;
+      return;
+    }
+    historyDropTimer = setTimeout(function () {
+      historyDropPending = false;
+      historyDropTimer = null;
+    }, 1200);
+  }
+
+  // 让浏览器历史与当前浮层状态保持一致：
+  // - 浮层打开且当前记录不是浮层 → push 一层；从浮层切到另一浮层 → replace 同层
+  // - 浮层关闭而当前仍停在浮层记录 → history.back() 撤掉这层（用 pending 防止重复后退）
+  function syncOverlayHistory() {
+    if (!state.booted) return;
+    var st = window.history.state;
+    var marked = historyMarked(st);
+    var overlayEntry = marked && st.layer === 'overlay';
+    var open = !!(state.modal || (state.sheetOpen && state.session));
+    if (open) {
+      var depth = marked ? st.depth + (overlayEntry ? 0 : 1) : 1;
+      var entry = historyEntry('overlay', depth);
+      try {
+        if (overlayEntry) window.history.replaceState(entry, '');
+        else window.history.pushState(entry, '');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+    if (overlayEntry && !historyDropPending) {
+      historyDropPending = true;
+      try {
+        window.history.back();
+      } catch (e) {
+        historyDropPending = false;
+        return;
+      }
+      clearHistoryDropTimer();
+      historyDropTimer = setTimeout(function () {
+        historyDropPending = false;
+        historyDropTimer = null;
+      }, 1200);
+    }
+  }
+
+  // 渲染时如果发现当前 view 对应的书/章已被同步删除，修正历史记录本身，
+  // 避免下一次返回又落回失效的视图。
+  function repairCurrentViewHistory() {
+    var st = window.history.state;
+    if (!state.session || !historyMarked(st) || st.layer !== 'view') return;
+    if (st.view !== state.view || (st.bookId || null) !== (state.bookId || null) || (st.chapterId || null) !== (state.chapterId || null)) {
+      try { window.history.replaceState(historyEntry('view', st.depth), ''); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function applyHistoryView(st) {
+    if (!state.session || !historyMarked(st)) return false;
+    var target = normalizedViewFromHistory(st);
+    // 失效的书/章记录（被删/被同步覆盖）顺手修正成兜底视图。
+    if (st.layer === 'view' && (st.view !== target.view || (st.bookId || null) !== target.bookId || (st.chapterId || null) !== target.chapterId)) {
+      try { window.history.replaceState(historyEntry('view', st.depth), ''); } catch (e) { /* ignore */ }
+    }
+    var currentBook = state.bookId || null;
+    var currentChapter = state.chapterId || null;
+    if (state.view === target.view && currentBook === target.bookId && currentChapter === target.chapterId) return false;
+    var wasEditor = state.view === 'editor';
+    state.view = target.view;
+    state.bookId = target.bookId;
+    state.chapterId = target.chapterId;
+    state.sheetOpen = false;
+    state.modal = null;
+    render();
+    window.scrollTo(0, 0);
+    persistNow();
+    if (wasEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
+    return true;
+  }
+
+  function onHistoryPop(ev) {
+    historyDropPending = false;
+    clearHistoryDropTimer();
+    // 系统返回键从浮层记录退回下层的视图记录：先关浮层，正文编辑状态原样保留。
+    if (state.sheetOpen || state.modal) {
+      state.sheetOpen = false;
+      state.modal = null;
+      renderOverlays();
+    }
+    var st = ev && ev.state !== undefined ? ev.state : window.history.state;
+    if (!state.session) return;
+    // 若浏览器“前进”回到旧的浮层记录，只恢复它下面的视图，不重新弹窗。
+    if (historyMarked(st)) applyHistoryView(st);
+  }
 
   // -------------------------------------------------------------------------
   // library helpers
@@ -662,6 +1075,7 @@
   function renderOverlays() {
     var root = document.getElementById('modalRoot');
     if (!root) return;
+    syncOverlayHistory();
     var html = '';
     if (state.sheetOpen && state.session) html += renderSheetHTML();
     if (state.modal) html += renderModalHTML();
@@ -680,24 +1094,62 @@
     var s = state.session;
     var status = computeStatus();
     var pending = pendingCount();
+    var offline = !!window.__NW_OFFLINE__;
+    var canEditAddr = offline && typeof window.__NW_OFFLINE__.setApiBase === 'function';
+    var currentBase = offline ? String(window.__NW_OFFLINE__.apiBase || '') : '';
+    var savedApis = [];
+    if (offline && typeof window.__NW_OFFLINE__.getApiBases === 'function') {
+      savedApis = window.__NW_OFFLINE__.getApiBases();
+    } else if (currentBase) {
+      savedApis = [currentBase];
+    }
+    var addrItems = savedApis.map(function (base) {
+      var isActive = base === currentBase;
+      var label = String(base).replace(/^https?:\/\//, '');
+      return '<div class="addr-item' + (isActive ? ' is-active' : '') + '">' +
+        '<button type="button" class="addr-pick" data-action="offline-use-addr" data-addr="' + esc(base) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">' +
+          '<span class="addr-dot" aria-hidden="true"></span>' +
+          '<span class="addr-text">' + esc(label) + '</span>' +
+          (isActive ? '<span class="addr-badge">当前</span>' : '') +
+        '</button>' +
+        (savedApis.length > 1
+          ? '<button type="button" class="addr-del" data-action="offline-remove-addr" data-addr="' + esc(base) + '" aria-label="删除地址 ' + esc(label) + '">×</button>'
+          : '') +
+      '</div>';
+    }).join('');
+    var addrForm = canEditAddr
+      ? '<form class="offline-addr" id="offlineAddrForm" autocomplete="off" novalidate>' +
+          '<label class="field-label" for="offlineAddrInput">常用电脑地址（自动切换）</label>' +
+          '<div class="addr-list" id="offlineAddrList" role="group" aria-label="已保存的同步地址">' + addrItems + '</div>' +
+          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="添加地址，例如 192.168.1.20:41288">' +
+          '<p class="sheet-addr-hint">地址会记在这台手机里；当前地址连不上时，会自动尝试列表中的其他地址并切换到能用的那个。只填 IP 也可以，默认 http 和 41288 端口。</p>' +
+          '<button type="submit" class="btn btn-ghost btn-block">添加地址并连接</button>' +
+        '</form>'
+      : '';
+    var downloadBtn = offline ? '' : '<button class="btn btn-ghost btn-block" data-action="offline-download">' + (state.exporting ? '正在准备离线版…' : '下载离线版（无网也能写）') + '</button>';
+    var sheetNote = offline
+      ? '离线版：没有 Wi-Fi 时也能打开写作，改动先存在本机；回到常用 Wi-Fi 并打开电脑端后会自动补同步。在列表里点一个地址即可切换；当前地址连不上时，也会自动换到其他可用地址。两边同时改了同一章时，两份都会保留。'
+      : '同一 Wi-Fi 下自动同步；下载离线版后，断网也能打开写作，回到 Wi-Fi 并打开电脑端会自动补同步。离线文件含本机配对凭据，请勿转发。两边同时改同一章时，两份都会保留。';
     return '' +
       '<div class="sheet-overlay" data-overlay="sheet">' +
         '<div class="sheet" role="dialog" aria-modal="true" aria-label="连接与同步">' +
           '<div class="sheet-grip"></div>' +
           '<h2 class="sheet-title">连接与同步</h2>' +
-          '<p class="sheet-sub">精神空间 · 手机版</p>' +
+          '<p class="sheet-sub">精神空间 · ' + (offline ? '离线版' : '手机版') + '</p>' +
           '<div class="conn-card">' +
             '<div class="conn-line"><span class="k">电脑</span><span class="v">' + esc(s.hostName || '我的电脑') + '</span></div>' +
             '<div class="conn-line"><span class="k">状态</span><span class="v ' + (status.cls === 'ok' ? 'good' : '') + '">' + esc(status.text) + '</span></div>' +
             '<div class="conn-line"><span class="k">上次同步</span><span class="v">' + esc(formatRelative(state.lastSyncAt)) + '</span></div>' +
             '<div class="conn-line"><span class="k">待同步</span><span class="v">' + (pending ? pending + ' 项改动' : '没有') + '</span></div>' +
           '</div>' +
+          addrForm +
           '<div class="sheet-actions">' +
             '<button class="btn btn-primary btn-block" data-action="sheet-sync">' + ICON.sync + '立即同步</button>' +
+            downloadBtn +
             '<button class="btn btn-ghost btn-block" data-action="sheet-repair">重新配对 / 换一台电脑</button>' +
             '<button class="btn btn-danger btn-block" data-action="sheet-unpair">断开此手机</button>' +
           '</div>' +
-          '<p class="sheet-note">手机和电脑需要在同一个 Wi-Fi 下，且电脑上的 DSH 与精神空间保持打开。改动会先留存在手机浏览器里，连上电脑后自动同步；两边同时改了同一章时，两份都会保留。</p>' +
+          '<p class="sheet-note">' + sheetNote + '</p>' +
         '</div>' +
       '</div>';
   }
@@ -773,6 +1225,7 @@
     if (state.syncError) {
       if (state.authLost) return { cls: 'warn', text: '需重新配对' };
       if (state.blockSync) return { cls: 'warn', text: '同步受阻' };
+      if (window.__NW_OFFLINE__) return { cls: 'warn', text: '离线中' };
       return { cls: 'warn', text: '未连接电脑' };
     }
     if (hasPendingChanges()) return { cls: 'dirty', text: '待同步' };
@@ -888,14 +1341,19 @@
       var st = bookStats(books[i]);
       totalChapters += st.chapters; totalWords += st.words;
     }
-    var html = '<section class="view">';
+    // R287 · 素笺；R290 按参考图收紧留白与色调：纸色 #faf9f5、墨色 #1b1a18、
+    // 朱砂 #b4432e。书架只留一枚圆形细线加号，去掉小圆点、序号与按钮文字。
+    var html = '<section class="view shelf-view">';
     html += '' +
       '<div class="hero">' +
-        '<div>' +
-          '<h1 class="hero-title">我的书架</h1>' +
-          '<div class="hero-meta">' + books.length + ' 本书 · ' + totalChapters + ' 章 · ' + formatCount(totalWords) + ' 字</div>' +
+        '<div class="hero-copy">' +
+          '<div class="hero-kicker"><span>私人书房</span></div>' +
+          '<div class="hero-title-row">' +
+            '<h1 class="hero-title">书架</h1>' +
+            '<button class="btn btn-new-book shelf-add" data-action="new-book" aria-label="新建一本书" title="新建一本书">' + ICON.plus + '</button>' +
+          '</div>' +
+          '<div class="hero-meta"><span><b>' + books.length + '</b> 本书</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + totalChapters + '</b> 章</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + formatCount(totalWords) + '</b> 字</span></div>' +
         '</div>' +
-        '<button class="btn btn-primary btn-small hero-add" data-action="new-book">' + ICON.plus + '新建</button>' +
       '</div>';
     if (!books.length) {
       html += '' +
@@ -906,22 +1364,20 @@
           '<button class="btn btn-primary" data-action="new-book">' + ICON.plus + '写下第一本书</button>' +
         '</div>';
     } else {
-      html += '<div class="book-grid">';
+      html += '<div class="book-list">';
       for (var b = 0; b < books.length; b += 1) {
         var book = books[b];
         var stats = bookStats(book);
         var last = latestChapter(book);
         var excerpt = last ? excerptOf(last.content) : '翻开这本书，写下第一章。';
-        var spine = hashCode(book.id) % 5;
         html += '' +
-          '<article class="book-card spine-' + spine + '" data-action="open-book" data-book="' + esc(book.id) + '" role="button" tabindex="0">' +
-            '<div class="book-top"><h2 class="book-title">' + esc(book.title) + '</h2><span class="book-arrow">' + ICON.arrow + '</span></div>' +
-            '<div class="book-author">' + esc(book.author || '未署名') + '</div>' +
-            '<p class="book-excerpt">' + esc(excerpt) + '</p>' +
-            '<div class="book-foot">' +
-              '<span class="book-stats">' + stats.chapters + ' 章 <span class="sep">·</span> ' + formatCount(stats.words) + ' 字</span>' +
-              '<span class="book-stats">' + esc(formatUpdated(book.updatedAt)) + '</span>' +
+          '<article class="book-row" data-action="open-book" data-book="' + esc(book.id) + '" role="button" tabindex="0">' +
+            '<div class="book-main">' +
+              '<h2 class="book-title">' + esc(book.title) + '</h2>' +
+              '<div class="book-meta"><span>' + esc(book.author || '未署名') + '</span><span class="dot" aria-hidden="true">·</span><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span><span class="dot" aria-hidden="true">·</span><span>' + esc(formatUpdated(book.updatedAt)) + '</span></div>' +
+              '<p class="book-excerpt">' + esc(excerpt) + '</p>' +
             '</div>' +
+            '<span class="book-arrow" aria-hidden="true">' + ICON.arrow + '</span>' +
           '</article>';
       }
       html += '</div>';
@@ -932,28 +1388,27 @@
 
   function renderBookView(book) {
     var stats = bookStats(book);
-    var html = '<section class="view">';
+    var html = '<section class="view book-view">';
     html += '' +
-      '<div class="view-head">' +
-        '<button class="back-btn" data-action="go-shelf" aria-label="返回书架">' + ICON.back + '</button>' +
-      '</div>' +
-      '<div class="book-hero">' +
+      '<header class="book-hero">' +
+        '<div class="book-hero-kicker"><span>卷宗 · 私人书房</span></div>' +
         '<h1 class="book-hero-title">' + esc(book.title) + '</h1>' +
-        '<div class="book-hero-meta">' + esc(book.author || '未署名') + ' · ' + stats.chapters + ' 章 · ' + formatCount(stats.words) + ' 字' + (book.updatedAt ? ' · 更新于 ' + esc(formatUpdated(book.updatedAt)) : '') + '</div>' +
+        '<p class="book-hero-meta"><span>' + esc(book.author || '未署名') + '</span><span class="dot" aria-hidden="true">·</span><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
         '<div class="book-hero-actions">' +
           '<button class="btn btn-primary btn-small" data-action="new-chapter">' + ICON.plus + '新章节</button>' +
-          '<button class="btn btn-ghost btn-small" data-action="rename-book" data-book="' + esc(book.id) + '">修改书名</button>' +
+          '<button class="btn btn-text btn-small" data-action="rename-book" data-book="' + esc(book.id) + '">修改书名</button>' +
         '</div>' +
-      '</div>';
+      '</header>';
     if (!book.chapters.length) {
       html += '' +
-        '<div class="chapter-list"><div class="empty-state" style="border:none;background:transparent;box-shadow:none;">' +
+        '<div class="empty-state chapter-empty">' +
           '<div class="empty-mark">' + ICON.book + '</div>' +
           '<h3>还没有章节</h3>' +
           '<p>写下第一章吧。每一章都会单独保存，停笔后自动同步到电脑。</p>' +
           '<button class="btn btn-primary" data-action="new-chapter">' + ICON.plus + '写第一章</button>' +
-        '</div></div>';
+        '</div>';
     } else {
+      html += '<div class="chapter-head"><span class="chapter-head-title">章节目录</span><span class="chapter-head-count">共 ' + book.chapters.length + ' 章</span></div>';
       html += '<div class="chapter-list">';
       for (var i = 0; i < book.chapters.length; i += 1) {
         var ch = book.chapters[i];
@@ -996,9 +1451,9 @@
     var html = '<section class="view editor-view">';
     html += '' +
       '<div class="editor-head">' +
-        '<button type="button" class="back-btn" data-action="back-book" aria-label="返回章节列表">' + ICON.back + '</button>' +
         '<div class="editor-head-book">' + esc(book.title || '未命名小说') + ' · 第 ' + (index + 1) + ' 章</div>' +
         '<span class="editor-save-flag" id="editorSaveFlag"></span>' +
+        fontSizeControlHtml() +
         themeButtonHtml() +
       '</div>' +
       '<div class="editor-sheet">' +
@@ -1033,8 +1488,16 @@
     if (!area) return;
     var content = ctx.draft ? String(ctx.draft.content == null ? '' : ctx.draft.content) : String(ctx.chapter ? ctx.chapter.content : '');
     if (area.value !== content) area.value = content;
+    var undoId = String(state.chapterId || '');
+    // 只有正文仍是上次在本机编辑时的同一个值，才保留那份撤销栈；
+    // 刷新、换章时被电脑下发的不同正文覆盖，就清掉旧栈避免“撤销回旧稿”。
+    if (!undoId || undoBase[undoId] !== content) {
+      delete undoHistory[undoId];
+      if (undoId) undoBase[undoId] = content;
+    }
     if (title && ctx.chapter) title.value = ctx.chapter.title || '';
     updateEditorIndicators();
+    updateUndoUi();
   }
 
   function render() {
@@ -1046,8 +1509,9 @@
       app.innerHTML = renderPairView();
       return;
     }
-    if (state.view === 'editor' && !resolveEditorContext().chapter) state.view = 'shelf';
-    if (state.view === 'book' && !findBook(state.bookId)) state.view = 'shelf';
+    if (state.view === 'editor' && !resolveEditorContext().chapter) { state.view = 'shelf'; state.bookId = null; state.chapterId = null; }
+    if (state.view === 'book' && !findBook(state.bookId)) { state.view = 'shelf'; state.bookId = null; state.chapterId = null; }
+    repairCurrentViewHistory();
     var isEditor = state.view === 'editor';
     if (isEditor) document.documentElement.classList.add('is-editing');
     else document.documentElement.classList.remove('is-editing');
@@ -1068,6 +1532,7 @@
     var book = ctx.book, chapter = ctx.chapter;
     if (!book || !chapter) return;
     var text = String(area.value == null ? '' : area.value);
+    undoBase[String(chapterId)] = text;
     var draft = state.drafts[chapterId];
     if (!draft) {
       draft = {
@@ -1143,6 +1608,7 @@
     state.pendingOps.push({ opId: newOpId(), type: 'createBook', bookId: bookId, title: title, author: author || '' });
     state.view = 'book'; state.bookId = bookId; state.chapterId = null;
     state.modal = null;
+    pushOrReplaceViewHistory();
     renderOverlays(); render();
     window.scrollTo(0, 0);
     persistNow();
@@ -1161,6 +1627,7 @@
     book.updatedAt = now;
     state.pendingOps.push({ opId: newOpId(), type: 'createChapter', bookId: book.id, bookTitle: book.title, chapterId: chapterId, title: chapter.title, content: '' });
     state.view = 'editor'; state.chapterId = chapterId;
+    pushOrReplaceViewHistory();
     render();
     window.scrollTo(0, 0);
     persistNow();
@@ -1171,7 +1638,15 @@
   // signed API client
   // -------------------------------------------------------------------------
 
+  function apiUrl(path) {
+    // R277：离线版以 file:// 打开，同步引擎的请求统一指向下载时的电脑地址。
+    var offline = window.__NW_OFFLINE__;
+    if (offline && offline.apiBase) return offline.apiBase + path;
+    return path;
+  }
+
   function fetchWithTimeout(path, options, timeoutMs) {
+    var url = apiUrl(path);
     var controller = null;
     try { if (window.AbortController) controller = new window.AbortController(); } catch (e) { controller = null; }
     if (controller) {
@@ -1179,7 +1654,7 @@
     }
     var timer = null;
     if (controller) timer = setTimeout(function () { try { controller.abort(); } catch (e) { /* ignore */ } }, timeoutMs || 15000);
-    return fetch(path, options).then(function (res) {
+    return fetch(url, options).then(function (res) {
       if (timer) clearTimeout(timer);
       return res;
     }, function (error) {
@@ -1254,6 +1729,7 @@
   function humanError(error) {
     if (!error) return '连接不到电脑，请确认手机和电脑在同一个 Wi-Fi';
     if (error.name === 'AbortError' || (error.network && /timeout/.test(error.message || ''))) return '连接电脑超时，请检查 Wi-Fi 后重试';
+    if (error.network && window.__NW_OFFLINE__) return '当前离线；改动已保存在本机，回到同一 Wi-Fi 并打开电脑端后会自动同步';
     if (error.network) return '连接不到电脑，请确认手机和电脑连着同一个 Wi-Fi，并且电脑端精神空间已打开';
     if (error.status === 401) return '配对已失效，请在电脑上打开「设置 → 手机」重新生成配对码，再用手机重新扫码';
     return error.message || '同步失败，请稍后重试';
@@ -1328,7 +1804,13 @@
         state.pairing = false;
         state.pairError = '';
         state.view = 'shelf'; state.bookId = null; state.chapterId = null;
-        try { if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* ignore */ }
+        resetUndoHistory();
+        try {
+          // 清掉配对 token 的 hash，同时把历史重置成书架根层。
+          window.history.replaceState(baseHistoryEntry(), '', window.location.pathname + window.location.search);
+        } catch (e) {
+          try { if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e2) { /* ignore */ }
+        }
         persistNow();
         renderOverlays();
         render();
@@ -1488,6 +1970,8 @@
           var pos = area.selectionStart || 0;
           area.value = chapter.content;
           try { area.selectionStart = area.selectionEnd = Math.min(pos, area.value.length); } catch (e) { /* ignore */ }
+          resetUndoHistory(prevChapterId);
+          undoBase[String(prevChapterId)] = chapter.content;
         }
         var titleInput = document.getElementById('editorTitle');
         if (titleInput && document.activeElement !== titleInput && titleInput.value !== (chapter.title || '')) titleInput.value = chapter.title || '';
@@ -1518,43 +2002,77 @@
     }
     if (state.blockSync && reason !== 'manual') return Promise.resolve();
     if (state.syncing) { state.syncAgain = true; return Promise.resolve(); }
+    var hadError = !!state.syncError;
     state.syncing = true;
     state.syncAgain = false;
     state.syncError = '';
     updateTopStatus();
     var adoptedAny = false;
     var changedDuring = false;
+    var offlineBridge = window.__NW_OFFLINE__;
+    var canProbe = !!(offlineBridge && typeof offlineBridge.ensureReachableBase === 'function');
+    var hostId = state.session.hostId || '';
 
     var work = (async function () {
+      var networkAttempt = 0;
       try {
-        var guard = 0;
-        while (guard < 25) {
-          guard += 1;
-          var allOps = collectOutgoingOps();
-          if (!allOps.length) break;
-          var ops = allOps.slice(0, MAX_OPS_PER_REQUEST);
-          if (allOps.length > MAX_OPS_PER_REQUEST) state.syncAgain = true;
-          var resp = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: ops });
-          handleBatchResults(ops, resp.results || []);
-          if (resp.rev) state.session.rev = resp.rev;
-          if (resp.library) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
-          state.lastSyncAt = Date.now();
-          state.session.lastSyncAt = state.lastSyncAt;
-          state.authLost = false;
-          state.syncError = '';
-          persistNow();
-          updateTopStatus();
-          if (state.blockSync) break;
-        }
-        if (!state.blockSync) {
-          var pull = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: [] });
-          if (pull.rev) state.session.rev = pull.rev;
-          if (pull.library) { adoptedAny = true; adoptLibrary(pull.library); changedDuring = true; }
-          state.lastSyncAt = Date.now();
-          state.session.lastSyncAt = state.lastSyncAt;
-          state.authLost = false;
-          state.syncError = '';
-          persistNow();
+        while (true) {
+          networkAttempt += 1;
+          try {
+            // R280：启动、回到前台、网络恢复、手动同步（或上次失败后的重试）时，
+            // 先在记住的地址里探测电脑并自动切换；平时健康的 7 秒轮询不额外发 ping。
+            if (canProbe && (reason !== 'tick' || hadError || !state.lastSyncAt || !state.session.lastSyncAt)) {
+              var pickedBase = await offlineBridge.ensureReachableBase(hostId, {});
+              if (!pickedBase) {
+                var unreachable = networkError(new Error('offline'));
+                unreachable.skipSwitch = true;
+                throw unreachable;
+              }
+            }
+            var guard = 0;
+            while (guard < 25) {
+              guard += 1;
+              var allOps = collectOutgoingOps();
+              if (!allOps.length) break;
+              var ops = allOps.slice(0, MAX_OPS_PER_REQUEST);
+              if (allOps.length > MAX_OPS_PER_REQUEST) state.syncAgain = true;
+              var resp = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: ops });
+              handleBatchResults(ops, resp.results || []);
+              if (resp.rev) state.session.rev = resp.rev;
+              if (resp.library) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
+              state.lastSyncAt = Date.now();
+              state.session.lastSyncAt = state.lastSyncAt;
+              state.authLost = false;
+              state.syncError = '';
+              persistNow();
+              updateTopStatus();
+              if (state.blockSync) break;
+            }
+            if (!state.blockSync) {
+              var pull = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: [] });
+              if (pull.rev) state.session.rev = pull.rev;
+              if (pull.library) { adoptedAny = true; adoptLibrary(pull.library); changedDuring = true; }
+              state.lastSyncAt = Date.now();
+              state.session.lastSyncAt = state.lastSyncAt;
+              state.authLost = false;
+              state.syncError = '';
+              persistNow();
+            }
+            break;
+          } catch (error) {
+            // 当前地址在请求途中失效（例如 Wi-Fi 悄悄切走）：立刻探测其他已保存地址；
+            // 只有确实换到了另一个可用地址才重跑一次，否则如实报错，绝不重复提交同一批操作。
+            if (error && error.network && !error.skipSwitch && networkAttempt === 1 && canProbe) {
+              var beforeBase = offlineBridge.apiBase;
+              var nextBase = await offlineBridge.ensureReachableBase(hostId, { force: true });
+              if (nextBase && nextBase !== beforeBase) {
+                state.syncError = '';
+                state.authLost = false;
+                continue;
+              }
+            }
+            throw error;
+          }
         }
       } catch (error) {
         state.syncError = humanError(error);
@@ -1570,7 +2088,15 @@
         } else {
           updateTopStatus();
         }
-        if (!state.blockSync && !state.syncError && (state.syncAgain || hasPendingChanges())) {
+        if (forceResync) {
+          // R278: 改同步地址时如果正好有旧地址的请求在途，等它结束后立刻用新地址重试一次。
+          forceResync = false;
+          state.syncAgain = false;
+          state.syncError = '';
+          state.authLost = false;
+          state.blockSync = false;
+          requestSyncSoon(120);
+        } else if (!state.blockSync && !state.syncError && (state.syncAgain || hasPendingChanges())) {
           state.syncAgain = false;
           requestSyncSoon(350);
         } else if (changedDuring && !state.syncError) {
@@ -1587,6 +2113,117 @@
   // actions
   // -------------------------------------------------------------------------
 
+  // R277: single-file offline edition. The downloaded HTML embeds the current
+  // hand-written snapshot plus the app; once opened as file:// its localStorage
+  // owns all edits, and the sync engine talks to the LAN address baked in at
+  // export time. Returning to the LAN therefore resumes the normal sync path.
+  function offlineAssetText(path) {
+    return fetch(path, { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('asset ' + res.status);
+      return res.text();
+    });
+  }
+
+  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot) {
+    var root = document.documentElement.cloneNode(true);
+    root.querySelectorAll('script, link[rel="stylesheet"], link[rel="manifest"], link[rel="icon"]').forEach(function (n) { n.remove(); });
+    root.querySelectorAll('[data-nw-offline]').forEach(function (n) { n.remove(); });
+    root.removeAttribute('class');
+    var head = root.querySelector('head');
+    var style = document.createElement('style');
+    style.id = 'nwOfflineStyle';
+    style.setAttribute('data-nw-offline', '1');
+    head.appendChild(style);
+    var app = root.querySelector('#app');
+    if (app) {
+      app.innerHTML = '<div class="boot-screen"><div class="boot-mark">精</div><div class="boot-text">正在打开手稿…</div></div>';
+    }
+    var toast = root.querySelector('#toast');
+    if (toast) { toast.textContent = ''; toast.className = 'toast'; toast.removeAttribute('style'); }
+    var modal = root.querySelector('#modalRoot');
+    if (modal) modal.innerHTML = '';
+    var seed = {
+      v: 1,
+      exportedAt: snapshot.exportedAt,
+      assetsAt: snapshot.assetsAt,
+      apiBase: snapshot.apiBase,
+      hostName: snapshot.hostName || '',
+      css: appCss,
+      js: appJs,
+      state: snapshot.state
+    };
+    var seedEl = document.createElement('script');
+    seedEl.type = 'application/json';
+    seedEl.id = 'nwOfflineSeed';
+    seedEl.setAttribute('data-nw-offline', '1');
+    // Escape '<' so manuscript text can never terminate the JSON script block.
+    seedEl.textContent = JSON.stringify(seed).replace(/</g, '\\u003c');
+    var boot = document.createElement('script');
+    boot.setAttribute('data-nw-offline', '1');
+    boot.setAttribute('data-nw-offline-boot', '1');
+    boot.textContent = loaderJs;
+    var body = root.querySelector('body');
+    if (!body) body = root.appendChild(document.createElement('body'));
+    body.appendChild(seedEl);
+    body.appendChild(boot);
+    return '<!doctype html>\n' + root.outerHTML;
+  }
+
+  function downloadOfflineFile() {
+    if (state.exporting) return;
+    if (window.__NW_OFFLINE__) { showToast('你现在用的已经是离线版'); return; }
+    if (!state.session || !state.session.secret || !state.session.deviceId) { showToast('请先完成配对再下载离线版'); return; }
+    state.exporting = true;
+    state.sheetOpen = false;
+    renderOverlays();
+    var apiBase = window.location.origin.replace(/\/+$/, '');
+    Promise.all([
+      offlineAssetText('/m/app.js'),
+      offlineAssetText('/m/style.css'),
+      offlineAssetText('/m/offline-loader.js')
+    ]).then(function (parts) {
+      persistNow();
+      var snapshotState = JSON.parse(JSON.stringify(state));
+      snapshotState.exporting = false;
+      snapshotState.sheetOpen = false;
+      snapshotState.modal = null;
+      snapshotState.syncing = false;
+      snapshotState.syncError = '';
+      snapshotState.authLost = false;
+      snapshotState.blockSync = false;
+      if (snapshotState.view === 'editor' && !(snapshotState.bookId && findChapter(snapshotState.bookId, snapshotState.chapterId))) {
+        snapshotState.view = snapshotState.bookId && findBook(snapshotState.bookId) ? 'book' : 'shelf';
+      }
+      var now = Date.now();
+      var html = buildOfflineHtml(parts[0], parts[1], parts[2], {
+        exportedAt: now,
+        assetsAt: now,
+        apiBase: apiBase,
+        hostName: state.session.hostName || '',
+        state: snapshotState
+      });
+      var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = '精神空间离线版.html';
+      a.style.display = 'none';
+      (document.body || document.documentElement).appendChild(a);
+      a.click();
+      setTimeout(function () {
+        try { a.remove(); } catch (e) { /* ignore */ }
+        try { URL.revokeObjectURL(url); } catch (e2) { /* ignore */ }
+      }, 4000);
+      state.exporting = false;
+      renderOverlays();
+      showToast('离线版已生成，保存到手机后即可随时打开');
+    }).catch(function () {
+      state.exporting = false;
+      renderOverlays();
+      showToast('离线版导出失败，请确认连接着电脑后重试');
+    });
+  }
+
   function doUnpair() {
     state.modal = null;
     state.sheetOpen = false;
@@ -1598,12 +2235,14 @@
     state.view = 'shelf';
     state.bookId = null;
     state.chapterId = null;
+    resetUndoHistory();
     state.syncError = '';
     state.authLost = false;
     state.blockSync = false;
     state.lastSyncAt = 0;
     state.token = '';
     try { window.localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+    collapseHistoryToRoot();
     renderOverlays();
     render();
     showToast('已断开这台手机');
@@ -1611,17 +2250,25 @@
 
   function handleAction(action, el) {
     // Lazy declarations keep older WebViews happy about function hoisting.
+    if (action === 'font-dec') { adjustEditorFontSize(-1); return; }
+    if (action === 'font-inc') { adjustEditorFontSize(1); return; }
+    if (action === 'font-reset') { resetEditorFontSize(); return; }
     if (action === 'toggle-theme') { toggleTheme(); return; }
     if (action === 'sync') { syncNow('manual'); return; }
     if (action === 'go-shelf') {
+      var shelfFromEditor = state.view === 'editor';
       state.view = 'shelf'; state.bookId = null; state.chapterId = null;
       render(); window.scrollTo(0, 0);
+      collapseHistoryToRoot();
+      persistNow();
+      if (shelfFromEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
       return;
     }
     if (action === 'open-book') {
       var bid = el.getAttribute('data-book');
       if (!findBook(bid)) { showToast('这本书已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = bid; state.chapterId = null; state.view = 'book';
+      pushOrReplaceViewHistory();
       render(); window.scrollTo(0, 0);
       return;
     }
@@ -1630,13 +2277,33 @@
       var cc = el.getAttribute('data-chapter');
       if (!findChapter(cb, cc)) { showToast('这一章已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = cb; state.chapterId = cc; state.view = 'editor';
+      pushOrReplaceViewHistory();
       render(); window.scrollTo(0, 0);
       return;
     }
     if (action === 'back-book') {
+      var backFromEditor = state.view === 'editor';
       state.view = state.bookId && findBook(state.bookId) ? 'book' : 'shelf';
+      if (state.view === 'shelf') state.bookId = null;
       state.chapterId = null;
       render(); window.scrollTo(0, 0);
+      persistNow();
+      if (backFromEditor) {
+        if (state.view === 'shelf') {
+          collapseHistoryToRoot();
+        } else {
+          var backHist = window.history.state;
+          if (historyMarked(backHist) && backHist.layer === 'view' && backHist.depth > 0) {
+            try { window.history.back(); } catch (e) { replaceCurrentViewHistory(); }
+          } else {
+            // 没有可退的视图记录（极少数恢复异常的情况）：现场补一层根书架再放书视图。
+            try {
+              window.history.replaceState(baseHistoryEntry(), '');
+              window.history.pushState(historyEntry('view', 1), '');
+            } catch (e) { /* ignore */ }
+          }
+        }
+      }
       if (state.session && hasPendingChanges()) syncNow('leave-editor');
       return;
     }
@@ -1659,10 +2326,48 @@
       renderOverlays();
       return;
     }
+    if (action === 'offline-use-addr') {
+      var useOffline = window.__NW_OFFLINE__;
+      var useBase = el.getAttribute('data-addr') || '';
+      if (!useOffline || typeof useOffline.setApiBase !== 'function') return;
+      var selectedBase = useOffline.setApiBase(useBase);
+      if (!selectedBase) { showToast('这个地址格式不对', 2800); return; }
+      state.sheetOpen = false;
+      state.syncError = '';
+      state.authLost = false;
+      state.blockSync = false;
+      if (state.syncing) forceResync = true;
+      renderOverlays();
+      showToast('已切换到 ' + selectedBase.replace(/^https?:\/\//, '') + '，正在连接电脑…', 3000);
+      syncNow('manual');
+      return;
+    }
+    if (action === 'offline-remove-addr') {
+      var removeOffline = window.__NW_OFFLINE__;
+      if (!removeOffline || typeof removeOffline.removeApiBase !== 'function') return;
+      var removeBase = el.getAttribute('data-addr') || '';
+      var removed = removeOffline.removeApiBase(removeBase);
+      if (!removed || !removed.ok) {
+        showToast(removed && removed.reason === 'last' ? '至少要保留一个同步地址' : '这个地址已经不在列表里了', 2800);
+        renderOverlays();
+        return;
+      }
+      if (removed.switched) {
+        state.syncError = '';
+        state.authLost = false;
+        state.blockSync = false;
+        if (state.syncing) forceResync = true;
+      }
+      renderOverlays();
+      showToast(removed.switched ? '已删除地址，切换到 ' + String(removed.base).replace(/^https?:\/\//, '') : '已删除地址', 2800);
+      if (removed.switched) syncNow('manual');
+      return;
+    }
     if (action === 'sheet-sync') {
       state.sheetOpen = false; renderOverlays(); syncNow('manual');
       return;
     }
+    if (action === 'offline-download') { downloadOfflineFile(); return; }
     if (action === 'sheet-repair') {
       state.sheetOpen = false;
       state.modal = { type: 'repair' };
@@ -1683,9 +2388,27 @@
     }
   }
 
+  // R287：触屏上有时会在 click 到来前先发生一次 focusout，标点栏随之被
+  // setTyping(false) 隐藏，于是那一次 Tab/标点“不灵”。现在 pointerdown 就
+  // 立即执行并阻止按钮抢走正文焦点；随后的 click 仅作键盘/脚本点击的兜底。
+  document.addEventListener('pointerdown', function (ev) {
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    if (!target.closest('.punct-bar')) return;
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    ev.preventDefault();
+    var btn = target.closest('.punct-key');
+    if (!btn) { lastPunctPointer.btn = null; return; }
+    if (btn.disabled) { lastPunctPointer.btn = null; return; }
+    lastPunctPointer.btn = btn;
+    lastPunctPointer.at = Date.now();
+    activatePunctButton(btn);
+  }, { passive: false });
+
   document.addEventListener('mousedown', function (ev) {
     var target = ev.target;
-    if (target && target.closest && target.closest('.punct-key')) ev.preventDefault();
+    if (target && target.closest && target.closest('.punct-bar, .punct-key, .font-ctl')) ev.preventDefault();
   }, false);
 
   document.addEventListener('click', function (ev) {
@@ -1693,7 +2416,14 @@
     var punctEl = target && target.closest ? target.closest('.punct-key') : null;
     if (punctEl) {
       ev.preventDefault();
-      insertPunctuation(punctEl);
+      if (punctEl.disabled) return;
+      var now = Date.now();
+      if (ev.isTrusted && lastPunctPointer.btn === punctEl && now - lastPunctPointer.at < 1000) {
+        lastPunctPointer.btn = null; lastPunctPointer.at = 0;
+        return;
+      }
+      lastPunctPointer.btn = null; lastPunctPointer.at = 0;
+      activatePunctButton(punctEl);
       return;
     }
     var actionEl = target && target.closest ? target.closest('[data-action]') : null;
@@ -1714,6 +2444,31 @@
   document.addEventListener('submit', function (ev) {
     var form = ev.target;
     if (!form || !form.id) return;
+    if (form.id === 'offlineAddrForm') {
+      ev.preventDefault();
+      var addrInput = document.getElementById('offlineAddrInput');
+      var rawAddr = String(addrInput && addrInput.value ? addrInput.value : '').trim();
+      var offlineBridge = window.__NW_OFFLINE__;
+      var setter = offlineBridge && offlineBridge.setApiBase;
+      if (typeof setter !== 'function') return;
+      var knownBefore = typeof offlineBridge.getApiBases === 'function' ? offlineBridge.getApiBases() : [];
+      var nextBase = setter(rawAddr);
+      if (!nextBase) {
+        showToast('地址格式不对，例如 192.168.1.20:41288', 3200);
+        if (addrInput) { try { addrInput.focus(); addrInput.select(); } catch (e) { /* ignore */ } }
+        return;
+      }
+      var wasKnown = knownBefore.indexOf(nextBase) >= 0;
+      state.sheetOpen = false;
+      state.syncError = '';
+      state.authLost = false;
+      state.blockSync = false;
+      if (state.syncing) forceResync = true;
+      renderOverlays();
+      showToast((wasKnown ? '已切换到 ' : '已添加并切换到 ') + nextBase.replace(/^https?:\/\//, '') + '，正在连接电脑…', 3200);
+      syncNow('manual');
+      return;
+    }
     if (form.id === 'newBookForm') {
       ev.preventDefault();
       var titleInput = document.getElementById('newBookTitle');
@@ -1759,6 +2514,25 @@
     else if (t.id === 'editorTitle') onTitleInput(t);
   });
 
+  // R287：原生键入、退格、粘贴、剪切以及输入法落字前的快照。
+  document.addEventListener('beforeinput', function (ev) {
+    var t = ev.target;
+    if (!t || t.id !== 'editorArea') return;
+    if (composingEditor) return;
+    if (ev.inputType === 'insertCompositionText' || ev.inputType === 'deleteCompositionText') return;
+    if (ev.inputType === 'historyUndo' || ev.inputType === 'historyRedo') return;
+    captureUndoSnapshot(t, state.chapterId, false);
+  });
+  document.addEventListener('compositionstart', function (ev) {
+    if (!ev.target || ev.target.id !== 'editorArea') return;
+    composingEditor = true;
+    captureUndoSnapshot(ev.target, state.chapterId, false);
+  });
+  document.addEventListener('compositionend', function (ev) {
+    if (!ev.target || ev.target.id !== 'editorArea') return;
+    composingEditor = false;
+  });
+
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (state.modal) { state.modal = null; renderOverlays(); }
@@ -1776,6 +2550,19 @@
   window.addEventListener('online', function () { if (state.session) syncNow('online'); });
   window.addEventListener('focus', function () { if (state.session) syncNow('focus'); });
 
+  // R280：离线版同步引擎在已保存地址之间自动切换后，给用户一个简短提示。
+  // 不在此时重绘设置面板，避免冲掉用户正在输入的新地址。
+  window.addEventListener('nw-api-base-change', function (ev) {
+    var detail = (ev && ev.detail) || {};
+    if (!detail.auto || !detail.base) return;
+    updateTopStatus();
+    var shownBase = String(detail.base).replace(/^https?:\/\//, '');
+    showToast((detail.reason === 'discover' ? '已自动找到电脑并切换到 ' : '已自动切换到 ') + shownBase, 3200);
+  });
+  window.addEventListener('nw-offline-assets-updated', function () {
+    showToast('已获取新版界面，下次打开生效', 3600);
+  });
+
   document.addEventListener('visibilitychange', function () {
     if (!state.session) return;
     if (document.visibilityState === 'hidden') {
@@ -1790,6 +2577,7 @@
     persistNow();
     if (state.session && hasPendingChanges()) syncNow('pagehide');
   });
+  window.addEventListener('popstate', onHistoryPop);
 
   // -------------------------------------------------------------------------
   // boot
@@ -1799,6 +2587,7 @@
     if (state.booted) return;
     state.booted = true;
     var saved = loadLocal();
+    var historyDepthToKeep = 0;
     if (saved) {
       state.session = saved.session;
       state.library = normalizeLibrary(saved.library);
@@ -1806,10 +2595,50 @@
       state.pendingOps = Array.isArray(saved.pendingOps) ? saved.pendingOps : [];
       state.conflicts = Array.isArray(saved.conflicts) ? saved.conflicts : [];
       state.lastSyncAt = saved.lastSyncAt || saved.session.lastSyncAt || 0;
-      state.view = 'shelf';
+      state.view = 'shelf'; state.bookId = null; state.chapterId = null;
     }
     var token = tokenFromHash();
+    var previousHistory = window.history.state;
+    var dropRestoredOverlay = false;
+    if (saved && state.session && !token && historyMarked(previousHistory)) {
+      // 刷新/安卓 WebView 进程被系统回收后恢复页面：沿用当前历史记录恢复所在视图，
+      // 让系统返回键仍从当前位置逐级后退；若书/章已不存在则 normalized 会兜底。
+      var restoredView = normalizedViewFromHistory(previousHistory);
+      state.view = restoredView.view;
+      state.bookId = restoredView.bookId;
+      state.chapterId = restoredView.chapterId;
+      if (previousHistory.layer === 'overlay' && previousHistory.depth > 0) {
+        // 刷新时正停在浮层记录上：浮层不恢复，退回它下面那层视图记录（不要复制一层）。
+        historyDepthToKeep = previousHistory.depth - 1;
+        dropRestoredOverlay = true;
+      } else {
+        historyDepthToKeep = previousHistory.depth > 0 ? previousHistory.depth : 0;
+      }
+    }
+    if (!dropRestoredOverlay) {
+      try {
+        window.history.replaceState(historyEntry('view', historyDepthToKeep), '');
+      } catch (e) { /* ignore */ }
+      if (!saved || !state.session) {
+        // 未配对时始终从根记录开始，避免旧历史残留影响之后配对完成后的返回层级。
+        try { window.history.replaceState(baseHistoryEntry(), ''); } catch (e2) { /* ignore */ }
+      }
+    }
     render();
+    if (dropRestoredOverlay) {
+      historyDropPending = true;
+      try {
+        window.history.back();
+      } catch (e3) {
+        historyDropPending = false;
+        try { window.history.replaceState(historyEntry('view', historyDepthToKeep), ''); } catch (e4) { /* ignore */ }
+      }
+      clearHistoryDropTimer();
+      historyDropTimer = setTimeout(function () {
+        historyDropPending = false;
+        historyDropTimer = null;
+      }, 1200);
+    }
     if (token) {
       // A fresh QR scan always wins over a cached session (the writer is
       // deliberately pairing this phone again).
@@ -1838,6 +2667,7 @@
   }
 
   initTheme();
+  initEditorFontSize();
   initViewport();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
@@ -1846,7 +2676,18 @@
   window.__NWM__ = {
     state: state,
     syncNow: syncNow,
+    downloadOfflineFile: downloadOfflineFile,
+    buildOfflineHtml: buildOfflineHtml,
+    apiUrl: apiUrl,
     toggleTheme: toggleTheme,
+    currentEditorFontSize: currentEditorFontSize,
+    setEditorFontSize: setEditorFontSize,
+    adjustEditorFontSize: adjustEditorFontSize,
+    resetEditorFontSize: resetEditorFontSize,
+    undoDepth: function (chapterId) { return undoStackFor(chapterId || state.chapterId).length; },
+    undoTyping: undoTyping,
+    captureUndoSnapshot: captureUndoSnapshot,
+    resetUndoHistory: resetUndoHistory,
     syncViewportVars: syncViewportVars,
     hashText: hashText,
     b64urlEncode: b64urlEncode,

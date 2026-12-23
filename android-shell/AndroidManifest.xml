@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  精神空间 · 安卓 WebView 壳（R279）
+
+  这个壳只做一件事：把一个完全自包含的手机网页（离线版 HTML）装进原生 WebView。
+  网页里已经带有配对信息和打开那一刻的书稿快照，断网也能继续写；回到和电脑相同
+  的 Wi-Fi、且电脑端精神空间正在运行时，网页自己的同步引擎会按原有协议自动同步。
+
+  只在本地加载 file:///android_asset/offline.html，允许它访问局域网明文 HTTP，
+  不需要相机、存储、定位或后台服务权限。应用私有的 localStorage 保存离线改动。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.novelwriter.app"
+  android:versionCode="7"
+  android:versionName="2.2.1">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:hardwareAccelerated="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

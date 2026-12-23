@@ -10,6 +10,10 @@ desktop.ini
 # APK signing side-output (regenerated on every build-apk run)
 dist/*.idsig
 
+# Personal offline export: embeds the local pairing credentials and a snapshot of
+# the writer's own library, so it is generated per device and never committed.
+dist/*.html
+
 # Scratch workspace of scripts/verify-host.mjs (a crashed run can leave it)
 scripts/.tmp/
 
