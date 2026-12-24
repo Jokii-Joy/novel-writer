@@ -88,13 +88,34 @@ ok(styleText.includes('--paper: #faf9f5') && styleText.includes('--accent: #b443
 ok(appJs.includes('function undoTyping()') && appJs.includes('function captureUndoSnapshot(') && appJs.includes('id="punctUndo"') && appJs.includes('data-undo="1"') && appJs.includes("document.addEventListener('beforeinput'") && appJs.includes("document.addEventListener('compositionstart'"), 'R287 punctuation bar adds an undo key backed by per-chapter snapshots captured before native input, IME composition and punctuation taps');
 ok(appJs.includes('function trimUndoStack(') && appJs.includes('UNDO_MAX_STEPS = 80') && appJs.includes('UNDO_MAX_CHARS = 600000') && appJs.includes('resetUndoHistory(prevChapterId)') && appJs.includes('resetUndoHistory()'), 'R287 undo history is bounded, resets when synced text replaces the editor and clears on unpair/re-pair');
 ok(appJs.includes("document.addEventListener('pointerdown'") && appJs.includes('activatePunctButton(btn)') && appJs.includes('ev.isTrusted && lastPunctPointer.btn === punctEl') && appJs.includes('.punct-bar, .punct-key, .font-ctl'), 'R287 punctuation and Tab act immediately on pointerdown with trusted-click dedupe so a blur cannot swallow a tap');
-ok(styleText.includes('.punct-key.punct-undo') && styleText.includes('.punct-key.punct-undo:disabled') && styleText.includes('.punct-key.punct-tab:active') && styleText.includes('scroll-padding-bottom: 44px') && styleText.includes('padding: 33px 0 44px') && styleText.includes('position: relative; z-index: 5;'), 'R287/R290 punctuation row is a separate opaque flex row and the manuscript keeps bottom workspace so the bar no longer overlaps text');
+ok(styleText.includes('.punct-key.punct-undo') && styleText.includes('.punct-key.punct-undo:disabled') && styleText.includes('.punct-key.punct-tab:active') && styleText.includes('scroll-padding-bottom: 36px') && styleText.includes('padding: 22px 0 36px') && styleText.includes('position: relative; z-index: 5;'), 'R287/R291 punctuation row is a separate opaque flex row and the manuscript keeps bottom workspace so the bar no longer overlaps text');
 ok(styleText.includes('padding: calc(13px + env(safe-area-inset-top)) 18px 13px 24px') && styleText.includes('padding: 38px 24px calc(56px + env(safe-area-inset-bottom))') && styleText.includes('.topbar {') && styleText.includes('border-bottom: none;') && styleText.includes('border-radius: 10px'), 'R290 topbar breathes without a rule, shelf padding and rounded 10px punctuation keys follow the reference');
-ok(styleText.includes('--editor-ink: #3d3a35') && styleText.includes('padding: 40px 24px 0; overflow: hidden;') && styleText.includes('font-size: 30px; font-weight: 600;') && styleText.includes('line-height: 42px; height: 42px;') && styleText.includes('line-height: 2.05') && styleText.includes('--editor-bg: #faf9f5'), 'R290 editor sheet has 30px display title, 2.05 manuscript leading and ink/paper tones matched to the reference');
-ok(styleText.includes('width: 92px; height: 30px; padding: 0 3px; border: 1px solid var(--line); border-radius: 10px;') && styleText.includes('.font-step { width: 28px;') && styleText.includes('.editor-head .theme-btn { margin-right: 0; margin-left: 3px;') && styleText.includes('.editor-save-flag {') && styleText.includes('gap: 6px;') && styleText.includes('font-size: 11px; line-height: 1;') && styleText.includes('.font-ctl { width: 84px; height: 28px; }') && styleText.includes('padding: 14px 18px calc(30px + env(safe-area-inset-bottom, 0px))') && styleText.includes('gap: 7.5px') && styleText.includes('background: var(--key-bg)') && styleText.includes('height: 38px') && styleText.includes('.punct-key.punct-undo {') && styleText.includes('border-color: var(--accent); background: transparent;'), 'R290 editor header uses the reference 92px rounded font stepper (84px on narrow screens) with save flag/theme spacing and punctuation bar uses raised paper keys with wide Tab/undo and outlined vermilion undo');
-ok(styleText.includes('.brand-name { font-family: var(--serif); font-size: 15.5px;') && styleText.includes('.hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 0 0 30px; }') && styleText.includes('gap: 6.5px; margin-top: 12px;') && styleText.includes('padding: 31px 0 25px; border-bottom: 1px solid var(--line);') && styleText.includes('.book-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6.5px; margin-top: 7.5px;') && styleText.includes('margin: 13px 0 0;') && styleText.includes('padding: 40px 24px 0; overflow: hidden;') && styleText.includes('letter-spacing: 0.04em; line-height: 42px; height: 42px;') && styleText.includes('padding: 33px 0 44px;'), 'R290 shelf vertical rhythm and editor sheet spacing are calibrated against the user reference screenshots');
+ok(styleText.includes('--editor-ink: #3d3a35') && styleText.includes('padding: 0 24px; overflow: hidden;') && styleText.includes('font-size: 30px; font-weight: 600;') && styleText.includes('line-height: 40px; height: 40px;') && styleText.includes('line-height: 2.05') && styleText.includes('--editor-bg: #faf9f5'), 'R291 editor sheet is body-only with the display title moved up; 2.05 manuscript leading and ink/paper tones stay matched to the reference');
+ok(styleText.includes('width: 92px; height: 30px; padding: 0 3px; border: 1px solid var(--line); border-radius: 10px;') && styleText.includes('.font-step { width: 28px;') && styleText.includes('.editor-head .theme-btn { margin-right: 0; margin-left: 3px;') && styleText.includes('.editor-save-flag {') && styleText.includes('gap: 6px;') && styleText.includes('font-size: 11px; line-height: 1;') && styleText.includes('.font-ctl { width: 84px; height: 28px; }') && styleText.includes('padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px))') && styleText.includes('gap: 7.5px') && styleText.includes('background: var(--key-bg)') && styleText.includes('height: 34px') && styleText.includes('.punct-key.punct-undo {') && styleText.includes('border-color: var(--accent); background: transparent;'), 'R290/R291 editor toolbar keeps the reference 92px rounded font stepper (84px on narrow screens) while the punctuation bar is compressed to 34px keys with tighter top/bottom padding');
+ok(styleText.includes('.brand-name { font-family: var(--serif); font-size: 15.5px;') && styleText.includes('.hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 0 0 30px; }') && styleText.includes('gap: 6.5px; margin-top: 12px;') && styleText.includes('padding: 31px 0 25px; border-bottom: 1px solid var(--line);') && styleText.includes('.book-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6.5px; margin-top: 7.5px;') && styleText.includes('margin: 13px 0 0;'), 'R290 shelf vertical rhythm is calibrated against the user reference screenshots');
+const editorToplineStart = editorViewBlock.indexOf('<div class="editor-topline">');
+const editorHeadStartR291 = editorViewBlock.indexOf('<div class="editor-head">');
+const editorSheetStart = editorViewBlock.indexOf('<div class="editor-sheet">');
+const editorToplineBlock = editorToplineStart >= 0 && editorHeadStartR291 > editorToplineStart ? editorViewBlock.slice(editorToplineStart, editorHeadStartR291) : '';
+const editorSheetBlock = editorSheetStart >= 0 ? editorViewBlock.slice(editorSheetStart) : '';
+ok(editorToplineStart >= 0 && editorToplineStart < editorHeadStartR291 && editorHeadStartR291 < editorSheetStart && editorToplineBlock.includes('id="editorTitle"') && editorToplineBlock.includes('id="editorWordCount"') && !editorSheetBlock.includes('id="editorTitle"') && !editorSheetBlock.includes('id="editorWordCount"') && editorSheetBlock.includes('id="editorArea"'), 'R291 chapter title and word count sit together in the topmost editor row, above the toolbar; the sheet contains only the manuscript');
+ok(styleText.includes('.editor-topline {') && styleText.includes('padding: calc(13px + env(safe-area-inset-top)) 24px 7px;') && styleText.includes('padding: 8px 18px 9px 24px;') && styleText.includes('padding: 0 0 6px; margin: 0; letter-spacing: 0.02em; white-space: nowrap;') && styleText.includes('padding: 22px 0 36px; scroll-padding-bottom: 36px;') && styleText.includes('padding: calc(12px + env(safe-area-inset-top)) 20px 6px;') && styleText.includes('padding: 7px 14px 8px 20px;') && styleText.includes('padding: 0 20px;') && styleText.includes('padding: 17px 0 30px; scroll-padding-bottom: 30px;') && styleText.includes('padding: 7px 12px calc(10px + env(safe-area-inset-bottom, 0px));'), 'R291 top title row and compact toolbar/body padding free vertical space on 390 and narrow screens; typing punctuation bar is only 8/12px padded');
 const mainActivity = fs.readFileSync(path.join(root, 'android-shell', 'src', 'com', 'novelwriter', 'app', 'MainActivity.java'), 'utf8');
 ok(mainActivity.includes('webView != null && webView.canGoBack()') && mainActivity.includes('webView.goBack();') && mainActivity.includes('else super.onBackPressed();'), 'R283 Android shell routes system back through WebView history before exiting');
+ok(mainActivity.includes('addJavascriptInterface(new ExportBridge(), "NWAndroid")') && mainActivity.includes('@JavascriptInterface') && mainActivity.includes('public String saveExport(String rawName, String rawMime, String base64Data)') && mainActivity.includes('MediaStore.Downloads') && mainActivity.includes('Environment.DIRECTORY_DOWNLOADS') && mainActivity.includes('new File(getFilesDir(), "downloads")') && mainActivity.includes('return !"file".equalsIgnoreCase(scheme);') && mainActivity.includes('successJson(savedName, "下载", uri.toString())') && mainActivity.includes('successJson(target.getName(), "应用目录", Uri.fromFile(target).toString())'), 'R292 Android shell only allows local file pages and exposes a native export bridge saving to Downloads with an app-directory fallback');
+ok(appJs.includes('function exportSnapshot(') && appJs.includes('function buildTxtText(') && appJs.includes('function buildDocxBytes(') && appJs.includes('function buildBookExportData(') && appJs.includes('function saveExportedFile(') && appJs.includes('window.NWAndroid') && appJs.includes("modal.type === 'exportBook'") && appJs.includes('data-action="export-format"') && appJs.includes("format === 'docx'") && appJs.includes("format === 'txt'"), 'R292 mobile app exports whole books offline as UTF-8 TXT or DOCX and saves through NWAndroid or a browser download');
+ok(appJs.includes('function docxEscape(') && appJs.includes('function docxRuns(') && appJs.includes('function docxBodyParagraph(') && appJs.includes('<w:br w:type="page"/>') && appJs.includes('<w:tab/>') && appJs.includes('w:firstLine="560"') && appJs.includes('word/document.xml') && appJs.includes('[Content_Types].xml') && appJs.includes('crc32Of(') && appJs.includes('zipStore('), 'R292 DOCX is built fully client-side with OOXML parts, escaped runs, tab runs, first-line indents and page breaks');
+ok(styleText.includes('.export-options {') && styleText.includes('.export-option {') && styleText.includes('.export-option-name {') && styleText.includes('.export-option-note {'), 'R292 export format picker is styled in the modal');
+// R294: only deliberate desktop finals ("完稿") travel with the library.
+const clientBundle = fs.readFileSync(path.join(root, 'client', 'client.js'), 'utf8');
+const lansyncSource = fs.readFileSync(path.join(root, 'lib', 'lansync.js'), 'utf8');
+ok(lansyncSource.includes('function normalizeVersion(raw)') && lansyncSource.includes("if (!isObject(raw) || raw.kind !== 'final') return null;") && lansyncSource.includes("kind: 'final',") && !lansyncSource.includes('version.score') && lansyncSource.includes('if (Array.isArray(raw && raw.versions))') && lansyncSource.includes('function mergeLibraries(localRaw, remoteRaw)') && lansyncSource.includes('deletedVersionIds') && lansyncSource.includes("id.startsWith('mver_')") && lansyncSource.includes('const liveChapters = new Set();'), 'R295 host accepts only deliberate finals and merges desktop/mobile finals with tombstones and live-chapter pruning');
+ok(clientBundle.includes('const versions = [];') && clientBundle.includes('for (const row of snapshot.versions || [])') && clientBundle.includes("if (!row || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;") && clientBundle.includes("kind: 'final',") && clientBundle.includes('NW.crypto.isEncrypted(content)') && clientBundle.includes('NW.io.sync.push({ books, versions, deletedVersionIds })') && !clientBundle.includes('version.score = Number(row.score)'), 'R294/R295 desktop sync sends only deliberate finals (decrypting sealed bodies when unlocked) together with books and deletion tombstones');
+const desktopAppSource = fs.readFileSync(path.join(root, 'client', 'src', '90-app.js'), 'utf8');
+ok(desktopAppSource.includes("return novelPart + '|' + chapterPart + '|db' + dbTick;") && desktopAppSource.includes('[novels, chapters, dbTick]'), 'R293 DB notifications (saving/deleting/tagging a version) re-arm the desktop sync timer even when no chapter row changed');
+ok(appJs.includes('versions: []') && appJs.includes('Array.isArray(src.versions)') && appJs.includes("v.kind !== 'final'") && appJs.includes("kind: 'final',") && appJs.includes("v && v.kind === 'final' && ids[String(v.chapterId)]") && appJs.includes('function versionsForBook(book)') && appJs.includes('function versionTag(version)') && appJs.includes("return label || '完稿';"), 'R294 mobile cache and book list keep only kind:final finals (defending against stale cached autos) and show a compact label');
+ok(bookViewBlock.includes('data-action="open-versions"') && bookViewBlock.includes('>完稿</button>') && appJs.includes("modal.type === 'versions'") && appJs.includes('role="dialog" aria-modal="true" aria-labelledby="versionsTitle"') && appJs.includes('data-action="open-version"') && appJs.includes('data-action="versions-list"') && appJs.includes('versions-read-body') && appJs.includes('还没有完稿') && appJs.includes('在电脑上保存完稿后，会出现在这里。') && appJs.includes('>完稿</h2>') && appJs.includes('返回完稿列表') && appJs.includes('完稿正文') && appJs.includes('完稿列表') && appJs.includes('正在刷新完稿') && !appJs.includes('>历史版本</button>') && !appJs.includes('还没有历史版本') && !appJs.includes('· 完稿'), 'R294 book view button, modal heading, subcount, empty state and aria labels all say 完稿; no all-version or snapshot wording remains');
+ok(styleText.includes('.versions-card {') && styleText.includes('max-height: min(82dvh, 740px);') && styleText.includes('.versions-head {') && styleText.includes('.versions-item {') && styleText.includes('.version-tag {') && styleText.includes('.versions-empty-title {') && styleText.includes('.versions-read-body {') && styleText.includes('white-space: pre-wrap;') && styleText.includes('overflow-wrap: anywhere;') && styleText.includes('[data-theme="dark"]'), 'R294 finals sheet keeps the restrained paper dialog (list rows, tags, empty state, pre-wrapped reading area) compatible with dark theme');
 ok(styleText.includes('.offline-addr') && styleText.includes('.sheet-addr-hint'), 'R278 offline address form is styled in the connection sheet');
 ok(styleText.includes('.addr-list') && styleText.includes('.addr-item.is-active') && styleText.includes('.addr-del'), 'R280 saved address list and active address are styled');
 const styleTag = r.headers.get('etag');
@@ -265,6 +286,147 @@ let rr = await postJson(base + pathName, wrapper);
 ok(rr.res.status === 200 && rr.json.ok === true, 'fresh signed request accepted');
 rr = await postJson(base + pathName, wrapper);
 ok(rr.res.status === 401 && /replay|重放/.test(rr.json.message || ''), 'identical signed request is rejected as replay');
+
+// --- R294 only deliberate finals ("完稿") ride the mirror with the library
+const versionRows = [
+  { id: 'ver_r294_old', chapterId: c1, content: '更早的完稿', words: 5, createdAt: 1700000000000, kind: 'final', label: '第1稿', note: '第一稿完稿', score: 88.5, junk: 'drop me' },
+  { id: 'ver_r294_new', chapterId: c1, content: '最新完稿\n第二行', words: 8, createdAt: 1800000000000, kind: 'final' },
+  { id: 'ver_r294_auto', chapterId: c1, content: '自动快照不该上桌', words: 9, createdAt: 1850000000000, kind: 'auto', label: '自动快照' },
+  { id: 'ver_r294_plain', chapterId: c1, content: '没有 kind 的旧记录', words: 9, createdAt: 1860000000000, label: '旧快照' },
+  { id: 'ver_r294_old', chapterId: c1, content: 'duplicate id should be ignored', createdAt: 1900000000000, kind: 'final' },
+  { id: '', chapterId: c1, content: 'missing id', kind: 'final' },
+  { id: 'ver_r294_no_chapter', content: 'missing chapter', kind: 'final' },
+];
+let hp = await lansync.pushLibrary({
+  books: [{
+    id: 'mbook_r294_finals', title: '完稿样例', updatedAt: 1700000000000,
+    chapters: [{ id: c1, title: '第一章', content: '正文', order: 0, finalVersionId: '' }],
+  }],
+  versions: versionRows,
+});
+ok(hp.library.versions.length === 2 && hp.library.versions[0].id === 'ver_r294_new' && hp.library.versions[1].id === 'ver_r294_old', 'R294 host push keeps only deliberate finals, drops autos/plain rows and deduplicates/sorts them');
+ok(hp.library.versions[1].label === '第1稿' && hp.library.versions[1].note === '第一稿完稿' && !('score' in hp.library.versions[1]) && !('junk' in hp.library.versions[1]) && hp.library.versions.every((v) => v.kind === 'final'), 'R294 final label and note survive normalization while score, auto snapshots and unknown fields are dropped');
+res = await signed({ lastRev: '', ops: [] });
+ok(res.res.status === 200 && res.json.ok === true && Array.isArray(res.json.library.versions) && res.json.library.versions.length === 2 && res.json.library.versions[0].content === '最新完稿\n第二行' && res.json.library.versions.every((v) => v.kind === 'final'), 'R294 signed mobile pull receives only finals with readable content');
+hp = await lansync.pushLibrary({ books: [] });
+ok(hp.library.versions.length === 2 && hp.library.versions[0].id === 'ver_r294_new', 'R294 older desktop/mobile payloads without versions leave the mirror finals untouched');
+const keptHistory = await lansync.mutateLibrary((working) => ({ write: true, seen: working.versions.length }));
+ok(keptHistory.seen === 2 && keptHistory.library.versions.length === 2 && keptHistory.library.versions.every((v) => v.kind === 'final'), 'R294 mobile chapter mutations preserve finals');
+hp = await lansync.pushLibrary({ books: [], versions: [{ id: 'ver_r294_only_auto', chapterId: c1, content: 'only auto', kind: 'auto' }] });
+ok(Array.isArray(hp.library.versions) && hp.library.versions.length === 0, 'R294 a desktop push carrying only auto snapshots clears the final set instead of leaking snapshots');
+hp = await lansync.pushLibrary({ books: [], versions: [] });
+ok(Array.isArray(hp.library.versions) && hp.library.versions.length === 0, 'R294 an explicit empty final list clears the final set');
+
+// --- R295 mobile finalize / choose print copy / tombstones / desktop pull guard
+ok(lansyncSource.includes('const hasVersionData = Array.isArray(local.versions) || Array.isArray(remote.versions);') && lansyncSource.includes('if (!liveChapters.has(String(version.chapterId))) finals.delete(id);') && lansyncSource.includes('if (chapter.finalVersionId && !finals.has(String(chapter.finalVersionId))) delete chapter.finalVersionId;'), 'R295 mirror drops finals whose chapter was deleted and clears dangling print pins');
+const emptyPinBook = lansync.normalizeLibrary({ books: [{ id: 'b_pin', chapters: [{ id: 'c_pin', finalVersionId: '' }] }] }).books[0];
+const absentPinBook = lansync.normalizeLibrary({ books: [{ id: 'b_pin', chapters: [{ id: 'c_pin' }] }] }).books[0];
+ok(Object.prototype.hasOwnProperty.call(emptyPinBook.chapters[0], 'finalVersionId') && emptyPinBook.chapters[0].finalVersionId === '' && !Object.prototype.hasOwnProperty.call(absentPinBook.chapters[0], 'finalVersionId'), 'R295 explicit empty pin survives normalization so desktop can clear it; absent legacy pins stay unknown');
+ok(clientBundle.includes('deletedVersionIds') && clientBundle.includes('applyFinals') && clientBundle.includes('NW.db.clearVersionTombstones') && clientBundle.includes('finalVersionId: String(row.finalVersionId || \'\')') && clientBundle.includes('liveRemoteChapters'), 'R295 desktop bundle pushes pins and deletion tombstones, applies mobile finals, and guards against orphan finals');
+ok(appJs.includes('function saveCurrentAsFinal(') && appJs.includes('function changePrintCopy(') && appJs.includes('function rollbackPin(') && appJs.includes('function newFinalVersionId(') && appJs.includes("type: 'saveFinal'") && appJs.includes("type: 'setFinalVersion'") && appJs.includes('data-action="save-final"') && appJs.includes('data-action="pin-version"') && appJs.includes('function printCopyForChapter(') && appJs.includes('function isPrintCopy(') && appJs.includes('exportPrintCount'), 'R295 mobile has finalize, choose print copy, optimistic rollback and export pin awareness');
+ok(styleText.includes('.editor-final-btn {') && styleText.includes('.versions-pin-btn {') && styleText.includes('.versions-foot {') && styleText.includes('.version-tag.is-print {') && styleText.includes('当前付印稿') === false, 'R295 finalize and print-copy controls use the restrained paper styling');
+
+// --- R296 book detail action bar: one primary action + a quiet grouped toolbar
+const actionsStart = bookViewBlock.indexOf('<div class="book-hero-actions">');
+const actionsEnd = bookViewBlock.indexOf('</header>', actionsStart);
+const bookActionsBlock = actionsStart >= 0 && actionsEnd > actionsStart ? bookViewBlock.slice(actionsStart, actionsEnd) : '';
+const primaryIdx = bookActionsBlock.indexOf('data-action="new-chapter"');
+const toolsIdx = bookActionsBlock.indexOf('class="book-hero-tools"');
+const exportIdx = bookActionsBlock.indexOf('data-action="open-export"');
+const finalsIdx = bookActionsBlock.indexOf('data-action="open-versions"');
+const renameIdx = bookActionsBlock.indexOf('data-action="rename-book"');
+ok(bookActionsBlock.includes('book-new-btn') && primaryIdx >= 0 && primaryIdx < toolsIdx && toolsIdx < exportIdx && exportIdx < finalsIdx && finalsIdx < renameIdx && bookActionsBlock.includes('role="group" aria-label="本书工具"') && bookActionsBlock.includes('>导出整本</button>') && bookActionsBlock.includes('>完稿</button>') && bookActionsBlock.includes('>修改书名</button>') && !bookActionsBlock.includes('data-action="save-final"'), 'R296 book detail keeps the filled new-chapter button and groups export, finals and rename in a dedicated quiet toolbar');
+ok(styleText.includes('.book-hero-actions {\n  display: flex; align-items: center; justify-content: space-between; gap: 10px;\n}') && styleText.includes('.book-new-btn { flex: none; min-height: 40px; gap: 6px; padding: 0 13px; }') && styleText.includes('.book-hero-tools { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }') && styleText.includes('.book-tool {\n  min-height: 40px; padding: 0 7px; border-radius: 4px;') && styleText.includes('font-size: 12.5px; letter-spacing: 0.01em; white-space: nowrap;') && styleText.includes('.book-tool + .book-tool::before {') && styleText.includes('width: 1px; height: 11px;'), 'R296 book tools stay on one line at 320px with matching 40px height, compact type and hairline dividers instead of wrapping or crowding');
+
+// fresh revision after the direct mirror edits above
+res = await signed({ lastRev: '', ops: [] });
+rev = res.json.rev;
+const b2 = 'mbook_r295';
+const c2 = 'mchap_r295';
+const v2a = 'mver_r295_a';
+const v2b = 'mver_r295_b';
+res = await signed({ lastRev: rev, ops: [
+  { opId: 'r295_op1', type: 'createBook', bookId: b2, title: '付印稿之书', author: '作者' },
+  { opId: 'r295_op2', type: 'createChapter', bookId: b2, bookTitle: '付印稿之书', chapterId: c2, title: '第一章', content: '' },
+  { opId: 'r295_op3', type: 'saveChapter', bookId: b2, chapterId: c2, baseHash: sha(''), content: '正在写的初稿' },
+  { opId: 'r295_op4', type: 'saveFinal', bookId: b2, chapterId: c2, versionId: v2a, content: '定下来的\n第一稿', words: 9, setFinal: true },
+] });
+ok(res.json.results.every((x) => x.status === 'applied'), 'R295 mobile can create a final from the current draft');
+ok(res.json.results[3].pinned === true && res.json.results[3].finalVersionId === v2a && res.json.results[3].label === '第1稿', 'R295 first final is automatically the chapter print copy');
+book = res.json.library.books.find((b) => b.id === b2);
+ok(book.chapters[0].finalVersionId === v2a && book.chapters[0].content === '正在写的初稿', 'R295 pinning a final never overwrites the live chapter buffer');
+let finalA = res.json.library.versions.find((v) => v.id === v2a);
+ok(finalA && finalA.kind === 'final' && finalA.chapterId === c2 && finalA.content === '定下来的\n第一稿' && finalA.label === '第1稿', 'R295 final content and label are mirrored');
+rev = res.json.rev;
+res = await signed({ lastRev: rev, ops: [
+  { opId: 'r295_op4', type: 'saveFinal', bookId: b2, chapterId: c2, versionId: v2a, content: '定下来的\n第一稿', words: 9, setFinal: true },
+  { opId: 'r295_op5', type: 'saveFinal', bookId: b2, chapterId: c2, versionId: v2b, content: '第二稿正文', words: 5, setFinal: false },
+] });
+ok(res.json.results[0].status === 'same' && res.json.results[1].status === 'applied', 'R295 identical saveFinal retry is idempotent; a second final is accepted without changing the chosen print copy');
+book = res.json.library.books.find((b) => b.id === b2);
+ok(book.chapters[0].finalVersionId === v2a && res.json.results[1].pinned === false && res.json.results[1].label === '第2稿' && res.json.library.versions.filter((v) => v.chapterId === c2).length === 2, 'R295 subsequent finals do not steal the print pin; labels increment');
+rev = res.json.rev;
+res = await signed({ lastRev: rev, ops: [
+  { opId: 'r295_op6', type: 'setFinalVersion', bookId: b2, chapterId: c2, versionId: v2b },
+] });
+ok(res.json.results[0].status === 'applied' && res.json.results[0].pinned === true && res.json.results[0].finalVersionId === v2b && res.json.library.books.find((b) => b.id === b2).chapters[0].finalVersionId === v2b, 'R295 mobile can choose another final as the print copy');
+rev = res.json.rev;
+const beforePinBump = res.json.library.books.find((b) => b.id === b2).updatedAt;
+res = await signed({ lastRev: rev, ops: [
+  { opId: 'r295_op7', type: 'setFinalVersion', bookId: b2, chapterId: c2, versionId: 'mver_not_mine' },
+  { opId: 'r295_op8', type: 'saveFinal', bookId: b2, chapterId: c2, versionId: 'mver_bad', content: '   ', setFinal: true },
+  { opId: 'r295_op9', type: 'setFinalVersion', bookId: b2, chapterId: c2, versionId: v2a },
+] });
+ok(res.json.results[0].status === 'error' && res.json.results[0].code === 'version-missing', 'R295 pinning a non-existent final is rejected with a helpful code');
+ok(res.json.results[1].status === 'error' && res.json.results[1].code === 'empty-final', 'R295 blank final is rejected');
+ok(res.json.results[2].status === 'applied' && res.json.results[2].finalVersionId === v2a && res.json.library.books.find((b) => b.id === b2).updatedAt >= beforePinBump, 'R295 switching the print copy bumps the book so desktop pull notices');
+rev = res.json.rev;
+res = await signed({ lastRev: rev, ops: [
+  { opId: 'r295_op10', type: 'setFinalVersion', bookId: b2, chapterId: c2, versionId: '' },
+] });
+ok(res.json.results[0].status === 'applied' && res.json.results[0].pinned === false && res.json.results[0].finalVersionId === '', 'R295 mobile can clear the print copy pin');
+rev = res.json.rev;
+
+// desktop receives a plain push that omits the mobile finals: the mirror must keep
+// both mver_ finals until the desktop actually pulls and includes them next time.
+const keepBook = {
+  id: b2, title: '付印稿之书', updatedAt: Date.now() + 100000,
+  chapters: [{ id: c2, title: '第一章', content: '正在写的初稿', order: 0, finalVersionId: v2a }],
+};
+hp = await lansync.pushLibrary({ books: [keepBook], versions: [] });
+ok(hp.library.versions.filter((v) => v.chapterId === c2).length === 2 && hp.library.books.find((b) => b.id === b2).chapters[0].finalVersionId === v2a, 'R295 desktop whole-library push cannot wipe unpublished mobile finals or their pin');
+hp = await lansync.pushLibrary({ books: [Object.assign({}, keepBook, { updatedAt: keepBook.updatedAt - 100000 })], versions: [], deletedVersionIds: [v2a] });
+ok(!hp.library.versions.some((v) => v.id === v2a) && hp.library.versions.some((v) => v.id === v2b), 'R295 explicit version tombstone removes only the chosen final');
+hp = await lansync.pushLibrary({ books: [Object.assign({}, keepBook, { updatedAt: keepBook.updatedAt - 200000 })], versions: [{ id: v2a, chapterId: c2, kind: 'final', content: '过期副本', createdAt: 1 }] });
+ok(!hp.library.versions.some((v) => v.id === v2a) && hp.library.deletedVersionIds.includes(v2a), 'R295 mirror keeps tombstones so an older push cannot resurrect a deleted final');
+hp = await lansync.pushLibrary({
+  books: [Object.assign({}, keepBook, {
+    updatedAt: keepBook.updatedAt + 300000,
+    chapters: [{ id: c2, title: '第一章', content: '正在写的初稿', order: 0, finalVersionId: '' }],
+  })],
+  versions: [], deletedVersionIds: [],
+});
+ok(hp.library.books.find((b) => b.id === b2).chapters[0].finalVersionId === '', 'R295 an explicit empty pin survives the mirror so desktop can clear its old print copy');
+const anotherChapter = 'mchap_r295_gone';
+const v2c = 'mver_r295_c';
+hp = await lansync.mutateLibrary((working) => {
+  const target = working.books.find((b) => b.id === b2);
+  target.chapters.push({ id: anotherChapter, title: '临时章', content: '临时', order: 1 });
+  working.versions.push({ id: v2c, chapterId: anotherChapter, kind: 'final', content: '临时章完稿', words: 5, createdAt: Date.now() + 10, label: '第1稿' });
+  return { write: true };
+});
+ok(hp.library.versions.some((v) => v.id === v2c), 'R295 mobile final on a second chapter is present before deletion');
+hp = await lansync.pushLibrary({
+  books: [{
+    id: b2, title: '付印稿之书', updatedAt: keepBook.updatedAt + 600000,
+    chapters: [{ id: c2, title: '第一章', content: '正在写的初稿', order: 0, finalVersionId: 'missing-pin' }],
+  }],
+  versions: [{ id: v2b, chapterId: c2, kind: 'final', content: '第二稿正文', words: 5, createdAt: Date.now(), label: '第2稿' }],
+  deletedVersionIds: [],
+});
+ok(!hp.library.versions.some((v) => v.id === v2c) && !hp.library.versions.some((v) => v.id === v2a) && hp.library.books.find((b) => b.id === b2).chapters[0].finalVersionId === undefined, 'R295 deleting a chapter prunes its orphan finals and a dangling print pin');
+res = await signed({ lastRev: '', ops: [] });
+ok(res.json.ok === true && !res.json.library.versions.some((v) => v.chapterId === anotherChapter) && res.json.library.books.find((b) => b.id === b2).chapters.length === 1, 'R295 signed mobile pull after deletion returns no orphan final or chapter');
 
 lanServer.stop();
 await fsp.rm(tmp, { recursive: true, force: true });

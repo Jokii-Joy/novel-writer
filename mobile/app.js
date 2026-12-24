@@ -77,6 +77,19 @@
     return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
   }
 
+  // R293/R294：完稿列表的时间精确到分钟，同一天保存的几份完稿也能区分。
+  function formatVersionTime(ts) {
+    if (!ts) return '时间未记录';
+    var d = new Date(Number(ts));
+    var now = new Date();
+    var clock = formatClock(ts);
+    if (sameDay(d, now)) return '今天 ' + clock;
+    var y = new Date(now.getTime() - 86400000);
+    if (sameDay(d, y)) return '昨天 ' + clock;
+    if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + clock;
+    return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + clock;
+  }
+
   function formatRelative(ts) {
     if (!ts) return '还没有同步过';
     var diff = Date.now() - Number(ts);
@@ -297,6 +310,8 @@
     menu: iconSvg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
     chevron: iconSvg('<path d="M9 5l7 7-7 7"/>', 16),
     arrow: iconSvg('<path d="M5 12h14M13 6l6 6-6 6"/>', 16),
+    close: iconSvg('<path d="M6 6l12 12M18 6L6 18"/>', 18),
+    back: iconSvg('<path d="M19 12H5M11 6l-6 6 6 6"/>', 18),
     book: iconSvg('<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5z"/>', 28),
     feather: iconSvg('<path d="M20 4c-6 .5-11 4.5-13 11l-2 5 5-2c6.5-2 10.5-7 10-14z"/><path d="M4 20L14 10"/>', 28),
     moon: iconSvg('<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2z"/>', 20),
@@ -725,7 +740,7 @@
   var state = {
     token: '',
     session: null,
-    library: { version: 1, updatedAt: 0, books: [] },
+    library: { version: 1, updatedAt: 0, books: [], versions: [] },
     drafts: {},
     pendingOps: [],
     conflicts: [],
@@ -937,11 +952,13 @@
       for (var j = 0; j < rawChapters.length; j += 1) {
         var c = rawChapters[j];
         if (!c || typeof c !== 'object' || !c.id) continue;
+        var pin = c.finalVersionId == null ? '' : String(c.finalVersionId);
         chapters.push({
           id: String(c.id),
           title: String(c.title == null ? '' : c.title),
           content: String(c.content == null ? '' : c.content),
-          order: Number(c.order) || 0
+          order: Number(c.order) || 0,
+          finalVersionId: pin || null
         });
       }
       chapters.sort(function (x, y) { return (Number(x.order) || 0) - (Number(y.order) || 0) || String(x.id).localeCompare(String(y.id)); });
@@ -958,7 +975,33 @@
       if (x.deleted !== y.deleted) return x.deleted ? 1 : -1;
       return (y.updatedAt || 0) - (x.updatedAt || 0) || String(x.id).localeCompare(String(y.id));
     });
-    return { version: src.version == null ? 1 : src.version, updatedAt: Number(src.updatedAt) || 0, books: books };
+    // R294：只接收电脑端保存的完稿；自动快照与冲突保护稿永远不进完稿列表，
+    // 旧缓存里混入的非完稿也在 boot 归一化时被丢弃。断网仍可翻看本机完稿。
+    var versions = [];
+    var rawVersions = Array.isArray(src.versions) ? src.versions : [];
+    var seenVersions = {};
+    for (var k = 0; k < rawVersions.length; k += 1) {
+      var v = rawVersions[k];
+      if (!v || typeof v !== 'object' || v.kind !== 'final' || v.id == null || v.chapterId == null) continue;
+      var vid = String(v.id);
+      if (!vid || seenVersions[vid]) continue;
+      seenVersions[vid] = true;
+      var row = {
+        id: vid,
+        chapterId: String(v.chapterId),
+        kind: 'final',
+        content: String(v.content == null ? '' : v.content),
+        words: isFinite(Number(v.words)) ? Math.max(0, Math.floor(Number(v.words))) : 0,
+        createdAt: Number(v.createdAt) || 0
+      };
+      var vlabel = String(v.label == null ? '' : v.label).trim().slice(0, 80);
+      if (vlabel) row.label = vlabel;
+      var vnote = String(v.note == null ? '' : v.note).trim().slice(0, 400);
+      if (vnote) row.note = vnote;
+      versions.push(row);
+    }
+    versions.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0) || String(x.id).localeCompare(String(y.id)); });
+    return { version: src.version == null ? 1 : src.version, updatedAt: Number(src.updatedAt) || 0, books: books, versions: versions };
   }
 
   function liveBooks() {
@@ -982,6 +1025,60 @@
     return null;
   }
 
+  // 完稿列表（kind:'final'，且章节当前还在这本书里）。
+  // 防御旧缓存或旧宿主仍夹带自动快照，列表读取时再筛一次。
+  function versionsForBook(book) {
+    if (!book) return [];
+    var ids = {};
+    for (var i = 0; i < book.chapters.length; i += 1) ids[String(book.chapters[i].id)] = true;
+    var rows = [];
+    var all = state.library && Array.isArray(state.library.versions) ? state.library.versions : [];
+    for (var j = 0; j < all.length; j += 1) {
+      var v = all[j];
+      if (v && v.kind === 'final' && ids[String(v.chapterId)]) rows.push(v);
+    }
+    rows.sort(function (x, y) { return (Number(y.createdAt) || 0) - (Number(x.createdAt) || 0) || String(x.id).localeCompare(String(y.id)); });
+    return rows;
+  }
+
+  function findVersionForBook(book, versionId) {
+    var rows = versionsForBook(book);
+    for (var i = 0; i < rows.length; i += 1) {
+      if (String(rows[i].id) === String(versionId)) return rows[i];
+    }
+    return null;
+  }
+
+  // R295：章节的付印指针。指针必须指向同一章仍存在的完稿；否则视为未定，
+  // 导出时回到当前正文，绝不拿另一章或已经不存在的稿子充数。
+  function printCopyForChapter(chapter) {
+    if (!chapter || !chapter.finalVersionId) return null;
+    var id = String(chapter.finalVersionId);
+    var all = state.library && Array.isArray(state.library.versions) ? state.library.versions : [];
+    for (var i = 0; i < all.length; i += 1) {
+      var v = all[i];
+      if (v && v.kind === 'final' && String(v.id) === id && String(v.chapterId) === String(chapter.id)) return v;
+    }
+    return null;
+  }
+
+  function isPrintCopy(chapter, version) {
+    if (!chapter || !version) return false;
+    return String(chapter.finalVersionId || '') === String(version.id) &&
+      String(version.chapterId) === String(chapter.id) && version.kind === 'final';
+  }
+
+  function versionChapterTitle(book, version) {
+    var ch = findChapterInBook(book, version && version.chapterId);
+    return ch ? String(ch.title || '未命名章节') : '未归档章节';
+  }
+
+  function versionTag(version) {
+    var label = version && version.label ? String(version.label).trim() : '';
+    // 列表里每一项都是完稿，不再重复加完稿后缀，只保留用户起的稿次名。
+    return label || '完稿';
+  }
+
   function findChapter(bookId, chapterId) {
     return findChapterInBook(findBook(bookId), chapterId);
   }
@@ -997,6 +1094,466 @@
       if (String(book.chapters[i].content || '').trim()) return book.chapters[i];
     }
     return book.chapters.length ? book.chapters[book.chapters.length - 1] : null;
+  }
+
+  // -------------------------------------------------------------------------
+  // R292：整本导出 TXT / Word（docx）
+  //
+  // 手机端可能没有网络，导出必须完全在本机完成：TXT 是 UTF-8 字节，DOCX 是
+  // 一份最小但完整的 OOXML 包（手写 store-only ZIP，无第三方依赖）。
+  // R295：某章定了付印稿就整章取那份完稿（忽略当前正文和未保存草稿）；
+  // 没定付印稿的章仍优先取 state.drafts 里尚未同步的正文，确保新写下的字
+  // 不会漏掉。只读快照，不改 state、不触发同步。安卓壳通过
+  // NWAndroid.saveExport 保存到手机，普通浏览器继续走 Blob 下载。
+  // -------------------------------------------------------------------------
+
+  function exportSnapshot(bookId) {
+    var book = findBook(bookId);
+    if (!book) return null;
+    var chapters = [];
+    var known = {};
+    var drafts = state.drafts || {};
+    var printChapters = 0;
+    for (var i = 0; i < book.chapters.length; i += 1) {
+      var ch = book.chapters[i];
+      var pinned = printCopyForChapter(ch);
+      if (pinned) {
+        printChapters += 1;
+        chapters.push({
+          id: String(ch.id),
+          title: String(ch.title == null ? '' : ch.title),
+          content: String(pinned.content == null ? '' : pinned.content),
+          order: Number(ch.order) || 0,
+          source: 'final',
+          finalVersionId: String(pinned.id)
+        });
+        known[String(ch.id)] = true;
+        continue;
+      }
+      var d = drafts[ch.id] || null;
+      if (d && d.chapterId && String(d.chapterId) !== String(ch.id)) d = drafts[d.chapterId] || d;
+      var hasDraft = !!(d && String(d.bookId == null ? book.id : d.bookId) === String(book.id));
+      chapters.push({
+        id: String(ch.id),
+        title: String(ch.title == null ? '' : ch.title),
+        content: String(hasDraft && d.content != null ? d.content : (ch.content == null ? '' : ch.content)),
+        order: Number(ch.order) || 0,
+        source: hasDraft ? 'draft' : 'live'
+      });
+      known[String(ch.id)] = true;
+    }
+    // 极少数情况下草稿已经写在新章里、library 还停留在上一次同步：仍把草稿
+    // 补到整本末尾，宁可多带一段，也不能悄悄吞掉作者写下的文字。
+    var extra = [];
+    var draftKeys = Object.keys(drafts);
+    for (var j = 0; j < draftKeys.length; j += 1) {
+      var dd = drafts[draftKeys[j]];
+      if (!dd || String(dd.bookId || '') !== String(book.id)) continue;
+      var cid = String(dd.chapterId || draftKeys[j]);
+      if (known[cid]) continue;
+      known[cid] = true;
+      extra.push({
+        id: cid,
+        title: String(dd.chapterTitle || ''),
+        content: String(dd.content == null ? '' : dd.content),
+        order: Number(dd.updatedAt) || 0
+      });
+    }
+    extra.sort(function (a, b) { return a.order - b.order || a.id.localeCompare(b.id); });
+    for (var k = 0; k < extra.length; k += 1) chapters.push(extra[k]);
+    return {
+      id: String(book.id),
+      title: String(book.title == null || !String(book.title).trim() ? '未命名小说' : book.title),
+      author: String(book.author == null ? '' : book.author).trim(),
+      updatedAt: Number(book.updatedAt) || 0,
+      printChapters: printChapters,
+      chapters: chapters
+    };
+  }
+
+  function exportFileBase(title) {
+    var base = String(title == null ? '' : title)
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (base.length > 80) base = base.slice(0, 80).trim();
+    return base || 'novel';
+  }
+
+  function buildTxtText(snapshot) {
+    var parts = [snapshot.title];
+    if (snapshot.author) parts.push('作者：' + snapshot.author);
+    parts.push('');
+    for (var i = 0; i < snapshot.chapters.length; i += 1) {
+      var ch = snapshot.chapters[i];
+      if (String(ch.title || '').trim()) {
+        parts.push(String(ch.title));
+        parts.push('');
+      }
+      parts.push(String(ch.content == null ? '' : ch.content));
+      parts.push('');
+      parts.push('');
+    }
+    // 与电脑端 buildTxt（lib/routes.js）保持同一版式：空行最多连续三行。
+    return parts.join('\n').replace(/\n{4,}/g, '\n\n\n');
+  }
+
+  var DOCX_NS_W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  var DOCX_NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  var DOCX_NS_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  var DOCX_XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  var DOCX_RPR_BODY = '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/>';
+  var DOCX_RPR_TITLE = '<w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="56"/><w:szCs w:val="56"/>';
+  var DOCX_RPR_SUBTITLE = '<w:rFonts w:ascii="楷体" w:hAnsi="楷体" w:eastAsia="楷体" w:cs="楷体"/><w:sz w:val="32"/><w:szCs w:val="32"/>';
+  var DOCX_RPR_HEADING = '<w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/>';
+
+  function docxEscape(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;')
+      // XML 1.0 不接受的控制字符直接剔除，避免 Word 报文档损坏。
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '');
+  }
+
+  function docxRuns(text, rPr) {
+    var chunks = String(text == null ? '' : text).split('\t');
+    var out = '';
+    for (var i = 0; i < chunks.length; i += 1) {
+      if (i > 0) out += '<w:r><w:rPr>' + rPr + '</w:rPr><w:tab/></w:r>';
+      if (chunks[i].length) out += '<w:r><w:rPr>' + rPr + '</w:rPr><w:t xml:space="preserve">' + docxEscape(chunks[i]) + '</w:t></w:r>';
+    }
+    return out;
+  }
+
+  function docxTitleParagraph(text) {
+    return '<w:p><w:pPr><w:pStyle w:val="Title"/><w:spacing w:before="240" w:after="360" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_TITLE) + '</w:p>';
+  }
+
+  function docxSubtitleParagraph(text) {
+    return '<w:p><w:pPr><w:pStyle w:val="Subtitle"/><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_SUBTITLE) + '</w:p>';
+  }
+
+  function docxHeadingParagraph(text) {
+    return '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_HEADING) + '</w:p>';
+  }
+
+  function docxBodyParagraph(line) {
+    var text = String(line == null ? '' : line);
+    var indent = /\S/.test(text) ? '<w:ind w:firstLine="560" w:firstLineChars="200"/>' : '';
+    return '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:line="360" w:lineRule="auto"/>' + indent + '<w:jc w:val="both"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_BODY) + '</w:p>';
+  }
+
+  function docxStylesXml() {
+    var heading = '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>' +
+      '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/></w:pPr>' +
+      '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>';
+    return DOCX_XML_DECL + '<w:styles xmlns:w="' + DOCX_NS_W + '">' +
+      '<w:docDefaults><w:rPrDefault><w:rPr>' +
+      '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/>' +
+      '<w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="ar-SA"/>' +
+      '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>' +
+      '<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:ind w:firstLine="560" w:firstLineChars="200"/><w:jc w:val="both"/></w:pPr>' +
+      '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
+      '<w:pPr><w:spacing w:before="240" w:after="360" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr>' +
+      '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
+      '<w:pPr><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr>' +
+      '<w:rPr><w:rFonts w:ascii="楷体" w:hAnsi="楷体" w:eastAsia="楷体" w:cs="楷体"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>' +
+      heading + '</w:styles>';
+  }
+
+  function docxSettingsXml() {
+    return DOCX_XML_DECL + '<w:settings xmlns:w="' + DOCX_NS_W + '">' +
+      '<w:zoom w:percent="100"/><w:defaultTabStop w:val="420"/>' +
+      '<w:characterSpacingControl w:val="compressPunctuation"/>' +
+      '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>' +
+      '<w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/></w:settings>';
+  }
+
+  function docxContentTypesXml() {
+    return DOCX_XML_DECL + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+      '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>' +
+      '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+      '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+      '</Types>';
+  }
+
+  function docxRootRelsXml() {
+    return DOCX_XML_DECL + '<Relationships xmlns="' + DOCX_NS_RELS + '">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
+      '</Relationships>';
+  }
+
+  function docxDocumentRelsXml() {
+    return DOCX_XML_DECL + '<Relationships xmlns="' + DOCX_NS_RELS + '">' +
+      '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
+      '</Relationships>';
+  }
+
+  function docxCoreXml(snapshot, created) {
+    var date = new Date(Number(created) || Date.now());
+    if (isNaN(date.getTime())) date = new Date();
+    var iso = date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    var author = snapshot.author || '';
+    return DOCX_XML_DECL + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+      '<dc:title>' + docxEscape(snapshot.title) + '</dc:title>' +
+      '<dc:creator>' + docxEscape(author) + '</dc:creator>' +
+      '<dc:subject></dc:subject>' +
+      '<dc:description>' + docxEscape('由精神空间导出') + '</dc:description>' +
+      '<cp:lastModifiedBy>' + docxEscape(author) + '</cp:lastModifiedBy>' +
+      '<cp:revision>1</cp:revision>' +
+      '<dcterms:created xsi:type="dcterms:W3CDTF">' + iso + '</dcterms:created>' +
+      '<dcterms:modified xsi:type="dcterms:W3CDTF">' + iso + '</dcterms:modified>' +
+      '</cp:coreProperties>';
+  }
+
+  function docxAppXml() {
+    return DOCX_XML_DECL + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">' +
+      '<Application>Novel Writer</Application><DocSecurity>0</DocSecurity><ScaleCrop>false</ScaleCrop>' +
+      '<Company></Company><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc>' +
+      '<HyperlinksChanged>false</HyperlinksChanged><AppVersion>16.0000</AppVersion></Properties>';
+  }
+
+  function buildDocxDocumentXml(snapshot) {
+    var body = docxTitleParagraph(snapshot.title);
+    if (snapshot.author) body += docxSubtitleParagraph(snapshot.author);
+    var exported = 0;
+    for (var i = 0; i < snapshot.chapters.length; i += 1) {
+      var ch = snapshot.chapters[i];
+      var content = String(ch.content == null ? '' : ch.content);
+      // 没写正文的空章不导出，与电脑端 Word 导出的约定一致。
+      if (!content.trim()) continue;
+      if (exported > 0) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+      var title = String(ch.title == null ? '' : ch.title);
+      if (title.trim()) body += docxHeadingParagraph(title);
+      var lines = content.replace(/\r\n|\r/g, '\n').split('\n');
+      for (var j = 0; j < lines.length; j += 1) body += docxBodyParagraph(lines[j]);
+      exported += 1;
+    }
+    var sectPr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
+      '<w:pgMar w:top="1440" w:right="1247" w:bottom="1440" w:left="1247" w:header="720" w:footer="720" w:gutter="0"/>' +
+      '<w:cols w:space="425"/><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>';
+    return DOCX_XML_DECL + '<w:document xmlns:w="' + DOCX_NS_W + '" xmlns:r="' + DOCX_NS_R + '"><w:body>' + body + sectPr + '</w:body></w:document>';
+  }
+
+  var CRC32_TABLE = null;
+  function crc32Of(bytes) {
+    if (!CRC32_TABLE) {
+      CRC32_TABLE = [];
+      for (var n = 0; n < 256; n += 1) {
+        var c = n;
+        for (var k = 0; k < 8; k += 1) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC32_TABLE[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i += 1) crc = (CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8)) >>> 0;
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function joinBytes(chunks) {
+    var total = 0;
+    for (var i = 0; i < chunks.length; i += 1) total += chunks[i].length;
+    var out = new Uint8Array(total);
+    var at = 0;
+    for (var j = 0; j < chunks.length; j += 1) { out.set(chunks[j], at); at += chunks[j].length; }
+    return out;
+  }
+
+  function zipStore(files, created) {
+    var date = new Date(Number(created) || Date.now());
+    if (isNaN(date.getTime())) date = new Date();
+    var year = date.getFullYear();
+    if (year < 1980) date = new Date(1980, 0, 1, 0, 0, 0);
+    else if (year > 2107) date = new Date(2107, 11, 31, 23, 59, 58);
+    var dosTime = ((date.getHours() & 31) << 11) | ((date.getMinutes() & 63) << 5) | (Math.floor(date.getSeconds() / 2) & 31);
+    var dosDate = (((date.getFullYear() - 1980) & 127) << 9) | (((date.getMonth() + 1) & 15) << 5) | (date.getDate() & 31);
+    var names = Object.keys(files);
+    var local = [];
+    var central = [];
+    var offset = 0;
+    for (var i = 0; i < names.length; i += 1) {
+      var name = names[i];
+      var data = typeof files[name] === 'string' ? utf8Encode(files[name]) : files[name];
+      var nameBytes = utf8Encode(name);
+      var crc = crc32Of(data);
+      var localHead = new Uint8Array(30 + nameBytes.length);
+      localHead[0] = 0x50; localHead[1] = 0x4B; localHead[2] = 0x03; localHead[3] = 0x04;
+      localHead[4] = 20; localHead[5] = 0;
+      localHead[6] = 0x00; localHead[7] = 0x08; // general purpose bit 11: UTF-8 names
+      localHead[8] = 0; localHead[9] = 0; // stored
+      localHead[10] = dosTime & 0xFF; localHead[11] = (dosTime >>> 8) & 0xFF;
+      localHead[12] = dosDate & 0xFF; localHead[13] = (dosDate >>> 8) & 0xFF;
+      localHead[14] = crc & 0xFF; localHead[15] = (crc >>> 8) & 0xFF; localHead[16] = (crc >>> 16) & 0xFF; localHead[17] = (crc >>> 24) & 0xFF;
+      localHead[18] = data.length & 0xFF; localHead[19] = (data.length >>> 8) & 0xFF; localHead[20] = (data.length >>> 16) & 0xFF; localHead[21] = (data.length >>> 24) & 0xFF;
+      localHead[22] = localHead[18]; localHead[23] = localHead[19]; localHead[24] = localHead[20]; localHead[25] = localHead[21];
+      localHead[26] = nameBytes.length & 0xFF; localHead[27] = (nameBytes.length >>> 8) & 0xFF;
+      localHead[28] = 0; localHead[29] = 0;
+      localHead.set(nameBytes, 30);
+      local.push(localHead, data);
+
+      var centralHead = new Uint8Array(46 + nameBytes.length);
+      centralHead[0] = 0x50; centralHead[1] = 0x4B; centralHead[2] = 0x01; centralHead[3] = 0x02;
+      centralHead[4] = 20; centralHead[5] = 0;
+      centralHead[6] = 20; centralHead[7] = 0;
+      centralHead[8] = 0x00; centralHead[9] = 0x08;
+      centralHead[10] = 0; centralHead[11] = 0;
+      centralHead[12] = dosTime & 0xFF; centralHead[13] = (dosTime >>> 8) & 0xFF;
+      centralHead[14] = dosDate & 0xFF; centralHead[15] = (dosDate >>> 8) & 0xFF;
+      centralHead[16] = crc & 0xFF; centralHead[17] = (crc >>> 8) & 0xFF; centralHead[18] = (crc >>> 16) & 0xFF; centralHead[19] = (crc >>> 24) & 0xFF;
+      centralHead[20] = data.length & 0xFF; centralHead[21] = (data.length >>> 8) & 0xFF; centralHead[22] = (data.length >>> 16) & 0xFF; centralHead[23] = (data.length >>> 24) & 0xFF;
+      centralHead[24] = centralHead[20]; centralHead[25] = centralHead[21]; centralHead[26] = centralHead[22]; centralHead[27] = centralHead[23];
+      centralHead[28] = nameBytes.length & 0xFF; centralHead[29] = (nameBytes.length >>> 8) & 0xFF;
+      centralHead[30] = 0; centralHead[31] = 0;
+      centralHead[32] = 0; centralHead[33] = 0;
+      centralHead[34] = 0; centralHead[35] = 0;
+      centralHead[36] = 0; centralHead[37] = 0;
+      centralHead[38] = 0; centralHead[39] = 0;
+      centralHead[40] = 0; centralHead[41] = 0;
+      centralHead[42] = offset & 0xFF; centralHead[43] = (offset >>> 8) & 0xFF; centralHead[44] = (offset >>> 16) & 0xFF; centralHead[45] = (offset >>> 24) & 0xFF;
+      centralHead.set(nameBytes, 46);
+      central.push(centralHead);
+      offset += localHead.length + data.length;
+    }
+    var centralOffset = offset;
+    var centralSize = 0;
+    for (var c = 0; c < central.length; c += 1) { centralSize += central[c].length; offset += central[c].length; }
+    var end = new Uint8Array(22);
+    end[0] = 0x50; end[1] = 0x4B; end[2] = 0x05; end[3] = 0x06;
+    end[4] = 0; end[5] = 0; end[6] = 0; end[7] = 0;
+    end[8] = names.length & 0xFF; end[9] = (names.length >>> 8) & 0xFF;
+    end[10] = names.length & 0xFF; end[11] = (names.length >>> 8) & 0xFF;
+    end[12] = centralSize & 0xFF; end[13] = (centralSize >>> 8) & 0xFF; end[14] = (centralSize >>> 16) & 0xFF; end[15] = (centralSize >>> 24) & 0xFF;
+    end[16] = centralOffset & 0xFF; end[17] = (centralOffset >>> 8) & 0xFF; end[18] = (centralOffset >>> 16) & 0xFF; end[19] = (centralOffset >>> 24) & 0xFF;
+    end[20] = 0; end[21] = 0;
+    return joinBytes(local.concat(central, [end]));
+  }
+
+  function buildDocxBytes(snapshot, created) {
+    var stamp = Number(created) || Date.now();
+    var parts = {};
+    parts['[Content_Types].xml'] = docxContentTypesXml();
+    parts['_rels/.rels'] = docxRootRelsXml();
+    parts['word/document.xml'] = buildDocxDocumentXml(snapshot);
+    parts['word/styles.xml'] = docxStylesXml();
+    parts['word/settings.xml'] = docxSettingsXml();
+    parts['word/_rels/document.xml.rels'] = docxDocumentRelsXml();
+    parts['docProps/core.xml'] = docxCoreXml(snapshot, stamp);
+    parts['docProps/app.xml'] = docxAppXml();
+    return zipStore(parts, stamp);
+  }
+
+  function buildBookExportData(bookId, format) {
+    var snapshot = exportSnapshot(bookId);
+    if (!snapshot) throw new Error('这本书已经不在书架上了');
+    var base = exportFileBase(snapshot.title);
+    if (format === 'txt') {
+      return {
+        format: 'txt',
+        label: 'TXT',
+        filename: base + '.txt',
+        mime: 'text/plain',
+        printChapters: snapshot.printChapters || 0,
+        bytes: utf8Encode(buildTxtText(snapshot))
+      };
+    }
+    if (format === 'docx') {
+      return {
+        format: 'docx',
+        label: 'Word 文档',
+        filename: base + '.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        printChapters: snapshot.printChapters || 0,
+        bytes: buildDocxBytes(snapshot, Date.now())
+      };
+    }
+    throw new Error('不支持的导出格式');
+  }
+
+  function bytesToBase64(bytes) {
+    var encoded = b64urlEncode(bytes).replace(/-/g, '+').replace(/_/g, '/');
+    while (encoded.length % 4) encoded += '=';
+    return encoded;
+  }
+
+  function saveExportedFile(filename, mime, bytes) {
+    var bridge = window.NWAndroid;
+    if (bridge && typeof bridge.saveExport === 'function') {
+      return new Promise(function (resolve, reject) {
+        try {
+          var raw = bridge.saveExport(String(filename), String(mime), bytesToBase64(bytes));
+          var data = null;
+          try { data = JSON.parse(String(raw || '')); } catch (e) { data = null; }
+          if (!data || !data.ok) { reject(new Error(data && data.error ? String(data.error) : '手机没有保存成功，请稍后再试')); return; }
+          resolve({ via: 'android', filename: String(data.filename || filename), location: String(data.location || '') });
+        } catch (err) {
+          reject(new Error((err && err.message) || '手机没有保存成功，请稍后再试'));
+        }
+      });
+    }
+    if (/\bwv\b/.test(navigator.userAgent || '')) {
+      return Promise.reject(new Error('请安装新版 APK 后再导出（当前安卓壳还不支持保存文件）'));
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var blob = new Blob([bytes], { type: mime + (/^text\//.test(mime) ? ';charset=utf-8' : '') });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        (document.body || document.documentElement).appendChild(a);
+        a.click();
+        setTimeout(function () {
+          try { a.remove(); } catch (e) { /* ignore */ }
+          try { URL.revokeObjectURL(url); } catch (e2) { /* ignore */ }
+        }, 4000);
+        resolve({ via: 'browser', filename: filename, location: '' });
+      } catch (err) {
+        reject(new Error('浏览器没有开始下载，请稍后再试'));
+      }
+    });
+  }
+
+  function exportBookFromUi(bookId, format) {
+    var data;
+    try {
+      data = buildBookExportData(bookId, format);
+    } catch (err) {
+      showToast((err && err.message) || '导出失败，请稍后再试', 3200);
+      return;
+    }
+    state.modal = null;
+    state.sheetOpen = false;
+    renderOverlays();
+    showToast('正在生成 ' + data.label + '…', 1500);
+    setTimeout(function () {
+      saveExportedFile(data.filename, data.mime, data.bytes).then(function (result) {
+        var where = result.via === 'android'
+          ? (result.location ? '，已保存到手机「' + result.location + '」' : '，已保存到手机')
+          : '，已开始下载';
+        showToast(data.label + ' 已导出' + where + '：' + result.filename, 4600);
+      }).catch(function (err) {
+        showToast('导出失败：' + ((err && err.message) || '请稍后再试'), 4200);
+      });
+    }, 80);
   }
 
   function hasPendingChanges() {
@@ -1157,6 +1714,107 @@
   function renderModalHTML() {
     var modal = state.modal;
     if (!modal) return '';
+    if (modal.type === 'versions') {
+      var vBook = findBook(modal.bookId);
+      if (!vBook) return '';
+      var list = versionsForBook(vBook);
+      var detail = modal.versionId ? findVersionForBook(vBook, modal.versionId) : null;
+      if (detail) {
+        var dTag = versionTag(detail);
+        var dChapter = findChapterInBook(vBook, detail.chapterId);
+        var dPinned = isPrintCopy(dChapter, detail);
+        var dNote = detail.note ? '<p class="versions-note">' + esc(detail.note) + '</p>' : '';
+        var dBody = String(detail.content == null ? '' : detail.content);
+        var dFoot = dPinned
+          ? '<div class="versions-foot"><span class="versions-pin-note">当前付印稿</span><button type="button" class="btn btn-text btn-small versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="0" aria-label="取消这一稿的付印标记">取消付印标记</button></div>'
+          : '<div class="versions-foot"><button type="button" class="btn btn-ghost btn-small versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="1" aria-label="把这一稿定为付印稿">定为付印稿</button></div>';
+        return '' +
+          '<div class="modal-overlay" data-overlay="modal">' +
+            '<div class="modal-card versions-card" role="dialog" aria-modal="true" aria-labelledby="versionsTitle">' +
+              '<div class="versions-head">' +
+                '<button type="button" class="icon-btn versions-back" data-action="versions-list" aria-label="返回完稿列表">' + ICON.back + '</button>' +
+                '<div class="versions-head-text">' +
+                  '<h2 class="versions-title" id="versionsTitle">' + esc(versionChapterTitle(vBook, detail)) + '</h2>' +
+                  '<p class="versions-sub">' + esc(formatVersionTime(detail.createdAt)) + ' · ' + (Number(detail.words) || 0).toLocaleString('zh-CN') + ' 字' + (dTag ? ' · ' + esc(dTag) : '') + '</p>' +
+                '</div>' +
+                '<button type="button" class="icon-btn versions-close" data-action="modal-close" aria-label="关闭完稿">' + ICON.close + '</button>' +
+              '</div>' +
+              '<div class="versions-body versions-read" tabindex="0" role="region" aria-label="完稿正文">' +
+                dNote +
+                (dBody.trim()
+                  ? '<div class="versions-read-body">' + esc(dBody) + '</div>'
+                  : '<div class="versions-empty"><p class="versions-empty-note">这一版没有正文。</p></div>') +
+              '</div>' +
+              dFoot +
+            '</div>' +
+          '</div>';
+      }
+      var items = '';
+      for (var vi = 0; vi < list.length; vi += 1) {
+        var item = list[vi];
+        var itTag = versionTag(item);
+        var itChapter = findChapterInBook(vBook, item.chapterId);
+        var itPinned = isPrintCopy(itChapter, item);
+        items += '' +
+          '<button type="button" class="versions-item" data-action="open-version" data-version="' + esc(item.id) + '">' +
+            '<span class="versions-item-main">' +
+              '<span class="versions-item-title">' + esc(versionChapterTitle(vBook, item)) + (itTag ? '<span class="version-tag">' + esc(itTag) + '</span>' : '') + (itPinned ? '<span class="version-tag is-print">付印稿</span>' : '') + '</span>' +
+              '<span class="versions-item-meta">' + esc(formatVersionTime(item.createdAt)) + ' · ' + (Number(item.words) || 0).toLocaleString('zh-CN') + ' 字</span>' +
+            '</span>' +
+            '<span class="versions-item-arrow" aria-hidden="true">' + ICON.chevron + '</span>' +
+          '</button>';
+      }
+      var listBody = list.length
+        ? '<div class="versions-list">' + items + '</div>'
+        : '<div class="versions-empty"><p class="versions-empty-title">还没有完稿</p><p class="versions-empty-note">在编辑页点「完稿」，或在电脑上保存完稿后，会出现在这里。</p></div>';
+      return '' +
+        '<div class="modal-overlay" data-overlay="modal">' +
+          '<div class="modal-card versions-card" role="dialog" aria-modal="true" aria-labelledby="versionsTitle">' +
+            '<div class="versions-head">' +
+              '<div class="versions-head-text">' +
+                '<h2 class="versions-title" id="versionsTitle">完稿</h2>' +
+                '<p class="versions-sub">《' + esc(vBook.title) + '》 · 共 ' + list.length + ' 稿</p>' +
+              '</div>' +
+              '<button type="button" class="icon-btn versions-close" data-action="modal-close" aria-label="关闭完稿">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="versions-body" tabindex="0" role="region" aria-label="完稿列表">' + listBody + '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'exportBook') {
+      var exportBook = findBook(modal.bookId);
+      if (!exportBook) return '';
+      var exportPrintCount = 0;
+      for (var ep = 0; ep < exportBook.chapters.length; ep += 1) {
+        if (printCopyForChapter(exportBook.chapters[ep])) exportPrintCount += 1;
+      }
+      var exportPolicy;
+      if (exportPrintCount === exportBook.chapters.length && exportPrintCount > 0) {
+        exportPolicy = '全书 ' + exportPrintCount + ' 章都已定付印稿，会按各章选定的付印稿导出（未保存的草稿不包含在内）。';
+      } else if (exportPrintCount > 0) {
+        exportPolicy = '其中 ' + exportPrintCount + ' 章已定付印稿，会按付印稿导出；其余章节用当前正文（包括还没同步到电脑的改动）。';
+      } else {
+        exportPolicy = '各章尚未定付印稿，会按当前正文导出（包括还没同步到电脑的改动）。';
+      }
+      return '' +
+        '<div class="modal-overlay" data-overlay="modal">' +
+          '<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportBookTitle">' +
+            '<h2 class="modal-title" id="exportBookTitle">导出整本书</h2>' +
+            '<p class="modal-desc">《' + esc(exportBook.title) + '》 · 共 ' + exportBook.chapters.length + ' 章。' + exportPolicy + '会整理成一份文件，保存到手机的「下载」或本应用目录。</p>' +
+            '<div class="export-options">' +
+              '<button type="button" class="btn btn-primary btn-block export-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="docx">' +
+                '<span class="export-option-name">Word 文档</span><span class="export-option-note">.docx · 保留章节和排版，适合打印、投稿</span>' +
+              '</button>' +
+              '<button type="button" class="btn btn-ghost btn-block export-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="txt">' +
+                '<span class="export-option-name">TXT 文本</span><span class="export-option-note">.txt · 纯文字，便于复制和分享</span>' +
+              '</button>' +
+            '</div>' +
+            '<div class="modal-actions">' +
+              '<button type="button" class="btn btn-ghost" data-action="modal-close">取消</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'newBook') {
       return '' +
         '<div class="modal-overlay" data-overlay="modal">' +
@@ -1395,8 +2053,12 @@
         '<h1 class="book-hero-title">' + esc(book.title) + '</h1>' +
         '<p class="book-hero-meta"><span>' + esc(book.author || '未署名') + '</span><span class="dot" aria-hidden="true">·</span><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
         '<div class="book-hero-actions">' +
-          '<button class="btn btn-primary btn-small" data-action="new-chapter">' + ICON.plus + '新章节</button>' +
-          '<button class="btn btn-text btn-small" data-action="rename-book" data-book="' + esc(book.id) + '">修改书名</button>' +
+          '<button class="btn btn-primary btn-small book-new-btn" data-action="new-chapter">' + ICON.plus + '新章节</button>' +
+          '<div class="book-hero-tools" role="group" aria-label="本书工具">' +
+            '<button class="btn btn-text btn-small book-tool" data-action="open-export" data-book="' + esc(book.id) + '">导出整本</button>' +
+            '<button class="btn btn-text btn-small book-tool" data-action="open-versions" data-book="' + esc(book.id) + '">完稿</button>' +
+            '<button class="btn btn-text btn-small book-tool" data-action="rename-book" data-book="' + esc(book.id) + '">修改书名</button>' +
+          '</div>' +
         '</div>' +
       '</header>';
     if (!book.chapters.length) {
@@ -1450,15 +2112,18 @@
     var isConflict = String(chapter.title || '').indexOf('手机冲突副本') >= 0;
     var html = '<section class="view editor-view">';
     html += '' +
+      '<div class="editor-topline">' +
+        '<input id="editorTitle" class="editor-title-input" type="text" maxlength="200" aria-label="章节标题" placeholder="章节标题" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+        '<div class="editor-meta"><span id="editorWordCount">0 字</span>' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '</div>' +
+      '</div>' +
       '<div class="editor-head">' +
         '<div class="editor-head-book">' + esc(book.title || '未命名小说') + ' · 第 ' + (index + 1) + ' 章</div>' +
         '<span class="editor-save-flag" id="editorSaveFlag"></span>' +
+        '<button type="button" class="editor-final-btn" data-action="save-final" data-book="' + esc(book.id) + '" data-chapter="' + esc(chapter.id) + '" aria-label="把当前正文存为完稿" title="把当前正文存为完稿">完稿</button>' +
         fontSizeControlHtml() +
         themeButtonHtml() +
       '</div>' +
       '<div class="editor-sheet">' +
-        '<input id="editorTitle" class="editor-title-input" type="text" maxlength="200" aria-label="章节标题" placeholder="章节标题" autocomplete="off" autocapitalize="off" spellcheck="false">' +
-        '<div class="editor-meta"><span id="editorWordCount">0 字</span>' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '</div>' +
         '<textarea id="editorArea" class="editor-area" aria-label="正文" placeholder="从这里开始写…" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
       '</div>' +
       renderPunctBar() +
@@ -1834,6 +2499,156 @@
     syncTimer = setTimeout(function () { syncTimer = null; syncNow('debounced'); }, delay || 1000);
   }
 
+  // R295: finals written on the phone. The version id carries the mver_ prefix
+  // so the desktop host can tell it apart from versions created on the PC.
+  function newFinalVersionId() {
+    var used = {};
+    var all = state.library && Array.isArray(state.library.versions) ? state.library.versions : [];
+    for (var i = 0; i < all.length; i += 1) if (all[i] && all[i].id) used[String(all[i].id)] = true;
+    var pending = state.pendingOps || [];
+    for (var j = 0; j < pending.length; j += 1) if (pending[j] && pending[j].versionId) used[String(pending[j].versionId)] = true;
+    var id;
+    do {
+      id = 'mver_' + randomHex(10);
+    } while (used[id]);
+    return id;
+  }
+
+  function nextFinalLabel(chapterId) {
+    var all = state.library && Array.isArray(state.library.versions) ? state.library.versions : [];
+    var count = 0;
+    var highest = 0;
+    for (var i = 0; i < all.length; i += 1) {
+      var v = all[i];
+      if (!v || v.kind !== 'final' || String(v.chapterId) !== String(chapterId)) continue;
+      count += 1;
+      var match = /^第\s*(\d+)\s*稿$/.exec(String(v.label || ''));
+      if (match) highest = Math.max(highest, Number(match[1]) || 0);
+    }
+    return '第' + (Math.max(count, highest) + 1) + '稿';
+  }
+
+  function currentEditorText(bookId, chapterId) {
+    if (state.view === 'editor' && String(state.bookId || '') === String(bookId) && String(state.chapterId || '') === String(chapterId)) {
+      var area = document.getElementById('editorArea');
+      if (area && typeof area.value === 'string') return area.value;
+    }
+    return null;
+  }
+
+  function saveCurrentAsFinal(bookId, chapterId) {
+    var book = findBook(bookId);
+    var chapter = book ? findChapterInBook(book, chapterId) : null;
+    if (!chapter) {
+      showToast('这一章已经不在书架上了，请先同步后再试', 3000);
+      return;
+    }
+    var content = currentEditorText(bookId, chapterId);
+    if (content === null) {
+      var draft = state.drafts[chapter.id];
+      content = draft && typeof draft.content === 'string' ? draft.content : String(chapter.content || '');
+    }
+    if (!content.trim()) {
+      showToast('正文还是空的，先写一点再存完稿', 2800);
+      return;
+    }
+    var previousPin = printCopyForChapter(chapter);
+    var shouldPin = !previousPin;
+    var versionId = newFinalVersionId();
+    var label = nextFinalLabel(chapter.id);
+    var version = {
+      id: versionId,
+      chapterId: chapter.id,
+      kind: 'final',
+      content: content,
+      words: countWords(content),
+      createdAt: Date.now(),
+      label: label
+    };
+    if (!Array.isArray(state.library.versions)) state.library.versions = [];
+    state.library.versions.unshift(version);
+    if (shouldPin) {
+      chapter.finalVersionId = versionId;
+      delete chapter.finalVersionAt;
+    }
+    state.pendingOps.push({
+      opId: newOpId(),
+      type: 'saveFinal',
+      bookId: book.id,
+      chapterId: chapter.id,
+      versionId: versionId,
+      content: content,
+      words: version.words,
+      setFinal: shouldPin
+    });
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    var toast = label + '已存为完稿' + (shouldPin ? '，并定为付印稿' : '；付印稿仍是「' + versionTag(previousPin) + '」');
+    if (window.__NW_OFFLINE__ || state.syncError) toast += '，联网后会自动同步';
+    showToast(toast, shouldPin ? 2600 : 3400);
+  }
+
+  function rollbackPin(op) {
+    var book = findBook(op.bookId);
+    var chapter = book ? findChapterInBook(book, op.chapterId) : null;
+    if (!chapter) return;
+    if (String(chapter.finalVersionId || '') !== String(op.versionId || '')) return;
+    var previousId = String(op.previousVersionId || '');
+    var previous = previousId ? findVersionForBook(book, previousId) : null;
+    if (previous && String(previous.chapterId) === String(chapter.id)) {
+      chapter.finalVersionId = previous.id;
+      if (previous.createdAt) chapter.finalVersionAt = previous.createdAt;
+    } else {
+      delete chapter.finalVersionId;
+      delete chapter.finalVersionAt;
+    }
+  }
+
+  function changePrintCopy(bookId, versionId, pin) {
+    var book = findBook(bookId);
+    var version = book ? findVersionForBook(book, versionId) : null;
+    var chapter = version && book ? findChapterInBook(book, version.chapterId) : null;
+    if (!version || !chapter) {
+      showToast('这一版已经不在手机里了，正在刷新完稿');
+      syncNow('manual');
+      return;
+    }
+    var targetId = pin ? String(version.id) : '';
+    var currentId = String(chapter.finalVersionId || '');
+    if (currentId === targetId) return;
+    if (pin || currentId === String(version.id)) {
+      state.pendingOps.push({
+        opId: newOpId(),
+        type: 'setFinalVersion',
+        bookId: book.id,
+        chapterId: chapter.id,
+        versionId: targetId,
+        previousVersionId: currentId
+      });
+      if (pin) {
+        chapter.finalVersionId = version.id;
+        delete chapter.finalVersionAt;
+      } else {
+        delete chapter.finalVersionId;
+        delete chapter.finalVersionAt;
+      }
+    }
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    var body = document.querySelector('.versions-body');
+    var keepScroll = body ? body.scrollTop : 0;
+    renderOverlays();
+    var nextBody = document.querySelector('.versions-body');
+    if (nextBody && keepScroll) nextBody.scrollTop = keepScroll;
+    var nextButton = document.querySelector('.versions-pin-btn');
+    if (nextButton && typeof nextButton.focus === 'function') {
+      try { nextButton.focus({ preventScroll: true }); } catch (e) { /* older WebView */ }
+    }
+    showToast(pin ? '已定为付印稿 · ' + versionTag(version) : '已取消付印标记', 2600);
+  }
+
   function collectOutgoingOps() {
     var ops = (state.pendingOps || []).slice();
     var keys = Object.keys(state.drafts || {});
@@ -1926,6 +2741,38 @@
       } else if (draft && draft.opId === op.opId) {
         draft.opId = newOpId();
       }
+      return;
+    }
+
+    if (op.type === 'saveFinal') {
+      if (res.status === 'error') {
+        var failedId = String(op.versionId || '');
+        var failedChapter = findChapter(op.bookId, op.chapterId);
+        state.library.versions = (state.library.versions || []).filter(function (v) { return String(v.id) !== failedId; });
+        if (failedChapter && String(failedChapter.finalVersionId || '') === failedId) {
+          delete failedChapter.finalVersionId;
+          delete failedChapter.finalVersionAt;
+        }
+        removePendingIfSame(op);
+        showToast(res.message || '保存完稿失败', 3600);
+        if (res.code === 'content-too-large') {
+          state.syncError = res.message || '这一稿太长了';
+          state.blockSync = true;
+        }
+        return;
+      }
+      removePendingIfSame(op);
+      return;
+    }
+
+    if (op.type === 'setFinalVersion') {
+      if (res.status === 'error') {
+        rollbackPin(op);
+        removePendingIfSame(op);
+        showToast(res.message || '设置付印稿失败', 3600);
+        return;
+      }
+      removePendingIfSame(op);
       return;
     }
 
@@ -2228,7 +3075,7 @@
     state.modal = null;
     state.sheetOpen = false;
     state.session = null;
-    state.library = { version: 1, updatedAt: 0, books: [] };
+    state.library = { version: 1, updatedAt: 0, books: [], versions: [] };
     state.drafts = {};
     state.pendingOps = [];
     state.conflicts = [];
@@ -2310,6 +3157,59 @@
     if (action === 'new-book') {
       state.sheetOpen = false;
       state.modal = { type: 'newBook', focusId: 'newBookTitle' };
+      renderOverlays();
+      return;
+    }
+    if (action === 'open-export') {
+      var exportId = el.getAttribute('data-book') || state.bookId;
+      if (!findBook(exportId)) { showToast('这本书已经不在书架上了'); return; }
+      state.sheetOpen = false;
+      state.modal = { type: 'exportBook', bookId: exportId };
+      renderOverlays();
+      return;
+    }
+    if (action === 'export-format') {
+      exportBookFromUi(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-format') || 'txt');
+      return;
+    }
+    if (action === 'save-final') {
+      saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
+      return;
+    }
+    if (action === 'pin-version') {
+      var pinModal = state.modal;
+      if (!pinModal || pinModal.type !== 'versions') return;
+      changePrintCopy(pinModal.bookId, el.getAttribute('data-version') || pinModal.versionId || '', el.getAttribute('data-pin') === '1');
+      return;
+    }
+    if (action === 'open-versions') {
+      var versionsId = el.getAttribute('data-book') || state.bookId;
+      if (!findBook(versionsId)) { showToast('这本书已经不在书架上了'); syncNow('manual'); return; }
+      state.sheetOpen = false;
+      state.modal = { type: 'versions', bookId: versionsId };
+      renderOverlays();
+      return;
+    }
+    if (action === 'open-version') {
+      var vModal = state.modal;
+      if (!vModal || vModal.type !== 'versions') return;
+      var versionBook = findBook(vModal.bookId);
+      var versionId = el.getAttribute('data-version') || '';
+      if (!versionBook || !findVersionForBook(versionBook, versionId)) {
+        showToast('这一版已经不在手机里了，正在刷新完稿');
+        syncNow('manual');
+        return;
+      }
+      state.modal = { type: 'versions', bookId: vModal.bookId, versionId: versionId };
+      renderOverlays();
+      var versionBody = document.querySelector('.versions-body');
+      if (versionBody) versionBody.scrollTop = 0;
+      return;
+    }
+    if (action === 'versions-list') {
+      var backModal = state.modal;
+      if (!backModal || backModal.type !== 'versions') return;
+      state.modal = { type: 'versions', bookId: backModal.bookId };
       renderOverlays();
       return;
     }
@@ -2684,6 +3584,14 @@
     setEditorFontSize: setEditorFontSize,
     adjustEditorFontSize: adjustEditorFontSize,
     resetEditorFontSize: resetEditorFontSize,
+    exportSnapshot: exportSnapshot,
+    buildTxtText: buildTxtText,
+    buildDocxBytes: buildDocxBytes,
+    buildBookExportData: buildBookExportData,
+    zipStore: zipStore,
+    bytesToBase64: bytesToBase64,
+    saveExportedFile: saveExportedFile,
+    exportBookFromUi: exportBookFromUi,
     undoDepth: function (chapterId) { return undoStackFor(chapterId || state.chapterId).length; },
     undoTyping: undoTyping,
     captureUndoSnapshot: captureUndoSnapshot,

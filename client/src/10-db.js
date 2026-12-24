@@ -1526,9 +1526,105 @@
       const ok = await writeBatch(ops);
       if (!ok) throw new Error('删除版本失败');
       if (nextChapter && nextChapter.novelId) await touchNovel(nextChapter.novelId);
+      // R295: 手机生成的完稿在镜像里没有删除 op，本地记住墓碑，由下一次
+      // sync.push（deletedVersionIds）告诉宿主机；推送成功前 pull 也不能把它
+      // 重新写回来。
+      if (version.kind === 'final') noteVersionTombstone(String(id));
       notify();
       return true;
     });
+  }
+
+  // R295: 同步墓碑只记被删除的 final id，放在 localStorage 里足以跨刷新存续；
+  // 真正权威的墓碑保存在宿主机镜像，推送成功返回后这里就可以清掉。
+  const VERSION_TOMBSTONES_KEY = 'nw-version-tombstones-v1';
+
+  function readVersionTombstones() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const parsed = JSON.parse(localStorage.getItem(VERSION_TOMBSTONES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.map((v) => String(v || '').trim()).filter(Boolean).slice(-400) : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writeVersionTombstones(ids) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const unique = Array.from(new Set(ids.map((v) => String(v || '').trim()).filter(Boolean))).slice(-400);
+      if (unique.length) localStorage.setItem(VERSION_TOMBSTONES_KEY, JSON.stringify(unique));
+      else localStorage.removeItem(VERSION_TOMBSTONES_KEY);
+    } catch (err) {
+      /* ignore private-mode quota */
+    }
+  }
+
+  function noteVersionTombstone(id) {
+    if (!id) return;
+    const list = readVersionTombstones();
+    if (!list.includes(String(id))) {
+      list.push(String(id));
+      writeVersionTombstones(list);
+    }
+  }
+
+  function listVersionTombstones() {
+    return readVersionTombstones();
+  }
+
+  function clearVersionTombstones(ids) {
+    if (!Array.isArray(ids) || !ids.length) return;
+    const drop = new Set(ids.map((v) => String(v || '')));
+    writeVersionTombstones(readVersionTombstones().filter((id) => !drop.has(id)));
+  }
+
+  /**
+   * R295: 把镜像里手机（或另一台桌面）留下的 final 写进本机 IndexedDB。
+   * 完稿不可变，只补缺、不覆盖本机已有的同名版本，避免旧镜像回滚后来编辑过的
+   * 元数据；正文照常过 sealContent，让「正文加密」打开时库里不出现明文完稿。
+   * 本机待推送的删除墓碑优先于镜像，避免删完下一秒又被轮询拉回来。
+   */
+  async function applyFinals(versions, allowedChapterIds) {
+    const list = Array.isArray(versions) ? versions : [];
+    if (!list.length) return 0;
+    const allowed = allowedChapterIds instanceof Set
+      ? allowedChapterIds
+      : (Array.isArray(allowedChapterIds) ? new Set(allowedChapterIds.map(String)) : null);
+    const existing = (await readAll('versions')) || [];
+    const have = new Set(existing.map((row) => String(row && row.id)).filter(Boolean));
+    const dead = new Set(readVersionTombstones());
+    const ops = [];
+    for (const row of list) {
+      if (!row || typeof row !== 'object' || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;
+      const id = String(row.id);
+      // R295: 旧镜像或并发推送可能还带着已删章节的完稿；不能把它作为孤儿写回本机。
+      if (allowed && !allowed.has(String(row.chapterId))) continue;
+      if (have.has(id) || dead.has(id)) continue;
+      const body = typeof row.content === 'string' ? row.content : '';
+      if (!body.trim()) continue;
+      const sealedBody = await sealContent(body);
+      const value = {
+        id,
+        chapterId: String(row.chapterId),
+        kind: 'final',
+        content: sealedBody,
+        words: countWords(body),
+        createdAt: Number(row.createdAt) || now(),
+        enc: null,
+      };
+      const label = String(row.label == null ? '' : row.label).trim().slice(0, 80);
+      if (label) value.label = label;
+      const note = String(row.note == null ? '' : row.note).trim().slice(0, 400);
+      if (note) value.note = note;
+      ops.push({ store: 'versions', type: 'put', value });
+      have.add(id);
+    }
+    if (!ops.length) return 0;
+    const ok = await writeBatch(ops);
+    if (!ok) throw new Error('写入手机完稿失败');
+    notify();
+    return ops.length;
   }
 
   /**
@@ -3670,6 +3766,9 @@
         // otherwise encrypted store; the word count stays measured on plaintext.
         const sealedBody = await sealContent(body);
         const localRow = localById.get(String(row.id)) || null;
+        const localPin = localRow && localRow.finalVersionId != null ? String(localRow.finalVersionId) : '';
+        const hasIncomingPin = Object.prototype.hasOwnProperty.call(row, 'finalVersionId');
+        const incomingPin = hasIncomingPin ? String(row.finalVersionId == null ? '' : row.finalVersionId) : localPin;
         ops.push({
           store: 'chapters',
           type: 'put',
@@ -3685,6 +3784,10 @@
             // chapter synced twice dates itself to the second sync.
             createdAt: Number(row.createdAt) || Number(localRow && localRow.createdAt) || stamp,
             updatedAt: stamp,
+            finalVersionId: incomingPin || null,
+            finalVersionAt: incomingPin
+              ? (incomingPin === localPin && localRow && localRow.finalVersionAt ? localRow.finalVersionAt : now())
+              : null,
             enc: null,
           },
         });
@@ -3722,6 +3825,9 @@
     STORES: STORES.slice(),
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     applyBooks: applyBooks,
+    applyFinals: applyFinals,
+    listVersionTombstones: listVersionTombstones,
+    clearVersionTombstones: clearVersionTombstones,
     init: init,
     close: close,
     subscribe: subscribe,

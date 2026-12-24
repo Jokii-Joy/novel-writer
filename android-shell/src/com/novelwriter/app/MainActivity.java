@@ -2,14 +2,29 @@ package com.novelwriter.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * 精神空间 · 安卓 WebView 壳（R279）。
@@ -56,12 +71,15 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         webView.setWebChromeClient(new WebChromeClient());
+        // R292：整本导出时把生成的 TXT/DOCX 字节交给原生层保存。只注册给这份
+        // 本地可信页面；WebView 不导航到远程页面（见下方 shouldOverrideUrlLoading）。
+        webView.addJavascriptInterface(new ExportBridge(), "NWAndroid");
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = request.getUrl().getScheme();
-                // 其余 scheme（intent:、market: 等）一律不交给壳处理。
-                return !("file".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+                // 只允许加载应用私有资产；远程页面不进入带原生导出接口的 WebView。
+                return !"file".equalsIgnoreCase(scheme);
             }
         });
 
@@ -108,5 +126,161 @@ public class MainActivity extends Activity {
             webView = null;
         }
         super.onDestroy();
+    }
+
+    /**
+     * R292：JavaScript bridge for whole-book export.
+     * JS runs on the WebView's JavaBridge thread, so MediaStore / file writes are safe here.
+     */
+    public class ExportBridge {
+        private static final String DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+        @JavascriptInterface
+        public String saveExport(String rawName, String rawMime, String base64Data) {
+            Uri inserted = null;
+            try {
+                if (base64Data == null) return errorJson("导出内容为空");
+                String name = safeExportName(rawName);
+                String mime = normalizedMime(rawMime, name);
+                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                if (bytes == null) return errorJson("导出内容为空");
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        return saveToPublicDownloads(name, mime, bytes);
+                    } catch (Exception publicError) {
+                        // Some vendor ROMs restrict Downloads inserts; still keep the manuscript.
+                        return saveToAppStorage(name, mime, bytes);
+                    }
+                }
+                return saveToAppStorage(name, mime, bytes);
+            } catch (Throwable failure) {
+                String message = failure instanceof OutOfMemoryError
+                    ? "手机内存不足，导出文件太大"
+                    : ((failure.getMessage() == null || failure.getMessage().trim().isEmpty())
+                        ? "保存到手机失败" : failure.getMessage());
+                return errorJson(message);
+            }
+        }
+
+        private String saveToPublicDownloads(String name, String mime, byte[] bytes) throws Exception {
+            ContentResolver resolver = getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(MediaStore.Downloads.MIME_TYPE, mime);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IllegalStateException("无法创建下载文件");
+            boolean committed = false;
+            try {
+                OutputStream out = resolver.openOutputStream(uri, "w");
+                if (out == null) throw new IllegalStateException("无法写入下载文件");
+                try {
+                    out.write(bytes);
+                    out.flush();
+                } finally {
+                    out.close();
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(uri, done, null, null);
+                committed = true;
+
+                String savedName = name;
+                try (android.database.Cursor cursor = resolver.query(uri, new String[]{MediaStore.Downloads.DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        String actual = cursor.getString(0);
+                        if (actual != null && !actual.trim().isEmpty()) savedName = actual;
+                    }
+                } catch (Exception ignored) { /* keep requested name */ }
+                return successJson(savedName, "下载", uri.toString());
+            } finally {
+                if (!committed) {
+                    try { resolver.delete(uri, null, null); } catch (Exception ignored) { /* best effort */ }
+                }
+            }
+        }
+
+        private String saveToAppStorage(String name, String mime, byte[] bytes) throws Exception {
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = new File(getFilesDir(), "downloads");
+            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建导出目录");
+            File target = uniqueFile(dir, name);
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(bytes);
+                out.flush();
+            }
+            return successJson(target.getName(), "应用目录", Uri.fromFile(target).toString());
+        }
+
+        private File uniqueFile(File dir, String name) {
+            File candidate = new File(dir, name);
+            if (!candidate.exists()) return candidate;
+            String stem = name;
+            String extension = "";
+            int dot = name.lastIndexOf('.');
+            if (dot > 0) {
+                stem = name.substring(0, dot);
+                extension = name.substring(dot);
+            }
+            for (int i = 1; i < 1000; i++) {
+                File next = new File(dir, stem + " (" + i + ")" + extension);
+                if (!next.exists()) return next;
+            }
+            return new File(dir, stem + " - " + System.currentTimeMillis() + extension);
+        }
+
+        private String safeExportName(String raw) {
+            String input = raw == null ? "" : raw;
+            StringBuilder cleaned = new StringBuilder();
+            for (int i = 0; i < input.length(); i++) {
+                char ch = input.charAt(i);
+                if (ch < 32 || ch == 127 || "<>:\"/\\|?*".indexOf(ch) >= 0) cleaned.append('_');
+                else cleaned.append(ch);
+            }
+            String name = cleaned.toString().trim();
+            if (name.isEmpty() || ".".equals(name) || "..".equals(name)) name = "novel.txt";
+            if (name.length() > 120) {
+                int dot = name.lastIndexOf('.');
+                String extension = dot > 0 ? name.substring(dot) : "";
+                if (extension.length() > 10) extension = "";
+                int keep = Math.max(1, 120 - extension.length());
+                name = name.substring(0, Math.min(keep, name.length())) + extension;
+            }
+            return name;
+        }
+
+        private String normalizedMime(String rawMime, String name) {
+            String lowerName = name.toLowerCase(java.util.Locale.ROOT);
+            if (lowerName.endsWith(".docx")) return DOCX_MIME;
+            if (lowerName.endsWith(".txt")) return "text/plain";
+            if (DOCX_MIME.equals(rawMime)) return DOCX_MIME;
+            return "text/plain";
+        }
+
+        private String successJson(String filename, String location, String uri) {
+            try {
+                JSONObject result = new JSONObject();
+                result.put("ok", true);
+                result.put("filename", filename);
+                result.put("location", location);
+                result.put("uri", uri == null ? "" : uri);
+                return result.toString();
+            } catch (Exception e) {
+                return "{\"ok\":true,\"filename\":\"export\"}";
+            }
+        }
+
+        private String errorJson(String message) {
+            try {
+                JSONObject result = new JSONObject();
+                result.put("ok", false);
+                result.put("error", message == null ? "保存到手机失败" : message);
+                return result.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"保存到手机失败\"}";
+            }
+        }
     }
 }

@@ -2073,9 +2073,105 @@ window.__ModuleLoader__.load({
       const ok = await writeBatch(ops);
       if (!ok) throw new Error('删除版本失败');
       if (nextChapter && nextChapter.novelId) await touchNovel(nextChapter.novelId);
+      // R295: 手机生成的完稿在镜像里没有删除 op，本地记住墓碑，由下一次
+      // sync.push（deletedVersionIds）告诉宿主机；推送成功前 pull 也不能把它
+      // 重新写回来。
+      if (version.kind === 'final') noteVersionTombstone(String(id));
       notify();
       return true;
     });
+  }
+
+  // R295: 同步墓碑只记被删除的 final id，放在 localStorage 里足以跨刷新存续；
+  // 真正权威的墓碑保存在宿主机镜像，推送成功返回后这里就可以清掉。
+  const VERSION_TOMBSTONES_KEY = 'nw-version-tombstones-v1';
+
+  function readVersionTombstones() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const parsed = JSON.parse(localStorage.getItem(VERSION_TOMBSTONES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.map((v) => String(v || '').trim()).filter(Boolean).slice(-400) : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writeVersionTombstones(ids) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const unique = Array.from(new Set(ids.map((v) => String(v || '').trim()).filter(Boolean))).slice(-400);
+      if (unique.length) localStorage.setItem(VERSION_TOMBSTONES_KEY, JSON.stringify(unique));
+      else localStorage.removeItem(VERSION_TOMBSTONES_KEY);
+    } catch (err) {
+      /* ignore private-mode quota */
+    }
+  }
+
+  function noteVersionTombstone(id) {
+    if (!id) return;
+    const list = readVersionTombstones();
+    if (!list.includes(String(id))) {
+      list.push(String(id));
+      writeVersionTombstones(list);
+    }
+  }
+
+  function listVersionTombstones() {
+    return readVersionTombstones();
+  }
+
+  function clearVersionTombstones(ids) {
+    if (!Array.isArray(ids) || !ids.length) return;
+    const drop = new Set(ids.map((v) => String(v || '')));
+    writeVersionTombstones(readVersionTombstones().filter((id) => !drop.has(id)));
+  }
+
+  /**
+   * R295: 把镜像里手机（或另一台桌面）留下的 final 写进本机 IndexedDB。
+   * 完稿不可变，只补缺、不覆盖本机已有的同名版本，避免旧镜像回滚后来编辑过的
+   * 元数据；正文照常过 sealContent，让「正文加密」打开时库里不出现明文完稿。
+   * 本机待推送的删除墓碑优先于镜像，避免删完下一秒又被轮询拉回来。
+   */
+  async function applyFinals(versions, allowedChapterIds) {
+    const list = Array.isArray(versions) ? versions : [];
+    if (!list.length) return 0;
+    const allowed = allowedChapterIds instanceof Set
+      ? allowedChapterIds
+      : (Array.isArray(allowedChapterIds) ? new Set(allowedChapterIds.map(String)) : null);
+    const existing = (await readAll('versions')) || [];
+    const have = new Set(existing.map((row) => String(row && row.id)).filter(Boolean));
+    const dead = new Set(readVersionTombstones());
+    const ops = [];
+    for (const row of list) {
+      if (!row || typeof row !== 'object' || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;
+      const id = String(row.id);
+      // R295: 旧镜像或并发推送可能还带着已删章节的完稿；不能把它作为孤儿写回本机。
+      if (allowed && !allowed.has(String(row.chapterId))) continue;
+      if (have.has(id) || dead.has(id)) continue;
+      const body = typeof row.content === 'string' ? row.content : '';
+      if (!body.trim()) continue;
+      const sealedBody = await sealContent(body);
+      const value = {
+        id,
+        chapterId: String(row.chapterId),
+        kind: 'final',
+        content: sealedBody,
+        words: countWords(body),
+        createdAt: Number(row.createdAt) || now(),
+        enc: null,
+      };
+      const label = String(row.label == null ? '' : row.label).trim().slice(0, 80);
+      if (label) value.label = label;
+      const note = String(row.note == null ? '' : row.note).trim().slice(0, 400);
+      if (note) value.note = note;
+      ops.push({ store: 'versions', type: 'put', value });
+      have.add(id);
+    }
+    if (!ops.length) return 0;
+    const ok = await writeBatch(ops);
+    if (!ok) throw new Error('写入手机完稿失败');
+    notify();
+    return ops.length;
   }
 
   /**
@@ -4217,6 +4313,9 @@ window.__ModuleLoader__.load({
         // otherwise encrypted store; the word count stays measured on plaintext.
         const sealedBody = await sealContent(body);
         const localRow = localById.get(String(row.id)) || null;
+        const localPin = localRow && localRow.finalVersionId != null ? String(localRow.finalVersionId) : '';
+        const hasIncomingPin = Object.prototype.hasOwnProperty.call(row, 'finalVersionId');
+        const incomingPin = hasIncomingPin ? String(row.finalVersionId == null ? '' : row.finalVersionId) : localPin;
         ops.push({
           store: 'chapters',
           type: 'put',
@@ -4232,6 +4331,10 @@ window.__ModuleLoader__.load({
             // chapter synced twice dates itself to the second sync.
             createdAt: Number(row.createdAt) || Number(localRow && localRow.createdAt) || stamp,
             updatedAt: stamp,
+            finalVersionId: incomingPin || null,
+            finalVersionAt: incomingPin
+              ? (incomingPin === localPin && localRow && localRow.finalVersionAt ? localRow.finalVersionAt : now())
+              : null,
             enc: null,
           },
         });
@@ -4269,6 +4372,9 @@ window.__ModuleLoader__.load({
     STORES: STORES.slice(),
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     applyBooks: applyBooks,
+    applyFinals: applyFinals,
+    listVersionTombstones: listVersionTombstones,
+    clearVersionTombstones: clearVersionTombstones,
     init: init,
     close: close,
     subscribe: subscribe,
@@ -31675,6 +31781,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
               title: String(row.title || ''),
               content: String(row.content || ''),
               order: Number(row.order) || 0,
+              finalVersionId: String(row.finalVersionId || ''),
             })),
           };
         });
@@ -31708,7 +31815,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // but only when the studio is unlocked, which `encryptionOn()` implies.
         // A body that fails to decrypt is left sealed rather than blanked:
         // showing a garbled chapter beats silently deleting it everywhere.
-        if (await NW.crypto.encryptionOn()) {
+        const decryptBodies = await NW.crypto.encryptionOn();
+        if (decryptBodies) {
           for (const book of books) {
             for (const chapter of book.chapters) {
               if (!chapter.content || !NW.crypto.isEncrypted(chapter.content)) continue;
@@ -31720,7 +31828,43 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             }
           }
         }
-        const data = await NW.io.sync.push(books);
+        // R294: only deliberate finals ("完稿") travel with the library. Automatic
+        // snapshots stay on the desktop and never reach the phone or the mirror.
+        // Only listing/reading fields are sent; encrypted final bodies are
+        // decrypted here when possible (same lock guard as chapters).
+        const versions = [];
+        for (const row of snapshot.versions || []) {
+          if (!row || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;
+          let content = String(row.content == null ? '' : row.content);
+          if (decryptBodies && content && NW.crypto.isEncrypted(content)) {
+            try {
+              content = await NW.crypto.decryptText(content);
+            } catch (err) {
+              /* keep the ciphertext */
+            }
+          }
+          const version = {
+            id: String(row.id),
+            chapterId: String(row.chapterId),
+            kind: 'final',
+            content,
+            words: Number.isFinite(Number(row.words)) ? Math.max(0, Math.floor(Number(row.words))) : 0,
+            createdAt: Number(row.createdAt) || 0,
+          };
+          if (row.label != null && String(row.label).trim()) version.label = String(row.label).trim().slice(0, 80);
+          if (row.note != null && String(row.note).trim()) version.note = String(row.note).trim().slice(0, 400);
+          versions.push(version);
+        }
+        // R295: 手机也能产出完稿并在手机上定付印稿。桌面删除的 final 由
+        // tombstones 通知宿主机；成功送达后本地墓碑即可清掉（权威墓碑留在
+        // 镜像里，供下一次 pull 和手机端过滤）。
+        const deletedVersionIds = typeof NW.db.listVersionTombstones === 'function'
+          ? NW.db.listVersionTombstones()
+          : [];
+        const data = await NW.io.sync.push({ books, versions, deletedVersionIds });
+        if (deletedVersionIds.length && typeof NW.db.clearVersionTombstones === 'function') {
+          NW.db.clearVersionTombstones(deletedVersionIds);
+        }
         if (!aliveRef.current) return data;
         setLanSync((prev) =>
           Object.assign({}, prev, {
@@ -31928,13 +32072,17 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
      * because the payload is the whole library and a phone pull is the only
      * consumer, so a 2s lag is invisible.
      */
+    // R293/R294: finals live outside `novels`/`chapters` (saving, deleting or
+    // labelling a final does not always touch the book row), so fold the DB
+    // notification counter in as well. Otherwise the phone's 完稿 list could
+    // stay stale until the next chapter edit.
     const syncSignature = useMemo(() => {
       const novelPart = novels.map((row) => [row && row.id, row && row.updatedAt].join(':')).join(',');
       const chapterPart = chapters
         .map((row) => [row && row.id, row && row.updatedAt, row && row.wordCount].join(':'))
         .join(',');
-      return novelPart + '|' + chapterPart;
-    }, [novels, chapters]);
+      return novelPart + '|' + chapterPart + '|db' + dbTick;
+    }, [novels, chapters, dbTick]);
 
     useEffect(() => {
       if (!ready || locked || !syncSignature) return undefined;
@@ -33425,8 +33573,27 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             });
           });
         }
+        // R295: 手机端现在也会新建完稿、改付印稿。镜像里的 finals 必须先补进
+        // IndexedDB；pin 是否变化仍随 book 的 LWW 时间戳走，所以这一小步放在
+        // “有没有 wanted books”的提前返回之前。
+        const remoteVersions = data && data.library && Array.isArray(data.library.versions)
+          ? data.library.versions
+          : null;
         const remote = data && data.library && Array.isArray(data.library.books) ? data.library.books : [];
-        if (!remote.length) return 0;
+        const liveRemoteChapters = new Set();
+        for (const book of remote) {
+          if (!book || book.deleted === true) continue;
+          for (const chapter of Array.isArray(book.chapters) ? book.chapters : []) {
+            if (chapter && chapter.id != null) liveRemoteChapters.add(String(chapter.id));
+          }
+        }
+        const addedFinals = remoteVersions && typeof NW.db.applyFinals === 'function'
+          ? await NW.db.applyFinals(remoteVersions, liveRemoteChapters)
+          : 0;
+        if (!remote.length) {
+          if (addedFinals) await refreshFinalRows();
+          return addedFinals;
+        }
         const local = new Map();
         for (const row of novelsRef.current) if (row && row.id != null) local.set(String(row.id), row);
         const wanted = [];
@@ -33447,11 +33614,47 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           const ours = Number(mine.updatedAt) || 0;
           if (theirs > ours) wanted.push(book);
         }
-        if (!wanted.length) return 0;
+        if (!wanted.length) {
+          if (addedFinals) await refreshFinalRows();
+          return addedFinals;
+        }
         const touched = await NW.db.applyBooks(wanted);
-        if (!touched) return 0;
+        if (!touched) {
+          if (addedFinals) await refreshFinalRows();
+          return addedFinals;
+        }
+        // applyBooks 已经写入了新的 finalVersionId；正在打开的章节若只有 pin
+        // 变了（正文没变），adoptRemoteChapter 会 deliberately 不重复 setChapter，
+        // 这里单独把付印稿指针同步到 React state，避免 UI 还指着旧版。
+        const openNow = chapterRef.current;
+        if (openNow && openNow.id != null) {
+          let pinnedNow = '';
+          let foundOpen = false;
+          for (const book of wanted) {
+            for (const ch of Array.isArray(book && book.chapters) ? book.chapters : []) {
+              if (ch && String(ch.id) === String(openNow.id)) {
+                pinnedNow = String(ch.finalVersionId || '');
+                foundOpen = true;
+                break;
+              }
+            }
+            if (foundOpen) break;
+          }
+          const wasPinned = String(openNow.finalVersionId || '');
+          if (foundOpen && wasPinned !== pinnedNow) {
+            setChapter((prev) =>
+              prev && prev.id != null && String(prev.id) === String(openNow.id)
+                ? Object.assign({}, prev, {
+                    finalVersionId: pinnedNow || null,
+                    finalVersionAt: pinnedNow ? Date.now() : null,
+                  })
+                : prev
+            );
+          }
+        }
         await refreshNovels();
         await refreshChapters();
+        if (addedFinals || wanted.length) await refreshFinalRows();
         // R47: a pull can also remove chapters, and their annotations go with
         // them. Without this the underlines of a chapter the phone deleted would
         // keep being drawn until the panel was reloaded.
@@ -33462,13 +33665,13 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
         // landed in the database and nowhere else until you switched chapters.
         // Re-read the buffer below, but never over unsaved keystrokes.
         await adoptRemoteChapter(wanted);
-        if (!aliveRef.current) return touched;
+        if (!aliveRef.current) return touched + addedFinals;
         setLanSync((prev) => Object.assign({}, prev, { pulledAt: Date.now(), pulled: touched }));
-        return touched;
+        return touched + addedFinals;
       } catch (err) {
         return 0;
       }
-    }, [refreshNovels, refreshChapters, adoptRemoteChapter, refreshMarks]);
+    }, [refreshNovels, refreshChapters, adoptRemoteChapter, refreshMarks, refreshFinalRows]);
 
     /**
      * Poll for the phone's side.
