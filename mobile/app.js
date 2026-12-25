@@ -18,10 +18,28 @@
   var STORAGE_KEY = 'nw-mobile-v1';
   var THEME_KEY = 'nw-mobile-theme';
   var FONT_KEY = 'nw-mobile-editor-font-size';
+  var EDITOR_FONT_KEY = 'nw-mobile-editor-font-family';
+  var EDITOR_FONT_DEFAULT = 'hei';
   var FONT_MIN = 15;
   var FONT_MAX = 30;
   var FONT_DEFAULT = 19;
   var MAX_OPS_PER_REQUEST = 30;
+  // R309: 黑体、宋体用系统字库；仿宋、楷体、书宋、文楷随应用内嵌（GB2312
+  // 常用字 + ASCII + 标点）。没有收录的生僻字继续由后面的系统字体补齐。
+  var EDITOR_FONT_FILES = [
+    { family: 'NW FangSong', file: 'nw-fangsong.woff2' },
+    { family: 'NW Kai', file: 'nw-kai.woff2' },
+    { family: 'NW ShuSong', file: 'nw-shusong.woff2' },
+    { family: 'NW WenKai', file: 'nw-wenkai.woff2' }
+  ];
+  var EDITOR_FONTS = [
+    { id: 'hei', label: '黑体', stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif' },
+    { id: 'song', label: '宋体', stack: '"Songti SC", "STSong", "SimSun", "宋体", "Noto Serif CJK SC", serif' },
+    { id: 'fangsong', label: '仿宋', stack: '"NW FangSong", "FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "FZFangSong-Z02", "Noto Serif CJK SC", serif' },
+    { id: 'kai', label: '楷体', stack: '"NW Kai", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "楷体", "AR PL UKai CN", "Noto Serif CJK SC", serif' },
+    { id: 'shusong', label: '书宋', stack: '"NW ShuSong", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif CJK SC", "Noto Serif SC", "FZShuSong-Z01", "STSong", "SimSun", serif' },
+    { id: 'wenkai', label: '文楷', stack: '"NW WenKai", "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "KaiTi", "AR PL UKai CN", "Noto Serif CJK SC", serif' }
+  ];
 
   // -------------------------------------------------------------------------
   // small utilities
@@ -337,12 +355,22 @@
 
   function currentTheme() { return storedTheme() || systemTheme(); }
 
+  function setTheme(theme) {
+    var next = theme === 'dark' ? 'dark' : 'light';
+    try { window.localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: still switch for this page */ }
+    applyTheme(next);
+    return next;
+  }
+
   function applyTheme(theme) {
     var dark = theme === 'dark';
     var root = document.documentElement;
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#151412' : '#faf9f5');
+    if (meta) meta.setAttribute('content', dark ? '#0b0b0b' : '#ffffff');
+    try {
+      if (window.NWAndroid && typeof window.NWAndroid.setStatusBarTheme === 'function') window.NWAndroid.setStatusBarTheme(dark ? 'dark' : 'light');
+    } catch (e) { /* browser / older shell: meta theme-color already follows the theme */ }
     var btns = document.querySelectorAll('[data-action="toggle-theme"]');
     var label = dark ? '切换到白天模式' : '切换到夜间模式';
     for (var i = 0; i < btns.length; i += 1) {
@@ -354,9 +382,7 @@
   }
 
   function toggleTheme() {
-    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    try { window.localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: still switch for this page */ }
-    applyTheme(next);
+    return setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
   }
 
   function themeButtonHtml() {
@@ -436,6 +462,57 @@
     return px;
   }
 
+  // R306: typeface is a phone-local reading/writing preference, like font size.
+  // Only the manuscript and its read-only archive use it; app chrome stays sans.
+  function editorFontById(id) {
+    var wanted = String(id == null ? '' : id);
+    for (var i = 0; i < EDITOR_FONTS.length; i += 1) {
+      if (EDITOR_FONTS[i].id === wanted) return EDITOR_FONTS[i];
+    }
+    return null;
+  }
+
+  function storedEditorFontFamily() {
+    try {
+      var raw = window.localStorage.getItem(EDITOR_FONT_KEY);
+      var face = editorFontById(raw);
+      return face ? face.id : '';
+    } catch (e) { return ''; }
+  }
+
+  function currentEditorFontFamily() {
+    return storedEditorFontFamily() || EDITOR_FONT_DEFAULT;
+  }
+
+  function applyEditorFontFamily(value) {
+    var face = editorFontById(value) || editorFontById(EDITOR_FONT_DEFAULT);
+    var root = document.documentElement;
+    root.style.setProperty('--editor-font-family', face.stack);
+    root.setAttribute('data-editor-font', face.id);
+    var triggerLabel = document.getElementById('editorFontBtnLabel');
+    if (triggerLabel) triggerLabel.textContent = face.label;
+    var trigger = document.getElementById('editorFontBtn');
+    if (trigger) {
+      trigger.setAttribute('aria-label', '正文字体：' + face.label + '，点击切换');
+      trigger.setAttribute('title', '当前正文字体：' + face.label);
+    }
+    return face.id;
+  }
+
+  function setEditorFontFamily(value) {
+    var id = applyEditorFontFamily(value);
+    try { window.localStorage.setItem(EDITOR_FONT_KEY, id); } catch (e) { /* private mode: still applies */ }
+    return id;
+  }
+
+  function editorFontTriggerHtml() {
+    var activeId = currentEditorFontFamily();
+    var active = editorFontById(activeId) || editorFontById(EDITOR_FONT_DEFAULT);
+    return '<button type="button" class="editor-font-btn" id="editorFontBtn" data-action="open-font-picker" aria-label="正文字体：' + esc(active.label) + '，点击切换" title="当前正文字体：' + esc(active.label) + '" aria-haspopup="dialog">' +
+      '<span id="editorFontBtnLabel">' + esc(active.label) + '</span>' +
+    '</button>';
+  }
+
   function fontSizeControlHtml() {
     var size = currentEditorFontSize();
     var def = defaultEditorFontSize();
@@ -466,12 +543,8 @@
     { key: '\u3000\u3000', label: 'Tab', name: '两个全角空格缩进', tab: true },
     { key: '，', label: '，', name: '逗号' },
     { key: '。', label: '。', name: '句号' },
-    { key: '、', label: '、', name: '顿号' },
-    { key: '？', label: '？', name: '问号' },
-    { key: '！', label: '！', name: '感叹号' },
-    { open: '“', close: '”', label: '“”', name: '双引号' },
     { key: '：', label: '：', name: '冒号' },
-    { open: '‘', close: '’', label: '‘’', name: '单引号' }
+    { open: '“', close: '”', label: '“”', name: '双引号' }
   ];
 
   // R287：每个章节各留一份轻量撤销栈（只存输入前的快照，最多 80 步 / 60 万字符）。
@@ -769,6 +842,10 @@
   var tickTimer = null;
   var syncInFlight = null;
   var forceResync = false;
+  // R307：手机上长按书/章进入删除确认（仍在手机上显式确认后才修改并排队）。
+  var longPress = null;
+  var longPressClickGuardUntil = 0;
+  var longPressClickGuardRow = null;
 
   // -------------------------------------------------------------------------
   // R283：应用内导航历史（让安卓系统返回键/WebView.goBack 逐级返回）
@@ -1025,6 +1102,14 @@
     return null;
   }
 
+  function findChapterIndex(book, chapterId) {
+    if (!book || !Array.isArray(book.chapters)) return -1;
+    for (var i = 0; i < book.chapters.length; i += 1) {
+      if (String(book.chapters[i].id) === String(chapterId)) return i;
+    }
+    return -1;
+  }
+
   // 完稿列表（kind:'final'，且章节当前还在这本书里）。
   // 防御旧缓存或旧宿主仍夹带自动快照，列表读取时再筛一次。
   function versionsForBook(book) {
@@ -1244,7 +1329,9 @@
   }
 
   function docxBodyParagraph(line) {
-    var text = String(line == null ? '' : line);
+    // Word 已为正文加 2 字符首行缩进；编辑器的 Tab 会写入两个全角空格，
+    // 先移除行首缩进，避免在 Word 里叠加成 4 个字符。
+    var text = String(line == null ? '' : line).replace(/^[\s\uFEFF]+/, '');
     var indent = /\S/.test(text) ? '<w:ind w:firstLine="560" w:firstLineChars="200"/>' : '';
     return '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:line="360" w:lineRule="auto"/>' + indent + '<w:jc w:val="both"/></w:pPr>' +
       docxRuns(text, DOCX_RPR_BODY) + '</w:p>';
@@ -1260,7 +1347,7 @@
       '<w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="ar-SA"/>' +
       '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
       '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>' +
-      '<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:ind w:firstLine="560" w:firstLineChars="200"/><w:jc w:val="both"/></w:pPr>' +
+      '<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>' +
       '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
       '<w:pPr><w:spacing w:before="240" w:after="360" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr>' +
@@ -1629,6 +1716,192 @@
   function closeSheet() { state.sheetOpen = false; renderOverlays(); }
   function closeModal() { state.modal = null; renderOverlays(); }
 
+  // -------------------------------------------------------------------------
+  // R307：删除书 / 章 / 单篇完稿
+  // 手机上先明确确认，再乐观更新并把删除操作排进同步队列；离线时也不会丢。
+  // -------------------------------------------------------------------------
+  function dropPendingOps(predicate) {
+    var kept = [];
+    var ops = Array.isArray(state.pendingOps) ? state.pendingOps : [];
+    for (var i = 0; i < ops.length; i += 1) {
+      var op = ops[i];
+      if (op && predicate(op)) continue;
+      kept.push(op);
+    }
+    state.pendingOps = kept;
+  }
+
+  function openDeleteDialog(kind, bookId, chapterId, versionId) {
+    var book = findBook(bookId);
+    if (!book) {
+      showToast('这本书已经不在书架上了');
+      syncNow('manual');
+      return false;
+    }
+    var targetChapterId = String(chapterId || '');
+    var targetVersionId = String(versionId || '');
+    if (kind === 'chapter' && !findChapterInBook(book, targetChapterId)) {
+      showToast('这一章已经不在书架上了');
+      syncNow('manual');
+      return false;
+    }
+    if (kind === 'version') {
+      var version = findVersionForBook(book, targetVersionId);
+      if (!version) {
+        showToast('这一版已经不在手机里了，正在刷新完稿');
+        syncNow('manual');
+        return false;
+      }
+      targetChapterId = String(version.chapterId);
+    }
+    var returnModal = state.modal && state.modal.type !== 'confirmDelete' ? state.modal : null;
+    state.sheetOpen = false;
+    state.modal = {
+      type: 'confirmDelete',
+      targetKind: kind,
+      bookId: String(book.id),
+      chapterId: targetChapterId,
+      versionId: targetVersionId,
+      returnModal: returnModal,
+      focusId: 'deleteDialogCancel'
+    };
+    renderOverlays();
+    return true;
+  }
+
+  function cancelDeleteDialog() {
+    var current = state.modal;
+    if (!current || current.type !== 'confirmDelete') return;
+    state.modal = current.returnModal || null;
+    renderOverlays();
+  }
+
+  function removeDraftsFor(bookId, chapterIds) {
+    Object.keys(state.drafts || {}).forEach(function (key) {
+      var d = state.drafts[key];
+      if (!d) { delete state.drafts[key]; return; }
+      var dBook = String(d.bookId || '');
+      var dChapter = String(d.chapterId || key);
+      if (dBook === String(bookId) && (!chapterIds || chapterIds[dChapter])) delete state.drafts[key];
+    });
+  }
+
+  function performDeleteBook(modal) {
+    var book = findBook(modal.bookId);
+    if (!book) { state.modal = null; state.view = 'shelf'; state.bookId = null; state.chapterId = null; collapseHistoryToRoot(); renderOverlays(); render(); return; }
+    var bookId = String(book.id);
+    var title = book.title;
+    var chapterIds = {};
+    for (var i = 0; i < book.chapters.length; i += 1) {
+      chapterIds[String(book.chapters[i].id)] = true;
+      resetUndoHistory(book.chapters[i].id);
+    }
+    removeDraftsFor(bookId, null);
+    state.library.versions = (state.library.versions || []).filter(function (v) {
+      return !v || !chapterIds[String(v.chapterId)];
+    });
+    dropPendingOps(function (op) { return String(op.bookId || '') === bookId; });
+    var now = Date.now();
+    book.chapters = [];
+    book.deleted = true;
+    book.updatedAt = now;
+    state.pendingOps.push({ opId: newOpId(), type: 'deleteBook', bookId: bookId });
+    state.modal = null;
+    state.sheetOpen = false;
+    state.view = 'shelf';
+    state.bookId = null;
+    state.chapterId = null;
+    collapseHistoryToRoot();
+    renderOverlays();
+    render();
+    window.scrollTo(0, 0);
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    showToast('已删除《' + title + '》' + (window.__NW_OFFLINE__ || state.syncError ? '，会自动同步到电脑' : ''), 2800);
+  }
+
+  function performDeleteChapter(modal) {
+    var book = findBook(modal.bookId);
+    var chapterId = String(modal.chapterId || '');
+    var index = book ? findChapterIndex(book, chapterId) : -1;
+    if (!book || index < 0) { syncNow('manual'); return; }
+    var chapter = book.chapters[index];
+    var title = chapter.title || '未命名章节';
+    var ids = {};
+    ids[chapterId] = true;
+    book.chapters.splice(index, 1);
+    state.library.versions = (state.library.versions || []).filter(function (v) {
+      return !v || !(String(v.chapterId) === chapterId);
+    });
+    removeDraftsFor(book.id, ids);
+    resetUndoHistory(chapterId);
+    dropPendingOps(function (op) {
+      if (String(op.bookId || '') !== String(book.id)) return false;
+      if (String(op.chapterId || '') === chapterId) return true;
+      return op.type === 'setFinalVersion' && String(op.previousVersionId || '') === chapterId;
+    });
+    var now = Date.now();
+    book.updatedAt = now;
+    state.pendingOps.push({ opId: newOpId(), type: 'deleteChapter', bookId: book.id, chapterId: chapterId });
+    var fromEditor = state.view === 'editor' && String(state.chapterId || '') === chapterId;
+    if (fromEditor) {
+      state.view = 'book';
+      state.chapterId = null;
+      replaceCurrentViewHistory();
+    }
+    state.modal = null;
+    state.sheetOpen = false;
+    render();
+    renderOverlays();
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    showToast('已删除「' + title + '」' + (window.__NW_OFFLINE__ || state.syncError ? '，会自动同步到电脑' : ''), 2800);
+  }
+
+  function performDeleteVersion(modal) {
+    var book = findBook(modal.bookId);
+    var versionId = String(modal.versionId || '');
+    var version = book ? findVersionForBook(book, versionId) : null;
+    if (!book || !version) { syncNow('manual'); return; }
+    var chapter = findChapterInBook(book, version.chapterId);
+    var wasPin = isPrintCopy(chapter, version);
+    state.library.versions = (state.library.versions || []).filter(function (v) {
+      return !v || String(v.id) !== versionId;
+    });
+    if (wasPin && chapter) {
+      delete chapter.finalVersionId;
+      delete chapter.finalVersionAt;
+    }
+    dropPendingOps(function (op) {
+      if (String(op.bookId || '') !== String(book.id)) return false;
+      if (op.type === 'saveFinal' || op.type === 'deleteVersion') return String(op.versionId || '') === versionId;
+      if (op.type === 'setFinalVersion') {
+        return String(op.versionId || '') === versionId ||
+          (String(op.versionId || '') === '' && String(op.previousVersionId || '') === versionId);
+      }
+      return false;
+    });
+    var now = Date.now();
+    book.updatedAt = now;
+    state.pendingOps.push({ opId: newOpId(), type: 'deleteVersion', bookId: book.id, chapterId: String(version.chapterId), versionId: versionId });
+    state.modal = { type: 'versions', bookId: book.id };
+    renderOverlays();
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    showToast('已删除这份完稿' + (wasPin ? '，并取消付印标记' : '') + (window.__NW_OFFLINE__ || state.syncError ? '，会自动同步到电脑' : ''), 3000);
+  }
+
+  function confirmDeleteDialog() {
+    var current = state.modal;
+    if (!current || current.type !== 'confirmDelete') return;
+    if (current.targetKind === 'book') performDeleteBook(current);
+    else if (current.targetKind === 'chapter') performDeleteChapter(current);
+    else if (current.targetKind === 'version') performDeleteVersion(current);
+  }
+
   function renderOverlays() {
     var root = document.getElementById('modalRoot');
     if (!root) return;
@@ -1667,7 +1940,6 @@
         '<button type="button" class="addr-pick" data-action="offline-use-addr" data-addr="' + esc(base) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">' +
           '<span class="addr-dot" aria-hidden="true"></span>' +
           '<span class="addr-text">' + esc(label) + '</span>' +
-          (isActive ? '<span class="addr-badge">当前</span>' : '') +
         '</button>' +
         (savedApis.length > 1
           ? '<button type="button" class="addr-del" data-action="offline-remove-addr" data-addr="' + esc(base) + '" aria-label="删除地址 ' + esc(label) + '">×</button>'
@@ -1676,37 +1948,30 @@
     }).join('');
     var addrForm = canEditAddr
       ? '<form class="offline-addr" id="offlineAddrForm" autocomplete="off" novalidate>' +
-          '<label class="field-label" for="offlineAddrInput">常用电脑地址（自动切换）</label>' +
           '<div class="addr-list" id="offlineAddrList" role="group" aria-label="已保存的同步地址">' + addrItems + '</div>' +
-          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="添加地址，例如 192.168.1.20:41288">' +
-          '<p class="sheet-addr-hint">地址会记在这台手机里；当前地址连不上时，会自动尝试列表中的其他地址并切换到能用的那个。只填 IP 也可以，默认 http 和 41288 端口。</p>' +
-          '<button type="submit" class="btn btn-ghost btn-block">添加地址并连接</button>' +
+          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="电脑同步地址" placeholder="电脑地址，如 192.168.1.20:41288">' +
+          '<button type="submit" class="menu-action sheet-addr-submit">连接</button>' +
         '</form>'
       : '';
-    var downloadBtn = offline ? '' : '<button class="btn btn-ghost btn-block" data-action="offline-download">' + (state.exporting ? '正在准备离线版…' : '下载离线版（无网也能写）') + '</button>';
-    var sheetNote = offline
-      ? '离线版：没有 Wi-Fi 时也能打开写作，改动先存在本机；回到常用 Wi-Fi 并打开电脑端后会自动补同步。在列表里点一个地址即可切换；当前地址连不上时，也会自动换到其他可用地址。两边同时改了同一章时，两份都会保留。'
-      : '同一 Wi-Fi 下自动同步；下载离线版后，断网也能打开写作，回到 Wi-Fi 并打开电脑端会自动补同步。离线文件含本机配对凭据，请勿转发。两边同时改同一章时，两份都会保留。';
+    var downloadBtn = offline ? '' : '<button type="button" class="menu-action menu-action-quiet offline-download-btn" data-action="offline-download">' + (state.exporting ? '正在准备…' : '下载离线版') + '</button>';
+    var statusLine = esc(status.text) + (pending ? ' ' + pending + ' 项' : '') +
+      (s.hostName ? '<span class="sheet-status-sep" aria-hidden="true"> · </span>' + esc(s.hostName) : '');
     return '' +
       '<div class="sheet-overlay" data-overlay="sheet">' +
-        '<div class="sheet" role="dialog" aria-modal="true" aria-label="连接与同步">' +
-          '<div class="sheet-grip"></div>' +
-          '<h2 class="sheet-title">连接与同步</h2>' +
-          '<p class="sheet-sub">精神空间 · ' + (offline ? '离线版' : '手机版') + '</p>' +
-          '<div class="conn-card">' +
-            '<div class="conn-line"><span class="k">电脑</span><span class="v">' + esc(s.hostName || '我的电脑') + '</span></div>' +
-            '<div class="conn-line"><span class="k">状态</span><span class="v ' + (status.cls === 'ok' ? 'good' : '') + '">' + esc(status.text) + '</span></div>' +
-            '<div class="conn-line"><span class="k">上次同步</span><span class="v">' + esc(formatRelative(state.lastSyncAt)) + '</span></div>' +
-            '<div class="conn-line"><span class="k">待同步</span><span class="v">' + (pending ? pending + ' 项改动' : '没有') + '</span></div>' +
+        '<div class="sheet menu-page" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">' +
+          '<div class="menu-page-head sheet-head">' +
+            '<div class="menu-page-head-text">' +
+              '<h2 class="menu-page-title sheet-title" id="sheetTitle">连接与同步</h2>' +
+            '</div>' +
+            '<button type="button" class="menu-close sheet-close" data-action="close-sheet" aria-label="关闭连接与同步菜单">' + ICON.close + '</button>' +
           '</div>' +
+          '<p class="sheet-status ' + status.cls + '">' + statusLine + '</p>' +
           addrForm +
           '<div class="sheet-actions">' +
-            '<button class="btn btn-primary btn-block" data-action="sheet-sync">' + ICON.sync + '立即同步</button>' +
             downloadBtn +
-            '<button class="btn btn-ghost btn-block" data-action="sheet-repair">重新配对 / 换一台电脑</button>' +
-            '<button class="btn btn-danger btn-block" data-action="sheet-unpair">断开此手机</button>' +
+            '<button type="button" class="menu-action menu-action-quiet" data-action="sheet-repair">重新配对</button>' +
+            '<button type="button" class="menu-action menu-action-quiet" data-action="sheet-unpair">断开此手机</button>' +
           '</div>' +
-          '<p class="sheet-note">' + sheetNote + '</p>' +
         '</div>' +
       '</div>';
   }
@@ -1714,6 +1979,60 @@
   function renderModalHTML() {
     var modal = state.modal;
     if (!modal) return '';
+    if (modal.type === 'editorMenu') {
+      var es = currentEditorFontSize();
+      var ed = defaultEditorFontSize();
+      var edDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      return '' +
+        '<div class="modal-overlay menu-overlay" data-overlay="modal">' +
+          '<div class="modal-card menu-page editor-menu-card" role="dialog" aria-modal="true" aria-labelledby="editorMenuTitle">' +
+            '<div class="menu-page-head editor-menu-head">' +
+              '<h2 class="menu-page-title editor-menu-title" id="editorMenuTitle">显示与完稿</h2>' +
+              '<button type="button" class="menu-close editor-menu-close" data-action="modal-close" aria-label="关闭显示与完稿">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="editor-menu-controls">' +
+            '<div class="editor-menu-row">' +
+              '<span class="editor-menu-label">字号</span>' +
+              '<div class="font-ctl" role="group" aria-label="正文字号">' +
+                '<button type="button" class="font-step" data-action="font-dec" aria-label="缩小正文字号" title="缩小字号"' + (es <= FONT_MIN ? ' disabled' : '') + '>A−</button>' +
+                '<button type="button" class="font-size-val" id="editorFontValue" data-action="font-reset" aria-live="polite" aria-label="当前正文字号 ' + es + ' 像素，点按恢复默认 ' + ed + ' 像素" title="当前 ' + es + 'px · 点按恢复默认 ' + ed + 'px">' + es + '</button>' +
+                '<button type="button" class="font-step" data-action="font-inc" aria-label="放大正文字号" title="放大字号"' + (es >= FONT_MAX ? ' disabled' : '') + '>A+</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="editor-menu-row">' +
+              '<span class="editor-menu-label">外观</span>' +
+              '<div class="editor-theme-group" role="group" aria-label="外观">' +
+                '<button type="button" class="editor-theme-choice" data-action="editor-theme" data-theme="light" aria-pressed="' + (edDark ? 'false' : 'true') + '">日间</button>' +
+                '<button type="button" class="editor-theme-choice" data-action="editor-theme" data-theme="dark" aria-pressed="' + (edDark ? 'true' : 'false') + '">夜间</button>' +
+              '</div>' +
+            '</div>' +
+            '</div>' +
+            '<div class="editor-menu-save">' +
+              '<button type="button" class="menu-action editor-save-final-btn" data-action="save-final" data-book="' + esc(state.bookId || '') + '" data-chapter="' + esc(state.chapterId || '') + '">保存为完稿</button>' +
+              '<p class="editor-menu-note">完稿会留存这一刻的正文；导出整本时优先采用已定的付印稿。</p>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'bookMenu') {
+      var menuBook = findBook(modal.bookId);
+      if (!menuBook) return '';
+      var menuFinalCount = versionsForBook(menuBook).length;
+      return '' +
+        '<div class="modal-overlay book-menu-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card" role="dialog" aria-modal="true" aria-labelledby="bookMenuTitle">' +
+            '<div class="book-menu-head">' +
+              '<h2 class="book-menu-title" id="bookMenuTitle">《' + esc(menuBook.title) + '》</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭本书操作">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="book-menu-list">' +
+              '<button type="button" class="book-menu-item" data-action="open-export" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">导出整本</span><span class="book-menu-note">Word · TXT</span></button>' +
+              '<button type="button" class="book-menu-item" data-action="open-versions" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">完稿</span><span class="book-menu-note">' + menuFinalCount + ' 篇</span></button>' +
+              '<button type="button" class="book-menu-item" data-action="rename-book" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">修改书名</span></button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'versions') {
       var vBook = findBook(modal.bookId);
       if (!vBook) return '';
@@ -1725,9 +2044,10 @@
         var dPinned = isPrintCopy(dChapter, detail);
         var dNote = detail.note ? '<p class="versions-note">' + esc(detail.note) + '</p>' : '';
         var dBody = String(detail.content == null ? '' : detail.content);
+        var dDelete = '<button type="button" class="flat-text-btn versions-delete-btn is-danger" data-action="ask-delete-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" aria-label="删除这份完稿">删除</button>';
         var dFoot = dPinned
-          ? '<div class="versions-foot"><span class="versions-pin-note">当前付印稿</span><button type="button" class="btn btn-text btn-small versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="0" aria-label="取消这一稿的付印标记">取消付印标记</button></div>'
-          : '<div class="versions-foot"><button type="button" class="btn btn-ghost btn-small versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="1" aria-label="把这一稿定为付印稿">定为付印稿</button></div>';
+          ? '<div class="versions-foot"><span class="versions-pin-note">当前付印稿</span><span class="versions-foot-actions"><button type="button" class="flat-text-btn versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="0" aria-label="取消这一稿的付印标记">取消付印标记</button>' + dDelete + '</span></div>'
+          : '<div class="versions-foot"><button type="button" class="flat-text-btn is-primary versions-pin-btn" data-action="pin-version" data-book="' + esc(vBook.id) + '" data-version="' + esc(detail.id) + '" data-pin="1" aria-label="把这一稿定为付印稿">定为付印稿</button>' + dDelete + '</div>';
         return '' +
           '<div class="modal-overlay" data-overlay="modal">' +
             '<div class="modal-card versions-card" role="dialog" aria-modal="true" aria-labelledby="versionsTitle">' +
@@ -1781,6 +2101,68 @@
           '</div>' +
         '</div>';
     }
+    if (modal.type === 'fontPicker') {
+      var fpActiveId = currentEditorFontFamily();
+      var fpItems = '';
+      for (var fi = 0; fi < EDITOR_FONTS.length; fi += 1) {
+        var fpFace = EDITOR_FONTS[fi];
+        var fpActive = fpFace.id === fpActiveId;
+        fpItems += '<button type="button" class="font-picker-item' + (fpActive ? ' is-active' : '') + '" data-action="pick-font" data-font="' + esc(fpFace.id) + '" aria-pressed="' + (fpActive ? 'true' : 'false') + '">' +
+          '<span class="font-picker-name" style="font-family:' + esc(fpFace.stack) + '">' + esc(fpFace.label) + '</span>' +
+          (fpActive ? '<span class="font-picker-current" aria-hidden="true">当前</span>' : '') +
+        '</button>';
+      }
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card font-picker-card" role="dialog" aria-modal="true" aria-labelledby="fontPickerTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="fontPickerTitle">正文字体</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭字体选择">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="font-picker-list" role="group" aria-label="正文字体">' + fpItems + '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'confirmDelete') {
+      var deleteKind = String(modal.targetKind || '');
+      var deleteBook = findBook(modal.bookId);
+      if (!deleteBook) return '';
+      var deleteTitle = '删除';
+      var deleteDesc = '';
+      var deleteButtonLabel = '删除';
+      if (deleteKind === 'book') {
+        deleteTitle = '删除这本书？';
+        deleteDesc = '《' + esc(deleteBook.title) + '》里的全部章节和完稿会一起从手机和电脑上删除，无法恢复。';
+      } else if (deleteKind === 'chapter') {
+        var deleteChapter = findChapterInBook(deleteBook, modal.chapterId);
+        if (!deleteChapter) return '';
+        deleteTitle = '删除这一章？';
+        deleteDesc = '「' + esc(deleteChapter.title || '未命名章节') + '」和它的全部完稿会从手机和电脑上删除，无法恢复。';
+      } else if (deleteKind === 'version') {
+        var deleteVersion = findVersionForBook(deleteBook, modal.versionId);
+        if (!deleteVersion) return '';
+        var deleteVersionChapter = findChapterInBook(deleteBook, deleteVersion.chapterId);
+        deleteTitle = '删除这份完稿？';
+        deleteDesc = '《' + esc(deleteBook.title) + '》' + (deleteVersionChapter ? ' · ' + esc(deleteVersionChapter.title || '未命名章节') : '') + ' 的这份完稿会从手机和电脑上删除，无法恢复。';
+        if (isPrintCopy(deleteVersionChapter, deleteVersion)) deleteDesc += '这一稿目前是付印稿，删除后这一章会取消付印标记。';
+      } else {
+        return '';
+      }
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card delete-dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="deleteDialogTitle" aria-describedby="deleteDialogDesc">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="deleteDialogTitle">' + esc(deleteTitle) + '</h2>' +
+              '<button type="button" class="book-menu-close" data-action="cancel-delete" aria-label="关闭删除确认">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc is-long delete-dialog-desc" id="deleteDialogDesc">' + esc(deleteDesc) + '</p>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" id="deleteDialogCancel" data-action="cancel-delete">取消</button>' +
+              '<button type="button" class="flat-text-btn is-danger delete-confirm-btn" data-action="confirm-delete">' + esc(deleteButtonLabel) + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'exportBook') {
       var exportBook = findBook(modal.bookId);
       if (!exportBook) return '';
@@ -1797,37 +2179,40 @@
         exportPolicy = '各章尚未定付印稿，会按当前正文导出（包括还没同步到电脑的改动）。';
       }
       return '' +
-        '<div class="modal-overlay" data-overlay="modal">' +
-          '<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportBookTitle">' +
-            '<h2 class="modal-title" id="exportBookTitle">导出整本书</h2>' +
-            '<p class="modal-desc">《' + esc(exportBook.title) + '》 · 共 ' + exportBook.chapters.length + ' 章。' + exportPolicy + '会整理成一份文件，保存到手机的「下载」或本应用目录。</p>' +
-            '<div class="export-options">' +
-              '<button type="button" class="btn btn-primary btn-block export-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="docx">' +
-                '<span class="export-option-name">Word 文档</span><span class="export-option-note">.docx · 保留章节和排版，适合打印、投稿</span>' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card" role="dialog" aria-modal="true" aria-labelledby="exportBookTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="exportBookTitle">导出整本</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭导出整本">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-sub">《' + esc(exportBook.title) + '》 · 共 ' + exportBook.chapters.length + ' 章</p>' +
+            '<p class="flat-dialog-desc">' + exportPolicy + '整理成一份文件，保存到手机的「下载」或本应用目录。</p>' +
+            '<div class="export-options flat-options">' +
+              '<button type="button" class="export-option flat-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="docx">' +
+                '<span class="export-option-name">Word 文档</span><span class="export-option-note">.docx · 保留章节与排版，适合打印、投稿</span>' +
               '</button>' +
-              '<button type="button" class="btn btn-ghost btn-block export-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="txt">' +
+              '<button type="button" class="export-option flat-option" data-action="export-format" data-book="' + esc(exportBook.id) + '" data-format="txt">' +
                 '<span class="export-option-name">TXT 文本</span><span class="export-option-note">.txt · 纯文字，便于复制和分享</span>' +
               '</button>' +
             '</div>' +
-            '<div class="modal-actions">' +
-              '<button type="button" class="btn btn-ghost" data-action="modal-close">取消</button>' +
-            '</div>' +
+            '<div class="flat-dialog-actions"><button type="button" class="flat-text-btn" data-action="modal-close">取消</button></div>' +
           '</div>' +
         '</div>';
     }
     if (modal.type === 'newBook') {
       return '' +
-        '<div class="modal-overlay" data-overlay="modal">' +
-          '<form class="modal-card" id="newBookForm" autocomplete="off">' +
-            '<h2 class="modal-title">新建一本书</h2>' +
-            '<p class="modal-desc">书名和作者之后都可以改。它会自动同步到电脑的精神空间。</p>' +
-            '<label class="field-label" for="newBookTitle">书名</label>' +
-            '<input class="input" id="newBookTitle" name="title" maxlength="200" placeholder="比如：长夜将明" required>' +
-            '<label class="field-label" for="newBookAuthor">作者（可不填）</label>' +
-            '<input class="input" id="newBookAuthor" name="author" maxlength="120" placeholder="笔名">' +
-            '<div class="modal-actions">' +
-              '<button type="button" class="btn btn-ghost" data-action="modal-close">取消</button>' +
-              '<button type="submit" class="btn btn-primary">创建</button>' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<form class="modal-card book-menu-card flat-dialog-card" id="newBookForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="newBookTitleHeading">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="newBookTitleHeading">新建一本书</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭新建书籍">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc">书稿会保存在手机上，并自动同步到电脑的精神空间。</p>' +
+            '<label class="flat-field-label" for="newBookTitle">书名</label>' +
+            '<input class="flat-input" id="newBookTitle" name="title" maxlength="200" placeholder="比如：长夜将明" required>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
+              '<button type="submit" class="flat-text-btn is-primary">创建</button>' +
             '</div>' +
           '</form>' +
         '</div>';
@@ -1835,38 +2220,47 @@
     if (modal.type === 'renameBook') {
       var book = findBook(modal.bookId);
       return '' +
-        '<div class="modal-overlay" data-overlay="modal">' +
-          '<form class="modal-card" id="renameBookForm" autocomplete="off">' +
-            '<h2 class="modal-title">修改书名</h2>' +
-            '<p class="modal-desc">只改书名，不会动书里的章节和正文。</p>' +
-            '<label class="field-label" for="renameBookTitle">书名</label>' +
-            '<input class="input" id="renameBookTitle" name="title" maxlength="200" value="' + esc(book ? book.title : '') + '" required>' +
-            '<div class="modal-actions">' +
-              '<button type="button" class="btn btn-ghost" data-action="modal-close">取消</button>' +
-              '<button type="submit" class="btn btn-primary">保存</button>' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<form class="modal-card book-menu-card flat-dialog-card" id="renameBookForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="renameBookTitleHeading">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="renameBookTitleHeading">修改书名</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭修改书名">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc">只改书名，不会动书里的章节和正文。</p>' +
+            '<label class="flat-field-label" for="renameBookTitle">书名</label>' +
+            '<input class="flat-input" id="renameBookTitle" name="title" maxlength="200" value="' + esc(book ? book.title : '') + '" placeholder="输入书名" required>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
+              '<button type="submit" class="flat-text-btn is-primary">保存</button>' +
             '</div>' +
           '</form>' +
         '</div>';
     }
     if (modal.type === 'repair') {
       return '' +
-        '<div class="modal-overlay" data-overlay="modal">' +
-          '<div class="modal-card" role="dialog" aria-modal="true">' +
-            '<h2 class="modal-title">换一台设备或重新配对</h2>' +
-            '<p class="modal-desc">在电脑上打开精神空间的「设置 → 手机」，点「生成手机配对码」（或「换一个二维码」），然后用手机重新扫一扫。新的二维码会直接打开一个连接页面，配对完成后自动回到书架。</p>' +
-            '<div class="modal-actions"><button type="button" class="btn btn-primary btn-block" data-action="modal-close">知道了</button></div>' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card" role="dialog" aria-modal="true" aria-labelledby="repairTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="repairTitle">换一台设备或重新配对</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭重新配对说明">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc is-long">在电脑上打开精神空间的「设置 → 手机」，点「生成手机配对码」（或「换一个二维码」），然后用手机重新扫一扫。新的二维码会直接打开一个连接页面，配对完成后自动回到书架。</p>' +
+            '<div class="flat-dialog-actions"><button type="button" class="flat-text-btn is-primary" data-action="modal-close">知道了</button></div>' +
           '</div>' +
         '</div>';
     }
     if (modal.type === 'unpair') {
       return '' +
-        '<div class="modal-overlay" data-overlay="modal">' +
-          '<div class="modal-card" role="dialog" aria-modal="true">' +
-            '<h2 class="modal-title">断开这台手机？</h2>' +
-            '<p class="modal-desc">会清除本机保存的配对凭据和缓存。已经同步到电脑上的内容不受影响；本机还没有同步到电脑的改动会丢失。</p>' +
-            '<div class="modal-actions">' +
-              '<button type="button" class="btn btn-ghost" data-action="modal-close">取消</button>' +
-              '<button type="button" class="btn btn-danger" data-action="confirm-unpair">断开</button>' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card" role="dialog" aria-modal="true" aria-labelledby="unpairTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="unpairTitle">断开这台手机？</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭断开连接">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc is-long">会清除本机保存的配对凭据和缓存。已经同步到电脑上的内容不受影响；本机还没有同步到电脑的改动会丢失。</p>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
+              '<button type="button" class="flat-text-btn is-primary" data-action="confirm-unpair">断开</button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -1887,7 +2281,7 @@
       return { cls: 'warn', text: '未连接电脑' };
     }
     if (hasPendingChanges()) return { cls: 'dirty', text: '待同步' };
-    if (state.lastSyncAt) return { cls: 'ok', text: '已同步 ' + formatClock(state.lastSyncAt) };
+    if (state.lastSyncAt) return { cls: 'ok', text: '已同步' };
     return { cls: 'ok', text: '已连接' };
   }
 
@@ -1948,7 +2342,7 @@
         '<div class="top-actions">' +
           '<button class="status-chip" id="statusChip" data-action="sync" aria-label="立即同步"><span class="status-dot"></span><span id="statusText">同步</span></button>' +
           themeButtonHtml() +
-          '<button class="icon-btn" data-action="open-menu" aria-label="连接与同步菜单">' + ICON.menu + '</button>' +
+          '<button type="button" class="icon-btn top-more-btn" data-action="open-menu" aria-label="连接与同步菜单" aria-haspopup="dialog"><span class="more-dots" aria-hidden="true">···</span></button>' +
         '</div>' +
       '</header>';
   }
@@ -1999,16 +2393,15 @@
       var st = bookStats(books[i]);
       totalChapters += st.chapters; totalWords += st.words;
     }
-    // R287 · 素笺；R290 按参考图收紧留白与色调：纸色 #faf9f5、墨色 #1b1a18、
-    // 朱砂 #b4432e。书架只留一枚圆形细线加号，去掉小圆点、序号与按钮文字。
+    // R297 · 白描：白纸、近黑字、细线分隔。所有书名/章名/按钮用无衬线，
+    // 不显示作者、用户标题以外的序号或「第 N 章」。
     var html = '<section class="view shelf-view">';
     html += '' +
       '<div class="hero">' +
         '<div class="hero-copy">' +
-          '<div class="hero-kicker"><span>私人书房</span></div>' +
           '<div class="hero-title-row">' +
             '<h1 class="hero-title">书架</h1>' +
-            '<button class="btn btn-new-book shelf-add" data-action="new-book" aria-label="新建一本书" title="新建一本书">' + ICON.plus + '</button>' +
+          '<button type="button" class="btn btn-new-book shelf-add" data-action="new-book" aria-label="新建一本书" title="新建一本书">' + ICON.plus + '</button>' +
           '</div>' +
           '<div class="hero-meta"><span><b>' + books.length + '</b> 本书</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + totalChapters + '</b> 章</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + formatCount(totalWords) + '</b> 字</span></div>' +
         '</div>' +
@@ -2032,7 +2425,7 @@
           '<article class="book-row" data-action="open-book" data-book="' + esc(book.id) + '" role="button" tabindex="0">' +
             '<div class="book-main">' +
               '<h2 class="book-title">' + esc(book.title) + '</h2>' +
-              '<div class="book-meta"><span>' + esc(book.author || '未署名') + '</span><span class="dot" aria-hidden="true">·</span><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span><span class="dot" aria-hidden="true">·</span><span>' + esc(formatUpdated(book.updatedAt)) + '</span></div>' +
+              '<div class="book-meta"><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span><span class="dot" aria-hidden="true">·</span><span>' + esc(formatUpdated(book.updatedAt)) + '</span></div>' +
               '<p class="book-excerpt">' + esc(excerpt) + '</p>' +
             '</div>' +
             '<span class="book-arrow" aria-hidden="true">' + ICON.arrow + '</span>' +
@@ -2049,17 +2442,11 @@
     var html = '<section class="view book-view">';
     html += '' +
       '<header class="book-hero">' +
-        '<div class="book-hero-kicker"><span>卷宗 · 私人书房</span></div>' +
-        '<h1 class="book-hero-title">' + esc(book.title) + '</h1>' +
-        '<p class="book-hero-meta"><span>' + esc(book.author || '未署名') + '</span><span class="dot" aria-hidden="true">·</span><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
-        '<div class="book-hero-actions">' +
-          '<button class="btn btn-primary btn-small book-new-btn" data-action="new-chapter">' + ICON.plus + '新章节</button>' +
-          '<div class="book-hero-tools" role="group" aria-label="本书工具">' +
-            '<button class="btn btn-text btn-small book-tool" data-action="open-export" data-book="' + esc(book.id) + '">导出整本</button>' +
-            '<button class="btn btn-text btn-small book-tool" data-action="open-versions" data-book="' + esc(book.id) + '">完稿</button>' +
-            '<button class="btn btn-text btn-small book-tool" data-action="rename-book" data-book="' + esc(book.id) + '">修改书名</button>' +
-          '</div>' +
+        '<div class="book-hero-top">' +
+          '<h1 class="book-hero-title">' + esc(book.title) + '</h1>' +
+          '<button type="button" class="icon-btn book-more-btn" data-action="open-book-menu" data-book="' + esc(book.id) + '" aria-label="更多本书操作" title="更多本书操作"><span class="more-dots" aria-hidden="true">···</span></button>' +
         '</div>' +
+        '<p class="book-hero-meta"><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
       '</header>';
     if (!book.chapters.length) {
       html += '' +
@@ -2070,14 +2457,20 @@
           '<button class="btn btn-primary" data-action="new-chapter">' + ICON.plus + '写第一章</button>' +
         '</div>';
     } else {
-      html += '<div class="chapter-head"><span class="chapter-head-title">章节目录</span><span class="chapter-head-count">共 ' + book.chapters.length + ' 章</span></div>';
+      html += '' +
+        '<div class="chapter-head">' +
+          '<span class="chapter-head-title">章节目录</span>' +
+          '<span class="chapter-head-side">' +
+            '<span class="chapter-head-count">共 ' + book.chapters.length + ' 章</span>' +
+            '<button type="button" class="chapter-add-btn" data-action="new-chapter" aria-label="新建章节" title="新建章节">' + ICON.plus + '</button>' +
+          '</span>' +
+        '</div>';
       html += '<div class="chapter-list">';
       for (var i = 0; i < book.chapters.length; i += 1) {
         var ch = book.chapters[i];
         var isConflict = String(ch.title || '').indexOf('手机冲突副本') >= 0;
         html += '' +
           '<div class="chapter-row' + (isConflict ? ' conflict' : '') + '" data-action="open-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(ch.id) + '" role="button" tabindex="0">' +
-            '<div class="chapter-no">' + pad3(i + 1) + '</div>' +
             '<div class="chapter-main">' +
               '<div class="chapter-title">' + (isConflict ? '<span class="conflict-chip">冲突副本</span>' : '') + esc(ch.title || '未命名章节') + '</div>' +
               '<div class="chapter-sub">' + countWords(ch.content) + ' 字 · ' + esc(excerptOf(ch.content)) + '</div>' +
@@ -2110,18 +2503,23 @@
       }
     }
     var isConflict = String(chapter.title || '').indexOf('手机冲突副本') >= 0;
+    var editorDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var themeLabel = editorDark ? '切换到白天模式' : '切换到夜间模式';
     var html = '<section class="view editor-view">';
     html += '' +
       '<div class="editor-topline">' +
         '<input id="editorTitle" class="editor-title-input" type="text" maxlength="200" aria-label="章节标题" placeholder="章节标题" autocomplete="off" autocapitalize="off" spellcheck="false">' +
-        '<div class="editor-meta"><span id="editorWordCount">0 字</span>' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '</div>' +
+        '<div class="editor-top-tools">' +
+          editorFontTriggerHtml() +
+          fontSizeControlHtml() +
+          '<button type="button" class="editor-top-final" data-action="save-final" data-book="' + esc(book.id) + '" data-chapter="' + esc(chapter.id) + '" aria-label="保存当前正文为完稿" title="保存为完稿">完稿</button>' +
+          '<button type="button" class="editor-theme-btn" data-action="toggle-theme" aria-label="' + themeLabel + '" title="' + themeLabel + '" aria-pressed="' + (editorDark ? 'true' : 'false') + '">' + (editorDark ? ICON.sun : ICON.moon) + '</button>' +
+        '</div>' +
       '</div>' +
       '<div class="editor-head">' +
-        '<div class="editor-head-book">' + esc(book.title || '未命名小说') + ' · 第 ' + (index + 1) + ' 章</div>' +
+        '<div class="editor-head-book">' + esc(book.title || '未命名小说') + '</div>' +
+        '<div class="editor-meta"><span id="editorWordCount">0 字</span>' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '</div>' +
         '<span class="editor-save-flag" id="editorSaveFlag"></span>' +
-        '<button type="button" class="editor-final-btn" data-action="save-final" data-book="' + esc(book.id) + '" data-chapter="' + esc(chapter.id) + '" aria-label="把当前正文存为完稿" title="把当前正文存为完稿">完稿</button>' +
-        fontSizeControlHtml() +
-        themeButtonHtml() +
       '</div>' +
       '<div class="editor-sheet">' +
         '<textarea id="editorArea" class="editor-area" aria-label="正文" placeholder="从这里开始写…" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
@@ -2161,6 +2559,7 @@
       if (undoId) undoBase[undoId] = content;
     }
     if (title && ctx.chapter) title.value = ctx.chapter.title || '';
+    applyEditorFontFamily(currentEditorFontFamily());
     updateEditorIndicators();
     updateUndoUi();
   }
@@ -2541,7 +2940,7 @@
     var chapter = book ? findChapterInBook(book, chapterId) : null;
     if (!chapter) {
       showToast('这一章已经不在书架上了，请先同步后再试', 3000);
-      return;
+      return false;
     }
     var content = currentEditorText(bookId, chapterId);
     if (content === null) {
@@ -2550,7 +2949,7 @@
     }
     if (!content.trim()) {
       showToast('正文还是空的，先写一点再存完稿', 2800);
-      return;
+      return false;
     }
     var previousPin = printCopyForChapter(chapter);
     var shouldPin = !previousPin;
@@ -2587,6 +2986,7 @@
     var toast = label + '已存为完稿' + (shouldPin ? '，并定为付印稿' : '；付印稿仍是「' + versionTag(previousPin) + '」');
     if (window.__NW_OFFLINE__ || state.syncError) toast += '，联网后会自动同步';
     showToast(toast, shouldPin ? 2600 : 3400);
+    return true;
   }
 
   function rollbackPin(op) {
@@ -2770,6 +3170,26 @@
         rollbackPin(op);
         removePendingIfSame(op);
         showToast(res.message || '设置付印稿失败', 3600);
+        return;
+      }
+      removePendingIfSame(op);
+      return;
+    }
+
+    if (op.type === 'deleteBook' || op.type === 'deleteChapter' || op.type === 'deleteVersion') {
+      if (res.status === 'error') {
+        if (res.code === 'book-missing' || res.code === 'chapter-missing' || res.code === 'version-missing') {
+          // 目标在电脑上早就不存在了：删除的目的已经达成，不让队列卡住。
+          removePendingIfSame(op);
+          return;
+        }
+        var deleteError = res.message || '删除还没同步到电脑，稍后会自动重试';
+        if (res.code === 'bad-op') {
+          state.syncError = deleteError;
+          state.blockSync = true;
+        }
+        showToast(deleteError, 3600);
+        // 其余错误保留这条删除操作，本地也保持已删除，等下次同步重试。
         return;
       }
       removePendingIfSame(op);
@@ -2971,7 +3391,22 @@
     });
   }
 
-  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot) {
+  function offlineAssetBuffer(path) {
+    return fetch(path, { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('asset ' + res.status);
+      return res.arrayBuffer();
+    });
+  }
+
+  function offlineFontAssets() {
+    return Promise.all(EDITOR_FONT_FILES.map(function (entry) {
+      return offlineAssetBuffer('/m/fonts/' + entry.file).then(function (buf) {
+        return { family: entry.family, data: bytesToBase64(new Uint8Array(buf)) };
+      });
+    }));
+  }
+
+  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot, fontAssets) {
     var root = document.documentElement.cloneNode(true);
     root.querySelectorAll('script, link[rel="stylesheet"], link[rel="manifest"], link[rel="icon"]').forEach(function (n) { n.remove(); });
     root.querySelectorAll('[data-nw-offline]').forEach(function (n) { n.remove(); });
@@ -2997,6 +3432,7 @@
       hostName: snapshot.hostName || '',
       css: appCss,
       js: appJs,
+      fonts: Array.isArray(fontAssets) ? fontAssets : [],
       state: snapshot.state
     };
     var seedEl = document.createElement('script');
@@ -3027,7 +3463,8 @@
     Promise.all([
       offlineAssetText('/m/app.js'),
       offlineAssetText('/m/style.css'),
-      offlineAssetText('/m/offline-loader.js')
+      offlineAssetText('/m/offline-loader.js'),
+      offlineFontAssets()
     ]).then(function (parts) {
       persistNow();
       var snapshotState = JSON.parse(JSON.stringify(state));
@@ -3048,7 +3485,7 @@
         apiBase: apiBase,
         hostName: state.session.hostName || '',
         state: snapshotState
-      });
+      }, parts[3]);
       var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -3100,6 +3537,22 @@
     if (action === 'font-dec') { adjustEditorFontSize(-1); return; }
     if (action === 'font-inc') { adjustEditorFontSize(1); return; }
     if (action === 'font-reset') { resetEditorFontSize(); return; }
+    if (action === 'open-font-picker') {
+      if (state.view !== 'editor') return;
+      state.sheetOpen = false;
+      state.modal = { type: 'fontPicker' };
+      renderOverlays();
+      return;
+    }
+    if (action === 'pick-font') {
+      if (!state.modal || state.modal.type !== 'fontPicker') return;
+      var pickedFont = el.getAttribute('data-font') || '';
+      if (!editorFontById(pickedFont)) return;
+      setEditorFontFamily(pickedFont);
+      state.modal = null;
+      renderOverlays();
+      return;
+    }
     if (action === 'toggle-theme') { toggleTheme(); return; }
     if (action === 'sync') { syncNow('manual'); return; }
     if (action === 'go-shelf') {
@@ -3160,6 +3613,14 @@
       renderOverlays();
       return;
     }
+    if (action === 'open-book-menu') {
+      var menuId = el.getAttribute('data-book') || state.bookId;
+      if (!findBook(menuId)) { showToast('这本书已经不在书架上了'); syncNow('manual'); return; }
+      state.sheetOpen = false;
+      state.modal = { type: 'bookMenu', bookId: menuId };
+      renderOverlays();
+      return;
+    }
     if (action === 'open-export') {
       var exportId = el.getAttribute('data-book') || state.bookId;
       if (!findBook(exportId)) { showToast('这本书已经不在书架上了'); return; }
@@ -3173,7 +3634,23 @@
       return;
     }
     if (action === 'save-final') {
-      saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
+      var savedFinal = saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
+      if (savedFinal && state.modal && state.modal.type === 'editorMenu') {
+        state.modal = null;
+        renderOverlays();
+      }
+      return;
+    }
+    if (action === 'open-editor-menu') {
+      if (state.view !== 'editor') return;
+      state.sheetOpen = false;
+      state.modal = { type: 'editorMenu' };
+      renderOverlays();
+      return;
+    }
+    if (action === 'editor-theme') {
+      setTheme(el.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+      if (state.modal && state.modal.type === 'editorMenu') renderOverlays();
       return;
     }
     if (action === 'pin-version') {
@@ -3263,10 +3740,6 @@
       if (removed.switched) syncNow('manual');
       return;
     }
-    if (action === 'sheet-sync') {
-      state.sheetOpen = false; renderOverlays(); syncNow('manual');
-      return;
-    }
     if (action === 'offline-download') { downloadOfflineFile(); return; }
     if (action === 'sheet-repair') {
       state.sheetOpen = false;
@@ -3281,7 +3754,20 @@
       return;
     }
     if (action === 'modal-close') { closeModal(); return; }
+    if (action === 'close-sheet') { closeSheet(); return; }
     if (action === 'confirm-unpair') { doUnpair(); return; }
+    if (action === 'ask-delete-chapter') {
+      openDeleteDialog('chapter', el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId, '');
+      return;
+    }
+    if (action === 'ask-delete-version') {
+      var deleteModal = state.modal;
+      if (!deleteModal || deleteModal.type !== 'versions') return;
+      openDeleteDialog('version', el.getAttribute('data-book') || deleteModal.bookId, '', el.getAttribute('data-version') || deleteModal.versionId || '');
+      return;
+    }
+    if (action === 'confirm-delete') { confirmDeleteDialog(); return; }
+    if (action === 'cancel-delete') { cancelDeleteDialog(); return; }
     if (action === 'pair-retry') {
       if (state.token) pairWithToken(state.token); else render();
       return;
@@ -3313,6 +3799,18 @@
 
   document.addEventListener('click', function (ev) {
     var target = ev.target;
+    if (Date.now() < longPressClickGuardUntil) {
+      var guardedRow = longPressClickGuardRow;
+      longPressClickGuardUntil = 0;
+      longPressClickGuardRow = null;
+      // 长按后浏览器补发的 click 只吞在原来那一行上；弹窗里的
+      // 取消/删除按钮仍是用户的下一次点击，不能被误吞。
+      if (guardedRow && target && target.closest && target.closest('.chapter-row, .book-row') === guardedRow) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+    }
     var punctEl = target && target.closest ? target.closest('.punct-key') : null;
     if (punctEl) {
       ev.preventDefault();
@@ -3339,6 +3837,61 @@
     if (target && target.classList && target.classList.contains('modal-overlay')) {
       state.modal = null; renderOverlays();
     }
+  });
+
+  // R307：长按书（列表）或章节进入删除确认。移动超过 10px 或 pointercancel
+  // 就当作滚动，不触发；触发后的那次 click 会被吞掉，避免顺手打开书/章。
+  function cancelRowLongPress() {
+    if (!longPress) return;
+    if (longPress.timer) { clearTimeout(longPress.timer); longPress.timer = null; }
+    if (longPress.row && longPress.row.classList) longPress.row.classList.remove('is-pressing');
+    longPress = null;
+  }
+
+  document.addEventListener('pointerdown', function (ev) {
+    if (state.modal || state.sheetOpen) return;
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    if (target.closest('.punct-bar')) return;
+    var row = target.closest('.chapter-row[data-action="open-chapter"], .book-row[data-action="open-book"]');
+    if (!row) return;
+    cancelRowLongPress();
+    var press = {
+      row: row,
+      pointerId: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      fired: false,
+      timer: null
+    };
+    row.classList.add('is-pressing');
+    press.timer = setTimeout(function () {
+      press.timer = null;
+      if (!longPress || longPress !== press) return;
+      press.fired = true;
+      longPressClickGuardUntil = Date.now() + 1400;
+      longPressClickGuardRow = row;
+      row.classList.remove('is-pressing');
+      var kind = row.classList.contains('chapter-row') ? 'chapter' : 'book';
+      openDeleteDialog(kind, row.getAttribute('data-book') || state.bookId, row.getAttribute('data-chapter') || '', '');
+    }, 520);
+    longPress = press;
+  }, { passive: true });
+
+  document.addEventListener('pointermove', function (ev) {
+    if (!longPress || longPress.fired || ev.pointerId !== longPress.pointerId) return;
+    if (Math.abs(ev.clientX - longPress.x) > 10 || Math.abs(ev.clientY - longPress.y) > 10) cancelRowLongPress();
+  }, { passive: true });
+  document.addEventListener('pointerup', function (ev) {
+    if (longPress && (ev.pointerId == null || ev.pointerId === longPress.pointerId)) cancelRowLongPress();
+  }, { passive: true });
+  document.addEventListener('pointercancel', cancelRowLongPress, { passive: true });
+  window.addEventListener('blur', cancelRowLongPress);
+  document.addEventListener('contextmenu', function (ev) {
+    var target = ev.target;
+    if (target && target.closest && target.closest('.book-row, .chapter-row')) ev.preventDefault();
   });
 
   document.addEventListener('submit', function (ev) {
@@ -3372,10 +3925,9 @@
     if (form.id === 'newBookForm') {
       ev.preventDefault();
       var titleInput = document.getElementById('newBookTitle');
-      var authorInput = document.getElementById('newBookAuthor');
       var title = String(titleInput && titleInput.value ? titleInput.value : '').trim();
       if (!title) { showToast('给新书起个名字吧'); if (titleInput) titleInput.focus(); return; }
-      createBook(title, String(authorInput && authorInput.value ? authorInput.value : '').trim());
+      createBook(title, '');
       return;
     }
     if (form.id === 'renameBookForm') {
@@ -3413,7 +3965,6 @@
     if (t.id === 'editorArea') onContentInput(t);
     else if (t.id === 'editorTitle') onTitleInput(t);
   });
-
   // R287：原生键入、退格、粘贴、剪切以及输入法落字前的快照。
   document.addEventListener('beforeinput', function (ev) {
     var t = ev.target;
@@ -3567,6 +4118,7 @@
   }
 
   initTheme();
+  applyEditorFontFamily(currentEditorFontFamily());
   initEditorFontSize();
   initViewport();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
@@ -3584,6 +4136,9 @@
     setEditorFontSize: setEditorFontSize,
     adjustEditorFontSize: adjustEditorFontSize,
     resetEditorFontSize: resetEditorFontSize,
+    editorFonts: EDITOR_FONTS,
+    currentEditorFontFamily: currentEditorFontFamily,
+    setEditorFontFamily: setEditorFontFamily,
     exportSnapshot: exportSnapshot,
     buildTxtText: buildTxtText,
     buildDocxBytes: buildDocxBytes,
@@ -3598,6 +4153,7 @@
     resetUndoHistory: resetUndoHistory,
     syncViewportVars: syncViewportVars,
     hashText: hashText,
+    offlineFontAssets: offlineFontAssets,
     b64urlEncode: b64urlEncode,
     b64urlDecode: b64urlDecode,
     hmacSha256: hmacSha256,

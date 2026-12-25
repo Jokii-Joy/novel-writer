@@ -1585,9 +1585,14 @@
    * 元数据；正文照常过 sealContent，让「正文加密」打开时库里不出现明文完稿。
    * 本机待推送的删除墓碑优先于镜像，避免删完下一秒又被轮询拉回来。
    */
-  async function applyFinals(versions, allowedChapterIds) {
+  async function applyFinals(versions, allowedChapterIds, deletedVersionIds) {
     const list = Array.isArray(versions) ? versions : [];
-    if (!list.length) return 0;
+    const deleted = new Set(
+      (Array.isArray(deletedVersionIds) ? deletedVersionIds : [])
+        .map((value) => String(value == null ? '' : value))
+        .filter(Boolean)
+    );
+    if (!list.length && !deleted.size) return 0;
     const allowed = allowedChapterIds instanceof Set
       ? allowedChapterIds
       : (Array.isArray(allowedChapterIds) ? new Set(allowedChapterIds.map(String)) : null);
@@ -1595,6 +1600,17 @@
     const have = new Set(existing.map((row) => String(row && row.id)).filter(Boolean));
     const dead = new Set(readVersionTombstones());
     const ops = [];
+    // R307: a final deleted on the phone is reported through deletedVersionIds.
+    // Remove the local row too, otherwise the 6-second pull would keep showing
+    // a final that no longer exists in the mirror or on the phone.
+    for (const row of existing) {
+      if (!row || row.id == null) continue;
+      const id = String(row.id);
+      if (!deleted.has(id) || dead.has(id)) continue;
+      ops.push({ store: 'versions', type: 'delete', key: id });
+      have.delete(id);
+      dead.add(id);
+    }
     for (const row of list) {
       if (!row || typeof row !== 'object' || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;
       const id = String(row.id);

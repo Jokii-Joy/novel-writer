@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 原生系统栏用暖纸色；网页内部切到夜间主题时仍保持清晰可读的系统栏。 -->
+    <!-- 启动先按白底绘制；onCreate 读取已保存主题后由 applySystemBars 同步系统栏。 -->
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>
         <item name="android:colorAccent">@color/clay</item>
         <item name="android:statusBarColor">@color/paper</item>
-        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/ink</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

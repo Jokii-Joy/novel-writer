@@ -294,6 +294,30 @@ async function verifyDocx() {
     assert.match(xml, /w:line="360" w:lineRule="auto"/, '1.5 倍行距');
   });
 
+  await check('正文已有行首空白不会与 Word 缩进叠加', async () => {
+    const indented = buildDocx({
+      title: '缩进检查',
+      chapters: [{
+        title: '第一章',
+        content: '\u3000\u3000全角空格开头\n    半角空格开头\n\t制表符开头\n中间\t保留制表符',
+      }],
+    });
+    const indentedParts = unzipSync(indented);
+    const indentedXml = indentedParts.get('word/document.xml').toString('utf8');
+    const styles = indentedParts.get('word/styles.xml').toString('utf8');
+    assert.equal((indentedXml.match(/w:firstLine="560"/g) || []).length, 4, '四段正文各缩进一次');
+    assert.doesNotMatch(
+      styles.slice(styles.indexOf('w:styleId="Normal"'), styles.indexOf('w:styleId="Title"')),
+      /<w:ind\b/,
+      'Normal 样式不再额外施加字符缩进',
+    );
+    const parsed = parseDocx(indented);
+    const texts = parsed.paragraphs.map((p) => p.text);
+    for (const expected of ['全角空格开头', '半角空格开头', '制表符开头', '中间\t保留制表符']) {
+      assert.ok(texts.includes(expected), `应归一化行首空白并保留段内制表符: ${expected}`);
+    }
+  });
+
   await check('章标题使用 Heading1 样式', async () => {
     const xml = parts.get('word/document.xml').toString('utf8');
     assert.match(xml, /<w:pStyle w:val="Heading1"\/>/, '应出现 Heading1 段落');

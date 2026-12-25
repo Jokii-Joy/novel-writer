@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#F4EFE7</color>
-    <color name="clay">#B6542D</color>
-    <color name="ic_launcher_background">#15453E</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#0B0B0B</color>
+    <color name="clay">#000000</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
 </resources>

@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f5f0">
+<title>精神空间 · 方案 A「留白」</title>
+<style>
+  :root {
+    --paper: #f7f5f0;
+    --ink: #1e1c19;
+    --ink-soft: #4e483f;
+    --muted: #81796d;
+    --faint: #a39c90;
+    --hair: #dfd9ce;
+    --sheet: #fbf9f4;
+    --serif: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+    --sans: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html { background: var(--paper); }
+  body {
+    min-height: 100dvh;
+    color: var(--ink);
+    background: var(--paper);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  button { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 5px; }
+  [hidden] { display: none !important; }
+
+  .phone {
+    position: relative;
+    width: 100%;
+    max-width: 430px;
+    min-height: 100dvh;
+    margin: 0 auto;
+    overflow: hidden;
+    background: var(--paper);
+  }
+  .view { display: none; }
+  body[data-view="shelf"] .view-shelf,
+  body[data-view="book"] .view-book { display: block; }
+  body[data-view="editor"] .view-editor { display: flex; }
+
+  /* 顶栏：只留一个名字和一个「更多」 */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 68px;
+    padding: 0 28px;
+  }
+  .brand {
+    padding: 12px 0;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: .34em;
+    color: var(--ink-soft);
+  }
+  .more-btn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -12px;
+  }
+  .dots { display: flex; gap: 3px; }
+  .dots i { width: 3px; height: 3px; border-radius: 50%; background: var(--ink); opacity: .76; }
+  .more-btn:active .dots i { opacity: .38; }
+
+  /* 书页：题目、署名、一条墨线，仅此而已 */
+  .book-main { padding: 58px 28px 0; }
+  .book-title {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 40px;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: .06em;
+  }
+  .book-byline {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 22px;
+  }
+  .book-author {
+    font-size: 13px;
+    letter-spacing: .16em;
+    color: var(--ink-soft);
+  }
+  .book-counts {
+    font-size: 12px;
+    letter-spacing: .1em;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .text-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding-bottom: 6px;
+    font-size: 13px;
+    line-height: 1;
+    letter-spacing: .16em;
+    color: var(--ink);
+  }
+  .text-link::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 1px;
+    background: currentColor;
+    opacity: .58;
+  }
+  .text-link .plus { font-size: 17px; line-height: .8; letter-spacing: 0; font-weight: 300; }
+  .text-link:active { opacity: .5; }
+  .new-chapter { margin-top: 34px; }
+
+  .chapters-wrap { padding: 0 28px; margin-top: 58px; }
+  .hair { height: 1px; background: var(--hair); }
+  .chapters { list-style: none; margin: 0; padding: 0; }
+  .chapters li + li { margin-top: 32px; }
+  .chapter { display: block; width: 100%; padding: 26px 0 0; text-align: left; }
+  .chapter-title {
+    display: block;
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: .02em;
+  }
+  .chapter-excerpt {
+    display: block;
+    margin-top: 8px;
+    overflow: hidden;
+    font-size: 12.5px;
+    line-height: 1.7;
+    letter-spacing: .04em;
+    color: var(--muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .chapter:active .chapter-title { opacity: .48; }
+  .book-end { padding-bottom: 90px; }
+
+  /* 书架：同一种细线与留白，书名自己站住，不靠编号或色块 */
+  .shelf-main { padding: 52px 28px 0; }
+  .shelf-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .shelf-heading h1 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 34px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: .12em;
+  }
+  .new-book { margin-bottom: 4px; font-size: 12.5px; }
+  .shelf-list { list-style: none; margin: 0; padding: 0 0 86px; }
+  .shelf-item { display: block; width: 100%; padding: 30px 0 0; text-align: left; }
+  .shelf-item + .shelf-item { margin-top: 26px; }
+  .shelf-name {
+    display: block;
+    font-family: var(--serif);
+    font-size: 25px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: .03em;
+  }
+  .shelf-meta {
+    display: block;
+    margin-top: 7px;
+    font-size: 12px;
+    line-height: 1.7;
+    letter-spacing: .08em;
+    color: var(--muted);
+  }
+  .shelf-item:active .shelf-name { opacity: .48; }
+
+  /* 编辑页：只在未保存或出错时才需要出现状态 */
+  .view-editor { flex-direction: column; height: 100dvh; min-height: 540px; overflow: hidden; }
+  .editor-top { flex: none; padding: 20px 24px 0; }
+  .editor-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .editor-title {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 29px;
+    font-weight: 500;
+    line-height: 1.36;
+    letter-spacing: .01em;
+  }
+  .editor-count {
+    flex: none;
+    padding-top: 13px;
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: .06em;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  .editor-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 12px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+    letter-spacing: .08em;
+  }
+  .editor-tools { display: flex; align-items: center; gap: 16px; }
+  .aa-btn { padding: 5px 0 5px 10px; font-family: Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1; letter-spacing: .01em; color: var(--ink-soft); }
+  .editor-tools .more-btn { margin-right: -12px; }
+  .editor-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 30px 26px 52px;
+    font-family: var(--serif);
+    font-size: var(--editor-size, 19px);
+    line-height: 2.02;
+    letter-spacing: .02em;
+    color: #2f2c27;
+  }
+  .editor-body p { margin: 0; }
+  .editor-body p + p { margin-top: 1.15em; }
+  .punct-bar {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    padding: 7px 12px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid #e2dcd1;
+    background: var(--paper);
+  }
+  .key {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 42px;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1;
+    color: #39352f;
+  }
+  .key.word { font-family: var(--sans); font-size: 10.5px; letter-spacing: .04em; color: #70695e; }
+  .key:active { background: #ebe5da; color: var(--ink); }
+
+  /* 纸面抽屉：次要操作收在这里，屏幕上不摆一排按钮 */
+  .scrim { position: fixed; inset: 0; z-index: 40; background: rgba(25, 22, 18, .26); }
+  .sheet {
+    position: fixed;
+    bottom: 0;
+    left: 50%;
+    z-index: 50;
+    width: min(100%, 430px);
+    max-height: 82dvh;
+    overflow-y: auto;
+    padding: 14px 28px calc(22px + env(safe-area-inset-bottom));
+    border-radius: 24px 24px 0 0;
+    background: var(--sheet);
+    box-shadow: 0 -12px 44px rgba(40, 34, 25, .07);
+    transform: translateX(-50%);
+  }
+  .sheet-top { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 12px; }
+  .sheet-label { font-size: 10px; line-height: 1; letter-spacing: .3em; color: var(--faint); }
+  .sheet-close { padding: 8px 0 8px 16px; font-size: 12px; line-height: 1; letter-spacing: .12em; color: var(--muted); }
+  .sheet-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 17px 0;
+    border-bottom: 1px solid #e7e1d6;
+    text-align: left;
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.5;
+    letter-spacing: .08em;
+    color: #2c2924;
+  }
+  .sheet-item:last-child { border-bottom: 0; }
+  .sheet-item:active { opacity: .48; }
+  .sheet-item .tick { font-family: var(--sans); font-size: 11px; letter-spacing: .08em; color: var(--muted); }
+  .sheet-note { font-family: var(--sans); font-size: 10.5px; letter-spacing: .08em; color: var(--faint); }
+
+  @media (max-width: 350px) {
+    .topbar { padding: 0 22px; }
+    .book-main { padding: 46px 22px 0; }
+    .book-title { font-size: 35px; }
+    .chapters-wrap { padding: 0 22px; margin-top: 48px; }
+    .chapter-title { font-size: 20px; }
+    .shelf-main { padding: 42px 22px 0; }
+    .editor-top { padding: 16px 20px 0; }
+    .editor-title { font-size: 25px; }
+    .editor-body { padding: 26px 22px 44px; }
+    .key { font-size: 15px; }
+    .key.word { font-size: 10px; }
+    .sheet { padding-right: 24px; padding-left: 24px; }
+  }
+</style>
+</head>
+<body data-view="book">
+<div class="phone">
+
+  <!-- 书架 -->
+  <section class="view view-shelf" aria-label="书架">
+    <header class="topbar">
+      <span class="brand">精神空间</span>
+      <button class="more-btn" type="button" aria-label="书架更多操作" data-menu="shelf">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
+    </header>
+    <main class="shelf-main">
+      <div class="shelf-heading">
+        <h1>书架</h1>
+        <button class="text-link new-book" type="button" data-demo="新建一本书">新书<span class="plus" aria-hidden="true">＋</span></button>
+      </div>
+      <ol class="shelf-list">
+        <li><button class="shelf-item" type="button" data-go="book"><span class="shelf-name">雪落无声</span><span class="shelf-meta">沈知白 · 2 章 · 61 字</span></button></li>
+        <li><button class="shelf-item" type="button" data-go="book"><span class="shelf-name">长夜将明</span><span class="shelf-meta">沈知白 · 4 章 · 2,841 字</span></button></li>
+        <li><button class="shelf-item" type="button" data-go="book"><span class="shelf-name">春水集</span><span class="shelf-meta">沈知白 · 7 篇 · 1,206 字</span></button></li>
+      </ol>
+    </main>
+  </section>
+
+  <!-- 书页 -->
+  <section class="view view-book" aria-label="书页">
+    <header class="topbar">
+      <button class="brand" type="button" data-go="shelf" aria-label="返回书架">精神空间</button>
+      <button class="more-btn" type="button" aria-label="本书更多操作" data-menu="book">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
+    </header>
+    <main class="book-main">
+      <h1 class="book-title">雪落无声</h1>
+      <div class="book-byline">
+        <span class="book-author">沈知白</span>
+        <span class="book-counts">2 章 · 61 字</span>
+      </div>
+      <button class="text-link new-chapter" type="button" data-go="editor">写新章<span class="plus" aria-hidden="true">＋</span></button>
+    </main>
+    <section class="chapters-wrap" aria-label="章节">
+      <div class="hair" aria-hidden="true"></div>
+      <ol class="chapters">
+        <li><button class="chapter" type="button" data-go="editor">
+          <span class="chapter-title">第一章 雪夜来客</span>
+          <span class="chapter-excerpt">雪落了一夜，院子里静得只剩屋檐滴水的声音。</span>
+        </button></li>
+        <li><button class="chapter" type="button" data-go="editor">
+          <span class="chapter-title">第二章 炉火</span>
+          <span class="chapter-excerpt">炉火将熄未熄，屋里还留着一点松木的香气。</span>
+        </button></li>
+      </ol>
+    </section>
+    <div class="book-end" aria-hidden="true"></div>
+  </section>
+
+  <!-- 编辑页 -->
+  <section class="view view-editor" aria-label="编辑页">
+    <div class="editor-top">
+      <div class="editor-title-row">
+        <h1 class="editor-title">第一章 雪夜来客</h1>
+        <span class="editor-count">119 字</span>
+      </div>
+      <div class="editor-meta-row">
+        <button type="button" data-go="book" aria-label="返回书页">长夜将明 · 第 1 章</button>
+        <div class="editor-tools">
+          <button class="aa-btn" type="button" data-cycle-size aria-label="切换正文字号">Aa</button>
+          <button class="more-btn" type="button" aria-label="写作设置" data-menu="editor">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="editor-body" tabindex="0" aria-label="正文">
+      <p>雪落在旧城的屋檐上，窗内只余一盏灯。</p>
+      <p>她把稿纸铺平，先用笔写下这一年的第一行字。窗外的风很轻，远处传来电车经过的声音。</p>
+      <p>写书这件事，急不得。每一段都要留一点呼吸，让读的人在字与字之间停一停。</p>
+      <p>夜深时，墨迹渐渐干了。她合上本子，听见雪还在落下。</p>
+    </div>
+    <div class="punct-bar" role="toolbar" aria-label="标点">
+      <button class="key word" type="button">Tab</button>
+      <button class="key" type="button">，</button>
+      <button class="key" type="button">。</button>
+      <button class="key" type="button">、</button>
+      <button class="key" type="button">？</button>
+      <button class="key" type="button">！</button>
+      <button class="key" type="button">“”</button>
+      <button class="key" type="button">：</button>
+      <button class="key" type="button">…</button>
+      <button class="key word" type="button">撤销</button>
+    </div>
+  </section>
+
+  <!-- 抽屉 -->
+  <div class="scrim" data-close hidden></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="本书操作" data-sheet="book" hidden>
+    <div class="sheet-top"><span class="sheet-label">本书</span><button class="sheet-close" type="button" data-close>关闭</button></div>
+    <button class="sheet-item" type="button" data-demo="导出整本"><span>导出整本</span><span class="sheet-note">Word · TXT</span></button>
+    <button class="sheet-item" type="button" data-demo="完稿"><span>完稿</span><span class="sheet-note">过去与此刻</span></button>
+    <button class="sheet-item" type="button" data-demo="修改书名"><span>修改书名</span></button>
+  </div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="写作设置" data-sheet="editor" hidden>
+    <div class="sheet-top"><span class="sheet-label">写作</span><button class="sheet-close" type="button" data-close>关闭</button></div>
+    <button class="sheet-item" type="button" data-size-set="17"><span>小字 · 静读</span><span class="sheet-note">17</span></button>
+    <button class="sheet-item" type="button" data-size-set="19"><span>标准 · 素笺</span><span class="sheet-note">19</span></button>
+    <button class="sheet-item" type="button" data-size-set="21"><span>大字 · 舒展</span><span class="sheet-note">21</span></button>
+  </div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="书架更多操作" data-sheet="shelf" hidden>
+    <div class="sheet-top"><span class="sheet-label">书架</span><button class="sheet-close" type="button" data-close>关闭</button></div>
+    <button class="sheet-item" type="button" data-demo="夜间模式"><span>夜间模式</span><span class="sheet-note">夜墨</span></button>
+    <button class="sheet-item" type="button" data-demo="连接与同步"><span>连接与同步</span></button>
+  </div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="原型提示" data-sheet="demo" hidden>
+    <div class="sheet-top"><span class="sheet-label">原型示意</span><button class="sheet-close" type="button" data-close>关闭</button></div>
+    <div class="sheet-item"><span data-demo-text>这里是示意入口。</span><span class="sheet-note">只展示界面</span></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const views = ['shelf', 'book', 'editor'];
+  const sizes = [17, 19, 21];
+  let size = 1;
+
+  function closeSheets() {
+    document.querySelectorAll('[data-sheet], .scrim').forEach(el => { el.hidden = true; });
+  }
+  function show(view, updateHash = true) {
+    if (!views.includes(view)) view = 'book';
+    document.body.dataset.view = view;
+    closeSheets();
+    if (updateHash && location.hash.slice(1) !== view) history.replaceState(null, '', '#' + view);
+    window.scrollTo(0, 0);
+    const body = document.querySelector('.editor-body');
+    if (body) body.scrollTop = 0;
+  }
+  function openSheet(name) {
+    closeSheets();
+    const sheet = document.querySelector(`[data-sheet="${name}"]`);
+    const scrim = document.querySelector('.scrim');
+    if (sheet) { sheet.hidden = false; scrim.hidden = false; }
+  }
+  function applySize() {
+    const value = sizes[size];
+    document.querySelector('.view-editor').style.setProperty('--editor-size', value + 'px');
+    document.querySelectorAll('[data-size-set]').forEach(b => {
+      const on = Number(b.dataset.sizeSet) === value;
+      b.querySelector('.sheet-note').textContent = on ? value + ' · 当前' : String(value);
+    });
+  }
+
+  document.addEventListener('click', event => {
+    const go = event.target.closest('[data-go]');
+    if (go) { event.preventDefault(); show(go.dataset.go); return; }
+    const menu = event.target.closest('[data-menu]');
+    if (menu) { event.preventDefault(); openSheet(menu.dataset.menu); return; }
+    if (event.target.closest('[data-close]')) { closeSheets(); return; }
+    const pickSize = event.target.closest('[data-size-set]');
+    if (pickSize) { size = sizes.indexOf(Number(pickSize.dataset.sizeSet)); applySize(); closeSheets(); return; }
+    if (event.target.closest('[data-cycle-size]')) { size = (size + 1) % sizes.length; applySize(); return; }
+    const demo = event.target.closest('[data-demo]');
+    if (demo) {
+      closeSheets();
+      document.querySelector('[data-demo-text]').textContent = '「' + demo.dataset.demo + '」的入口在新版中保留，这里只展示界面。';
+      openSheet('demo');
+    }
+  });
+  window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
+  applySize();
+  show(location.hash.slice(1) || 'book', false);
+})();
+</script>
+</body>
+</html>

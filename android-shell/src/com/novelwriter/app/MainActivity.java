@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -37,7 +38,10 @@ import java.io.OutputStream;
  */
 public class MainActivity extends Activity {
     private static final String START_URL = "file:///android_asset/offline.html";
-    private static final int PAPER = Color.rgb(0xF4, 0xEF, 0xE7);
+    private static final int PAPER = Color.WHITE;
+    private static final int INK = Color.rgb(0x0B, 0x0B, 0x0B);
+    private static final String THEME_PREFS = "nw_mobile_theme";
+    private static final String THEME_DARK = "dark";
 
     private WebView webView;
 
@@ -84,6 +88,7 @@ public class MainActivity extends Activity {
         });
 
         setContentView(webView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applySystemBars(getSharedPreferences(THEME_PREFS, MODE_PRIVATE).getBoolean(THEME_DARK, false));
 
         if (savedInstanceState != null) {
             if (webView.restoreState(savedInstanceState) == null) webView.loadUrl(START_URL);
@@ -129,11 +134,44 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * R304：网页主题切换时，同步真实系统栏颜色与深浅图标。
+     * WebView 内网页的亮色是纯白 #FFFFFF、夜色是 #0B0B0B；Android 8.0 以下
+     * 不支持浅色导航栏图标，底部保持墨黑，避免白底白图标看不清。
+     */
+    private void applySystemBars(boolean dark) {
+        int barColor = dark ? INK : PAPER;
+        getWindow().setStatusBarColor(barColor);
+        View decor = getWindow().getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getWindow().setNavigationBarColor(barColor);
+            if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            else flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            getWindow().setNavigationBarColor(INK);
+        }
+        decor.setSystemUiVisibility(flags);
+        if (webView != null) webView.setBackgroundColor(barColor);
+    }
+
+    /**
      * R292：JavaScript bridge for whole-book export.
      * JS runs on the WebView's JavaBridge thread, so MediaStore / file writes are safe here.
      */
     public class ExportBridge {
         private static final String DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+        @JavascriptInterface
+        public void setStatusBarTheme(final String theme) {
+            final boolean dark = "dark".equalsIgnoreCase(theme);
+            getSharedPreferences(THEME_PREFS, MODE_PRIVATE).edit().putBoolean(THEME_DARK, dark).apply();
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { applySystemBars(dark); }
+            });
+        }
 
         @JavascriptInterface
         public String saveExport(String rawName, String rawMime, String base64Data) {

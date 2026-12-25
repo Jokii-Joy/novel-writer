@@ -4237,8 +4237,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             if (chapter && chapter.id != null) liveRemoteChapters.add(String(chapter.id));
           }
         }
-        const addedFinals = remoteVersions && typeof NW.db.applyFinals === 'function'
-          ? await NW.db.applyFinals(remoteVersions, liveRemoteChapters)
+        const deletedRemoteVersionIds = data && data.library && Array.isArray(data.library.deletedVersionIds)
+          ? data.library.deletedVersionIds
+          : [];
+        const addedFinals = (remoteVersions || deletedRemoteVersionIds.length) && typeof NW.db.applyFinals === 'function'
+          ? await NW.db.applyFinals(remoteVersions || [], liveRemoteChapters, deletedRemoteVersionIds)
           : 0;
         if (!remote.length) {
           if (addedFinals) await refreshFinalRows();
