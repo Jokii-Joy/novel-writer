@@ -498,6 +498,9 @@
   var caretMirror = null;
   var caretUpdateFrame = 0;
   var caretResetPending = false;
+  // 长章节里每敲一个字都不必把光标前的全文重新排版：按逻辑段落缓存行高，
+  // 只测量光标所在段落的前缀；排版条件（宽度/字体/字号/间距等）变化时整体失效。
+  var caretLayoutCache = { sig: '', items: [], firstTop: null };
 
   function hideEditorCaret() {
     var caret = document.getElementById('editorCaret');
@@ -541,19 +544,56 @@
     }
     m.style.width = area.clientWidth + 'px';
     var value = String(area.value == null ? '' : area.value);
-    m.textContent = value.slice(0, start);
-    var marker = document.createElement('span');
-    marker.textContent = '\u200b';
-    m.appendChild(marker);
-    var markerRect = marker.getBoundingClientRect();
-    var mirrorRect = m.getBoundingClientRect();
     var fontPx = parseFloat(cs.fontSize) || 19;
     var linePx = parseFloat(cs.lineHeight);
     if (!isFinite(linePx)) linePx = fontPx * 1.5;
     var caretHeight = Math.max(fontPx * 1.1, linePx * 0.88, 18);
     var caretWidth = Math.max(2, Math.round(fontPx * 0.105 * 10) / 10);
+    var sigParts = [area.clientWidth];
+    for (var s = 0; s < copied.length; s += 1) sigParts.push(cs[copied[s]]);
+    var sig = sigParts.join('|');
+    if (caretLayoutCache.sig !== sig) caretLayoutCache = { sig: sig, items: [], firstTop: null };
+    var items = caretLayoutCache.items;
+    var marker = document.createElement('span');
+    marker.textContent = '\u200b';
+    // 空前缀的落点含镜像的 paddingTop 与首行基线偏移；这两项只在光标定位时加一次，
+    // 段落缓存里只存纯行高，否则每多一个换行就会把首行偏移重复累加。
+    if (caretLayoutCache.firstTop == null) {
+      m.textContent = '';
+      m.appendChild(marker);
+      caretLayoutCache.firstTop = marker.getBoundingClientRect().top - m.getBoundingClientRect().top;
+    }
+    var firstTop = caretLayoutCache.firstTop;
+    var topBase = 0;
+    var paraStart = 0;
+    var paraIndex = 0;
+    // 逐段累加光标之前的段落高度（含各自换行）；命中的段落不再排版。
+    while (true) {
+      var nl = value.indexOf('\n', paraStart);
+      if (nl === -1 || nl >= start) break;
+      var paraText = value.slice(paraStart, nl);
+      var entry = items[paraIndex];
+      if (!entry || entry.text !== paraText) {
+        m.textContent = paraText + '\n';
+        m.appendChild(marker);
+        var paraRect = marker.getBoundingClientRect();
+        var paraMirrorRect = m.getBoundingClientRect();
+        entry = { text: paraText, height: paraRect.top - paraMirrorRect.top - firstTop };
+        items[paraIndex] = entry;
+      }
+      topBase += entry.height;
+      paraIndex += 1;
+      paraStart = nl + 1;
+    }
+    var nextNl = value.indexOf('\n', paraStart);
+    var paraEnd = nextNl === -1 ? value.length : nextNl;
+    // 只镜像光标所在段落的已输入前缀。
+    m.textContent = value.slice(paraStart, Math.min(start, paraEnd));
+    m.appendChild(marker);
+    var markerRect = marker.getBoundingClientRect();
+    var mirrorRect = m.getBoundingClientRect();
     var x = (areaRect.left - sheetRect.left) + (markerRect.left - mirrorRect.left) - area.scrollLeft;
-    var y = (areaRect.top - sheetRect.top) + (markerRect.top - mirrorRect.top) - area.scrollTop +
+    var y = (areaRect.top - sheetRect.top) + topBase + (markerRect.top - mirrorRect.top) - area.scrollTop +
       ((markerRect.height || fontPx) - caretHeight) / 2;
     m.textContent = '';
     if (x < -4 || x > sheetRect.width + 4 || y + caretHeight < 0 || y > sheetRect.height) {
@@ -941,12 +981,18 @@
   var autoBackupTimer = null;
   var autoBackupPendingRaw = '';
   var autoBackupFingerprint = '';
+  var lastPersistedFingerprint = '';
   var autoBackupLastAt = 0;
   var autoBackupRestored = false;
   var autoBackupStatus = { mode: '', ok: false, lastAt: 0, error: '' };
   var autoBackupPickInFlight = false;
   var syncInFlight = null;
   var forceResync = false;
+  var organizeInputTimer = null;
+  // 同步失败后的重试间隔逐级拉长，避免离线时每次轮询/停笔都探测地址、扫描局域网。
+  var SYNC_RETRY_BACKOFF = [7000, 15000, 30000, 60000];
+  var syncBackoffStep = 0;
+  var syncRetryNotBefore = 0;
   // R307：手机上长按书/章进入删除确认（仍在手机上显式确认后才修改并排队）。
   var longPress = null;
   var longPressClickGuardUntil = 0;
@@ -1884,6 +1930,7 @@
   }
 
   function updateOrganizeResults(keepScroll) {
+    if (organizeInputTimer) { clearTimeout(organizeInputTimer); organizeInputTimer = null; }
     var m = state.modal;
     if (!m || m.type !== 'organize') return;
     var book = findBook(m.bookId);
@@ -2081,8 +2128,32 @@
     persistNow();
     requestSyncSoon(120);
     updateTopStatus();
-    render();
-    renderOverlays();
+    var orderModal = state.modal && state.modal.type === 'organize' ? state.modal : null;
+    var orderList = orderModal && orderModal.tab === 'order' ? document.querySelector('#organizePane .organize-order-list') : null;
+    if (!orderModal || orderModal.tab !== 'order' || !orderList) {
+      render();
+      renderOverlays();
+      return;
+    }
+    // 只重画排序列表本身；不重建整页和浮层，滚动位置与无障碍焦点不被冲掉。
+    orderList.innerHTML = renderChapterOrderRows(book);
+    var wantedDir = direction < 0 ? '-1' : '1';
+    var otherDir = direction < 0 ? '1' : '-1';
+    var buttons = orderList.querySelectorAll('.organize-move-btn');
+    var focusTarget = null, focusOther = null;
+    for (var b = 0; b < buttons.length; b += 1) {
+      var btnEl = buttons[b];
+      if (String(btnEl.getAttribute('data-chapter')) !== String(chapterId)) continue;
+      var btnDir = String(btnEl.getAttribute('data-dir'));
+      if (btnDir === wantedDir) focusTarget = btnEl;
+      else if (btnDir === otherDir) focusOther = btnEl;
+    }
+    // 同一方向移到头/尾后按钮会失效，就把焦点交给同一章的反方向按钮，焦点不丢。
+    if (focusTarget && !focusTarget.disabled) {
+      try { focusTarget.focus(); } catch (e) { /* ignore */ }
+    } else if (focusOther && !focusOther.disabled) {
+      try { focusOther.focus(); } catch (e2) { /* ignore */ }
+    }
   }
 
   function openOrganizeHit(bookId, chapterId, offset) {
@@ -2134,10 +2205,34 @@
   // persistence
   // -------------------------------------------------------------------------
 
+  function contentFingerprint() {
+    if (!state.session) return '';
+    try {
+      // lastSyncAt 只表示“最近一次联系上电脑”的时间，不代表书稿有变化；
+      // 把它排除掉，同步成功后的空转就不会反复写盘和触发自动备份。
+      var stableSession = {};
+      var sessionKeys = Object.keys(state.session);
+      for (var i = 0; i < sessionKeys.length; i += 1) {
+        if (sessionKeys[i] !== 'lastSyncAt') stableSession[sessionKeys[i]] = state.session[sessionKeys[i]];
+      }
+      return JSON.stringify({
+        session: stableSession,
+        library: state.library,
+        drafts: state.drafts,
+        pendingOps: state.pendingOps,
+        conflicts: state.conflicts
+      });
+    } catch (e) { return ''; }
+  }
+
   function persistNow() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     if (!state.session) return;
+    // 先算内容指纹：书稿、队列、会话信息都没变时，直接跳过整次写盘与备份排程。
+    var fingerprint = contentFingerprint();
+    if (fingerprint && fingerprint === lastPersistedFingerprint) return;
     var raw = '';
+    var wrote = false;
     try {
       raw = JSON.stringify({
         v: 1,
@@ -2150,6 +2245,7 @@
         lastSyncAt: state.lastSyncAt
       });
       window.localStorage.setItem(STORAGE_KEY, raw);
+      wrote = true;
     } catch (e) {
       if (!state.storageWarned) {
         state.storageWarned = true;
@@ -2157,18 +2253,10 @@
       }
     }
     if (!raw) return;
+    // 只有 localStorage 真的写成功才记住指纹；配额不足时下次仍会重试落盘。
+    if (fingerprint && wrote) lastPersistedFingerprint = fingerprint;
     // 自动备份与界面无关：只有书稿/草稿/队列真的变了才排一次写入，同步时间戳
     // 的变化不触发；即使 localStorage 满了，原生备份仍能保住最新正文。
-    var fingerprint = '';
-    try {
-      fingerprint = JSON.stringify({
-        session: state.session,
-        library: state.library,
-        drafts: state.drafts,
-        pendingOps: state.pendingOps,
-        conflicts: state.conflicts
-      });
-    } catch (e2) { /* ignore */ }
     if (autoBackupTimer) autoBackupPendingRaw = raw;
     if (fingerprint && fingerprint !== autoBackupFingerprint) {
       autoBackupFingerprint = fingerprint;
@@ -2359,6 +2447,7 @@
     if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
     autoBackupPendingRaw = '';
     autoBackupFingerprint = '';
+    lastPersistedFingerprint = '';
     autoBackupLastAt = 0;
     autoBackupStatus.ok = false; autoBackupStatus.lastAt = 0; autoBackupStatus.error = '';
     var bridge = window.NWAndroid;
@@ -2552,6 +2641,7 @@
 
   function closeSheet() { state.sheetOpen = false; renderOverlays(); }
   function closeModal() {
+    if (organizeInputTimer) { clearTimeout(organizeInputTimer); organizeInputTimer = null; }
     if (state.modal && state.modal.type === 'organize' && state.modal.confirm) {
       state.modal.confirm = null;
       renderOverlays();
@@ -2836,44 +2926,29 @@
       '</div>';
   }
 
+  // 章节排序列表单独成函数：首次打开、以及每挪一步后的局部刷新共用同一份标记，
+  // 挪动时只重画这一个列表，不再整页重建浮层/书架，手指和读屏焦点都能留在原处。
+  function renderChapterOrderRows(book) {
+    var rows = '';
+    var chapters = book && Array.isArray(book.chapters) ? book.chapters : [];
+    for (var oi = 0; oi < chapters.length; oi += 1) {
+      var orderChapter = chapters[oi];
+      var orderTitle = orderChapter.title || '未命名章节';
+      rows += '' +
+        '<div class="organize-order-row">' +
+          '<span class="organize-order-title">' + esc(orderTitle) + '</span>' +
+          '<span class="organize-order-tools">' +
+            '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="-1" aria-label="上移《' + esc(orderTitle) + '》" title="上移"' + (oi === 0 ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="1" aria-label="下移《' + esc(orderTitle) + '》" title="下移"' + (oi === chapters.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '</span>' +
+        '</div>';
+    }
+    return rows;
+  }
+
   function renderModalHTML() {
     var modal = state.modal;
     if (!modal) return '';
-    if (modal.type === 'editorMenu') {
-      var es = currentEditorFontSize();
-      var ed = defaultEditorFontSize();
-      var edDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      return '' +
-        '<div class="modal-overlay menu-overlay" data-overlay="modal">' +
-          '<div class="modal-card menu-page editor-menu-card" role="dialog" aria-modal="true" aria-labelledby="editorMenuTitle">' +
-            '<div class="menu-page-head editor-menu-head">' +
-              '<h2 class="menu-page-title editor-menu-title" id="editorMenuTitle">显示与完稿</h2>' +
-              '<button type="button" class="menu-close editor-menu-close" data-action="modal-close" aria-label="关闭显示与完稿">' + ICON.close + '</button>' +
-            '</div>' +
-            '<div class="editor-menu-controls">' +
-            '<div class="editor-menu-row">' +
-              '<span class="editor-menu-label">字号</span>' +
-              '<div class="font-ctl" role="group" aria-label="正文字号">' +
-                '<button type="button" class="font-step" data-action="font-dec" aria-label="缩小正文字号" title="缩小字号"' + (es <= FONT_MIN ? ' disabled' : '') + '>A−</button>' +
-                '<button type="button" class="font-size-val" id="editorFontValue" data-action="font-reset" aria-live="polite" aria-label="当前正文字号 ' + es + ' 像素，点按恢复默认 ' + ed + ' 像素" title="当前 ' + es + 'px · 点按恢复默认 ' + ed + 'px">' + es + '</button>' +
-                '<button type="button" class="font-step" data-action="font-inc" aria-label="放大正文字号" title="放大字号"' + (es >= FONT_MAX ? ' disabled' : '') + '>A+</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="editor-menu-row">' +
-              '<span class="editor-menu-label">外观</span>' +
-              '<div class="editor-theme-group" role="group" aria-label="外观">' +
-                '<button type="button" class="editor-theme-choice" data-action="editor-theme" data-theme="light" aria-pressed="' + (edDark ? 'false' : 'true') + '">日间</button>' +
-                '<button type="button" class="editor-theme-choice" data-action="editor-theme" data-theme="dark" aria-pressed="' + (edDark ? 'true' : 'false') + '">夜间</button>' +
-              '</div>' +
-            '</div>' +
-            '</div>' +
-            '<div class="editor-menu-save">' +
-              '<button type="button" class="menu-action editor-save-final-btn" data-action="save-final" data-book="' + esc(state.bookId || '') + '" data-chapter="' + esc(state.chapterId || '') + '">保存为完稿</button>' +
-              '<p class="editor-menu-note">完稿会留存这一刻的正文；导出整本时优先采用已定的付印稿。</p>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-    }
     if (modal.type === 'fontPicker') {
       return '' +
         '<div class="modal-overlay book-menu-overlay flat-dialog-overlay font-picker-overlay" data-overlay="modal">' +
@@ -3104,19 +3179,7 @@
             '<button type="button" class="flat-text-btn organize-replace-btn" id="organizeReplaceBtn" data-action="organize-replace-all"' + (canReplace ? '' : ' disabled') + '>' + organizeReplaceText + '</button>' +
           '</div>';
       } else {
-        var orderRows = '';
-        for (var oi = 0; oi < organizeBook.chapters.length; oi += 1) {
-          var orderChapter = organizeBook.chapters[oi];
-          var orderTitle = orderChapter.title || '未命名章节';
-          orderRows += '' +
-            '<div class="organize-order-row">' +
-              '<span class="organize-order-title">' + esc(orderTitle) + '</span>' +
-              '<span class="organize-order-tools">' +
-                '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(organizeBook.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="-1" aria-label="上移《' + esc(orderTitle) + '》" title="上移"' + (oi === 0 ? ' disabled' : '') + '>↑</button>' +
-                '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(organizeBook.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="1" aria-label="下移《' + esc(orderTitle) + '》" title="下移"' + (oi === organizeBook.chapters.length - 1 ? ' disabled' : '') + '>↓</button>' +
-              '</span>' +
-            '</div>';
-        }
+        var orderRows = renderChapterOrderRows(organizeBook);
         organizeBody = '' +
           '<div class="organize-order-list" role="list">' + orderRows + '</div>' +
           '<div class="flat-dialog-actions organize-actions">' +
@@ -3216,7 +3279,7 @@
     var area = document.getElementById('editorArea');
     if (!area) return;
     var wc = document.getElementById('editorWordCount');
-    if (wc) wc.textContent = countWords(area.value).toLocaleString('zh-CN') + ' 字';
+    if (wc) scheduleEditorWordCount();
     var flag = document.getElementById('editorSaveFlag');
     if (!flag) return;
     var pending = hasPendingChanges();
@@ -3242,6 +3305,26 @@
     flag.className = cls;
     flag.textContent = text;
     flag.title = title;
+  }
+
+  // 字数统计随每次输入都扫全文，长章节里会卡住按键回显：合并到停笔后的一个任务里算一次；
+  // 进编辑器 / 换章时由 hydrateEditor 立即算一次，首屏与离线导出的数字仍然即时。
+  var wordCountTimer = 0;
+
+  function updateEditorWordCount() {
+    if (wordCountTimer) { clearTimeout(wordCountTimer); wordCountTimer = 0; }
+    var area = document.getElementById('editorArea');
+    var wc = document.getElementById('editorWordCount');
+    if (!area || !wc) return;
+    wc.textContent = countWords(area.value).toLocaleString('zh-CN') + ' 字';
+  }
+
+  function scheduleEditorWordCount() {
+    if (wordCountTimer) clearTimeout(wordCountTimer);
+    wordCountTimer = setTimeout(function () {
+      wordCountTimer = 0;
+      updateEditorWordCount();
+    }, 180);
   }
 
   // -------------------------------------------------------------------------
@@ -3522,6 +3605,7 @@
     fitEditorTitle();
     applyEditorFontFamily(currentEditorFontFamily());
     updateEditorIndicators();
+    updateEditorWordCount();
     updateUndoUi();
     queueEditorCaret(true);
   }
@@ -3585,7 +3669,8 @@
     if (state.syncError && !state.authLost) state.syncError = '';
     updateTopStatus();
     persistSoon();
-    requestSyncSoon(1200);
+    // 停笔 3 秒再同步正文，连续打字时不反复发请求；离开页面/隐藏时仍会立即落盘并同步。
+    requestSyncSoon(3000);
   }
 
   function onTitleInput(input) {
@@ -3845,6 +3930,11 @@
     var pre = Promise.resolve();
     if (state.session && hasPendingChanges()) pre = syncNow('before-pair').catch(function () {});
     return pre.then(function () {
+      // 换新配对会用电脑的新书库整体替换本机书库并清空草稿：旧连接若有未同步改动还没送出去，
+      // 宁可停下来让作者先连回原电脑同步完，也不能继续用新凭据把本机草稿默默抹掉。
+      if (state.session && hasPendingChanges()) {
+        throw new Error('本机还有改动没同步到原来的电脑，先连回原来的电脑等它同步完，再换新连接，免得草稿被新书库盖掉。');
+      }
       return apiPublic('/nw/v1/pair/handshake', { token: token });
     }).then(function () {
       var deviceId = 'mweb_' + randomHex(16);
@@ -4349,8 +4439,8 @@
       if (state.authLost) state.syncError = '';
     }
     if (state.blockSync && reason !== 'manual') return Promise.resolve();
+    if ((reason === 'tick' || reason === 'debounced') && syncRetryNotBefore && Date.now() < syncRetryNotBefore) return Promise.resolve();
     if (state.syncing) { state.syncAgain = true; return Promise.resolve(); }
-    var hadError = !!state.syncError;
     state.syncing = true;
     state.syncAgain = false;
     state.syncError = '';
@@ -4369,7 +4459,7 @@
           try {
             // R280：启动、回到前台、网络恢复、手动同步（或上次失败后的重试）时，
             // 先在记住的地址里探测电脑并自动切换；平时健康的 7 秒轮询不额外发 ping。
-            if (canProbe && (reason !== 'tick' || hadError || !state.lastSyncAt || !state.session.lastSyncAt)) {
+            if (canProbe && reason !== 'tick') {
               var pickedBase = await offlineBridge.ensureReachableBase(hostId, {});
               if (!pickedBase) {
                 var unreachable = networkError(new Error('offline'));
@@ -4378,6 +4468,7 @@
               }
             }
             var guard = 0;
+            var lastBatchSynced = false;
             while (guard < 25) {
               guard += 1;
               var allOps = collectOutgoingOps();
@@ -4392,11 +4483,14 @@
               // If the desktop rejected a whole-library restore, do not let its
               // old snapshot overwrite the backup the writer just chose.
               if (resp.library && !state.restoreBlocked) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
+              var needPullAfterBatch = false;
               if (state.needFreshPull) {
                 state.needFreshPull = false;
                 state.session.rev = '';
                 state.syncAgain = true;
+                needPullAfterBatch = true;
               }
+              lastBatchSynced = !!resp.rev && !needPullAfterBatch;
               if (!state.restoreBlocked) {
                 state.lastSyncAt = Date.now();
                 state.session.lastSyncAt = state.lastSyncAt;
@@ -4407,7 +4501,8 @@
               updateTopStatus();
               if (state.blockSync) break;
             }
-            if (!state.blockSync) {
+            // 最后一批操作已随同步拿到最新修订和书库，就不必再空拉一次。
+            if (!state.blockSync && !lastBatchSynced) {
               var pull = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: [] });
               if (pull.rev) state.session.rev = pull.rev;
               if (pull.library) { adoptedAny = true; adoptLibrary(pull.library); changedDuring = true; }
@@ -4417,11 +4512,13 @@
               state.syncError = '';
               persistNow();
             }
+            syncBackoffStep = 0;
+            syncRetryNotBefore = 0;
             break;
           } catch (error) {
             // 当前地址在请求途中失效（例如 Wi-Fi 悄悄切走）：立刻探测其他已保存地址；
             // 只有确实换到了另一个可用地址才重跑一次，否则如实报错，绝不重复提交同一批操作。
-            if (error && error.network && !error.skipSwitch && networkAttempt === 1 && canProbe) {
+            if (error && error.network && !error.skipSwitch && networkAttempt === 1 && canProbe && reason !== 'tick') {
               var beforeBase = offlineBridge.apiBase;
               var nextBase = await offlineBridge.ensureReachableBase(hostId, { force: true });
               if (nextBase && nextBase !== beforeBase) {
@@ -4436,6 +4533,8 @@
       } catch (error) {
         state.syncError = humanError(error);
         state.authLost = !!(error && error.status === 401);
+        syncRetryNotBefore = Date.now() + SYNC_RETRY_BACKOFF[Math.min(syncBackoffStep, SYNC_RETRY_BACKOFF.length - 1)];
+        syncBackoffStep += 1;
       } finally {
         state.syncing = false;
         try { persistNow(); } catch (e) { /* ignore */ }
@@ -4455,6 +4554,8 @@
           state.syncError = '';
           state.authLost = false;
           state.blockSync = false;
+          syncBackoffStep = 0;
+          syncRetryNotBefore = 0;
           requestSyncSoon(120);
         } else if (!state.blockSync && !state.syncError && (state.syncAgain || hasPendingChanges())) {
           state.syncAgain = false;
@@ -4788,23 +4889,7 @@
       return;
     }
     if (action === 'save-final') {
-      var savedFinal = saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
-      if (savedFinal && state.modal && state.modal.type === 'editorMenu') {
-        state.modal = null;
-        renderOverlays();
-      }
-      return;
-    }
-    if (action === 'open-editor-menu') {
-      if (state.view !== 'editor') return;
-      state.sheetOpen = false;
-      state.modal = { type: 'editorMenu' };
-      renderOverlays();
-      return;
-    }
-    if (action === 'editor-theme') {
-      setTheme(el.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
-      if (state.modal && state.modal.type === 'editorMenu') renderOverlays();
+      saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
       return;
     }
     if (action === 'pin-version') {
@@ -5105,7 +5190,13 @@
       if (t.id === 'bookFindInput' && inputModal && inputModal.type === 'organize' && String(inputModal.query || '') !== previousQuery) {
         inputModal.expandedChapterId = '';
       }
-      updateOrganizeResults();
+      if (organizeInputTimer) clearTimeout(organizeInputTimer);
+      organizeInputTimer = setTimeout(function () {
+        organizeInputTimer = null;
+        var pendingModal = state.modal;
+        if (!pendingModal || pendingModal.type !== 'organize' || pendingModal.tab === 'order' || pendingModal.confirm) return;
+        updateOrganizeResults();
+      }, 160);
     }
   });
   document.addEventListener('input', function (ev) {
@@ -5307,6 +5398,7 @@
     tickTimer = setInterval(function () {
       if (!state.session || state.syncing || state.blockSync) return;
       if (document.visibilityState === 'hidden') return;
+      if (syncRetryNotBefore && Date.now() < syncRetryNotBefore) return;
       syncNow('tick');
     }, 7000);
     if (!saved && !token && !window.NWAndroid) restoreWebAutoBackupAtBoot();

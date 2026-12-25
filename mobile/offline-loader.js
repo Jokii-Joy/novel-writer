@@ -357,9 +357,19 @@
     return p;
   }
 
+  // 同一台手机可能在浏览器里打开来自不同电脑、不同版本的离线文件；localStorage 是共用的。
+  // 缓存只对“同一台已配对电脑、同一份内嵌资源”的离线文件有效，避免旧缓存把新文件盖回旧界面。
+  function assetSignature(text) {
+    var hash = 5381;
+    for (var i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;
+    return (hash >>> 0).toString(36) + ':' + text.length;
+  }
+  var seedHostId = seed.state && seed.state.session ? String(seed.state.session.hostId || '') : '';
+  var seedAssetsAt = Number(seed.assetsAt || 0);
+  var seedSig = assetSignature(seed.js) + '|' + assetSignature(seed.css);
   var cache = null;
   try { cache = JSON.parse(window.localStorage.getItem(ASSET_KEY) || 'null'); } catch (e) { cache = null; }
-  var useCache = !!(cache && cache.v === 1 && typeof cache.js === 'string' && typeof cache.css === 'string' && Number(cache.at) > Number(seed.assetsAt || 0));
+  var useCache = !!(cache && cache.v === 1 && typeof cache.js === 'string' && typeof cache.css === 'string' && seedHostId && cache.hostId === seedHostId && cache.seedAt === seedAssetsAt && cache.seedSig === seedSig);
   var active = useCache ? { js: cache.js, css: cache.css } : { js: seed.js, css: seed.css };
 
   window.__NW_OFFLINE__ = {
@@ -453,7 +463,6 @@
   (document.body || document.documentElement).appendChild(appScript);
 
   var checkTimer = null;
-  var seedHostId = seed.state && seed.state.session ? String(seed.state.session.hostId || '') : '';
 
   function notifyAssetsUpdated() {
     try {
@@ -477,35 +486,41 @@
     // R284：取资源前先确认电脑可达；若电脑换了新 IP，先由 ensureReachableBase
     // 自动发现并切过去，再用切换后的 base 拉 app.js / style.css。旧版只认
     // apiBase，地址一变就永远拉到“空气”，界面也就一直停在旧版。
-    var ensure = seedHostId ? ensureReachableBase(seedHostId, {}) : Promise.resolve(apiBase);
+    if (!seedHostId) return;
+    // ensureReachableBase 找不到已配对电脑时会回退到任意有响应的地址（让同步引擎提示重新配对）；
+    // 但界面资源只能取自已配对的那台电脑，所以取资源前再核对一次 deviceId。
+    var ensure = seedHostId ? ensureReachableBase(seedHostId, {}) : Promise.resolve('');
     ensure.then(function (base) {
-      if (!base) return;
-      var controller = null;
-      try { if (window.AbortController) controller = new window.AbortController(); } catch (e) { controller = null; }
-      var options = { cache: 'no-store' };
-      if (controller) options.signal = controller.signal;
-      var abortTimer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) { /* ignore */ } } }, 6000);
-      return Promise.all([
-        fetch(base + '/m/app.js?offline-check=' + now, options).then(function (res) {
-          if (!res.ok) throw new Error('asset');
-          return res.text();
-        }),
-        fetch(base + '/m/style.css?offline-check=' + now, options).then(function (res) {
-          if (!res.ok) throw new Error('asset');
-          return res.text();
-        })
-      ]).then(function (parts) {
-        clearTimeout(abortTimer);
-        var js = parts[0];
-        var css = parts[1];
-        if (!js || !css || js.indexOf('nw-mobile-v1') < 0 || css.indexOf('.boot-screen') < 0) return;
-        if (js === active.js && css === active.css) return;
-        try {
-          window.localStorage.setItem(ASSET_KEY, JSON.stringify({ v: 1, at: Date.now(), js: js, css: css }));
-          active = { js: js, css: css };
-          notifyAssetsUpdated();
-        } catch (e) { /* quota: keep using the embedded copy */ }
-      }).catch(function () { clearTimeout(abortTimer); });
+      if (!base || !seedHostId) return;
+      return probeBase(base).then(function (info) {
+        if (!info || String(info.deviceId) !== seedHostId) return;
+        var controller = null;
+        try { if (window.AbortController) controller = new window.AbortController(); } catch (e) { controller = null; }
+        var options = { cache: 'no-store' };
+        if (controller) options.signal = controller.signal;
+        var abortTimer = setTimeout(function () { if (controller) { try { controller.abort(); } catch (e) { /* ignore */ } } }, 6000);
+        return Promise.all([
+          fetch(base + '/m/app.js?offline-check=' + now, options).then(function (res) {
+            if (!res.ok) throw new Error('asset');
+            return res.text();
+          }),
+          fetch(base + '/m/style.css?offline-check=' + now, options).then(function (res) {
+            if (!res.ok) throw new Error('asset');
+            return res.text();
+          })
+        ]).then(function (parts) {
+          clearTimeout(abortTimer);
+          var js = parts[0];
+          var css = parts[1];
+          if (!js || !css || js.indexOf('nw-mobile-v1') < 0 || css.indexOf('.boot-screen') < 0) return;
+          if (js === active.js && css === active.css) return;
+          try {
+            window.localStorage.setItem(ASSET_KEY, JSON.stringify({ v: 1, at: Date.now(), hostId: seedHostId, seedAt: seedAssetsAt, seedSig: seedSig, js: js, css: css }));
+            active = { js: js, css: css };
+            notifyAssetsUpdated();
+          } catch (e) { /* quota: keep using the embedded copy */ }
+        }).catch(function () { clearTimeout(abortTimer); });
+      });
     }).catch(function () { /* 离线：保持当前界面，等下次回到前台再试 */ });
   }
 

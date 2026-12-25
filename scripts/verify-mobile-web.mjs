@@ -357,7 +357,7 @@ const absentPinBook = lansync.normalizeLibrary({ books: [{ id: 'b_pin', chapters
 ok(Object.prototype.hasOwnProperty.call(emptyPinBook.chapters[0], 'finalVersionId') && emptyPinBook.chapters[0].finalVersionId === '' && !Object.prototype.hasOwnProperty.call(absentPinBook.chapters[0], 'finalVersionId'), 'R295 explicit empty pin survives normalization so desktop can clear it; absent legacy pins stay unknown');
 ok(clientBundle.includes('deletedVersionIds') && clientBundle.includes('applyFinals') && clientBundle.includes('NW.db.clearVersionTombstones') && clientBundle.includes('finalVersionId: String(row.finalVersionId || \'\')') && clientBundle.includes('liveRemoteChapters'), 'R295 desktop bundle pushes pins and deletion tombstones, applies mobile finals, and guards against orphan finals');
 ok(appJs.includes('function saveCurrentAsFinal(') && appJs.includes('function changePrintCopy(') && appJs.includes('function rollbackPin(') && appJs.includes('function newFinalVersionId(') && appJs.includes("type: 'saveFinal'") && appJs.includes("type: 'setFinalVersion'") && appJs.includes('data-action="save-final"') && appJs.includes('data-action="pin-version"') && appJs.includes('function printCopyForChapter(') && appJs.includes('function isPrintCopy(') && appJs.includes('exportPrintCount'), 'R295 mobile has finalize, choose print copy, optimistic rollback and export pin awareness');
-ok(styleText.includes('.editor-menu-save {') && styleText.includes('.editor-save-final-btn {') && styleText.includes('.versions-pin-btn {') && styleText.includes('.versions-foot {') && styleText.includes('.version-tag.is-print {') && !styleText.includes('.editor-final-btn'), 'R298 finalize lives in the quiet Aa sheet with the shared paper buttons, and print-copy styling remains intact');
+ok(styleText.includes('.editor-top-final {') && styleText.includes('.versions-pin-btn {') && styleText.includes('.versions-foot {') && styleText.includes('.version-tag.is-print {') && !styleText.includes('.editor-final-btn') && !styleText.includes('.editor-menu-save') && !styleText.includes('.editor-save-final-btn'), 'finalize is a quiet inline action beside the chapter title, dead editor-sheet menu styles are gone, and print-copy styling remains intact');
 
 // --- R298 book page: borderless title + ··· menu, chapter add beside the directory label
 const bookHeroStart = bookViewBlock.indexOf('<header class="book-hero">');
@@ -589,9 +589,9 @@ ok(appJs.includes('function readPickedBackupText(') && appJs.includes('function 
   && appJs.includes('window.__nwAutoBackupPicked') && appJs.includes("type: 'restoreBackup'") && appJs.includes("action === 'import-auto-backup'")
   && appJs.includes('state.restoreBlocked') && appJs.includes('if (resp.library && !state.restoreBlocked)'),
   'R317 the phone can pick a JSON backup, restore it locally, queue a whole-library restore and avoid overwriting it with an older desktop snapshot');
-ok(/id="autoBackupAddress"[\s\S]*?class="menu-action sheet-restore-btn" data-action="import-auto-backup">选择 JSON 恢复<\/button>/.test(appJs)
+ok(/<div class="sheet-action-row"><button type="button" class="menu-action sheet-restore-btn" data-action="import-auto-backup">恢复书籍<\/button><\/div>[\s\S]*?id="autoBackupAddress"/.test(appJs)
   && styleText.includes('.sheet.menu-page .sheet-restore-btn') && !appJs.includes('data-action="sheet-unpair"'),
-  'R317 a quiet JSON restore action sits below the automatic backup address with no new top-level navigation');
+  'R317 a quiet JSON restore action shares the right-aligned action row above the automatic backup address with no new top-level navigation');
 ok(mainActivityText.includes('public void pickAutoBackup()') && mainActivityText.includes('Intent.ACTION_OPEN_DOCUMENT') && mainActivityText.includes('REQUEST_PICK_BACKUP')
   && mainActivityText.includes('protected void onActivityResult(int requestCode, int resultCode, Intent data)') && mainActivityText.includes('readUtf8Limited(in)')
   && mainActivityText.includes('window.__nwAutoBackupPicked') && mainActivityText.includes('AUTO_BACKUP_MAX_BYTES = 64 * 1024 * 1024'),

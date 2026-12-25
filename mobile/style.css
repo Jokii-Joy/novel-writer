@@ -404,15 +404,6 @@ a { color: var(--ink); text-underline-offset: 3px; }
 .editor-save-flag.dirty::before { background: var(--dirty-dot); }
 .editor-save-flag.saved { color: var(--muted); }
 .editor-save-flag.saved::before { background: var(--ok-dot); }
-.editor-more-btn {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 44px; height: 44px; margin: 0 -6px 0 0; padding: 0;
-  border: none; border-radius: 0; background: transparent; color: var(--ink);
-  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-}
-.editor-more-btn:active { opacity: 0.45; }
-.editor-more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-
 /* font-size stepper: plain A− · 19 · A+ glyphs inside the display sheet */
 .font-ctl {
   flex: none; display: inline-flex; align-items: center; justify-content: space-between;
@@ -642,21 +633,6 @@ html.is-typing .punct-bar {
 .modal-actions { display: flex; gap: 9px; margin-top: 8px; }
 .modal-actions .btn { flex: 1; }
 
-/* R299: editor display controls are plain glyphs and weights on paper. */
-.editor-menu-controls { display: flex; flex-direction: column; padding: 0; }
-.editor-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 0; }
-.editor-menu-label { flex: none; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.6; letter-spacing: 0.08em; }
-.editor-theme-group { display: inline-flex; align-items: center; flex: none; gap: 24px; background: transparent; }
-.editor-theme-choice {
-  min-width: 44px; height: 44px; padding: 0 2px; border: none; border-radius: 0; background: transparent;
-  color: var(--muted); font-family: var(--sans); font-size: 15.5px; font-weight: 400; line-height: 1; letter-spacing: 0.02em;
-  touch-action: manipulation;
-}
-.editor-theme-choice[aria-pressed="true"] {
-  background: transparent; color: var(--ink); font-weight: 600;
-  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px;
-}
-
 /* R300/R306: 本书更多操作与二级页都使用居中的无框小窗。 */
 .modal-overlay.book-menu-overlay {
   align-items: center; justify-content: center; padding: 20px;
@@ -694,28 +670,6 @@ html.is-typing .punct-bar {
 .book-menu-item:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .book-menu-label { flex: 1; min-width: 0; }
 .book-menu-note { flex: none; color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: 0.035em; white-space: nowrap; }
-
-/* R299: editor display controls are plain glyphs and weights on paper.
-   The final-version action is an ordinary line of type, not a button slab. */
-.editor-menu-controls { display: flex; flex-direction: column; padding: 0; }
-.editor-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 0; }
-.editor-menu-label { flex: none; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.6; letter-spacing: 0.08em; }
-.editor-theme-group { display: inline-flex; align-items: center; flex: none; gap: 24px; background: transparent; }
-.editor-theme-choice {
-  min-width: 44px; height: 44px; padding: 0 2px; border: none; border-radius: 0; background: transparent;
-  color: var(--muted); font-family: var(--sans); font-size: 15.5px; font-weight: 400; line-height: 1; letter-spacing: 0.02em;
-  touch-action: manipulation;
-}
-.editor-theme-choice[aria-pressed="true"] {
-  background: transparent; color: var(--ink); font-weight: 600;
-  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px;
-}
-.editor-theme-choice:active { opacity: 0.45; }
-.editor-theme-choice:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.editor-menu-save { margin: 30px 0 0; padding: 0 0 calc(40px + env(safe-area-inset-bottom, 0px)); }
-.editor-save-final-btn { min-height: 60px; padding: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.012em; }
-.editor-save-final-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.editor-menu-note { margin: 8px 0 0; max-width: 30em; color: var(--muted); font-size: 13px; line-height: 1.9; letter-spacing: 0; }
 
 /* R292: whole-book export format picker (Word / TXT) */
 .export-options { display: flex; flex-direction: column; gap: 9px; margin: 4px 0 16px; }
@@ -904,7 +858,6 @@ html.is-typing .punct-bar {
   .editor-meta { font-size: 10.5px; gap: 4px; padding-bottom: 0; }
   .editor-head { padding: 0 12px 4px 16px; gap: 6px; min-height: 34px; }
   .editor-save-flag { font-size: 10.5px; gap: 4px; }
-  .editor-more-btn { width: 44px; height: 44px; margin-right: -4px; }
   .editor-sheet { padding: 0 20px; }
   .editor-area { font-size: var(--editor-font-size, 19px); line-height: 2; padding: 22px 0 34px; scroll-padding-bottom: 34px; }
   html.is-typing .punct-bar { gap: 3px; padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
@@ -928,15 +881,9 @@ html.is-typing .punct-bar {
   .book-menu-card { width: min(100%, 280px); max-width: 280px; padding: 5px 5px 7px; border-radius: 16px; }
   .book-menu-head { padding: 1px 0 3px 8px; }
   .book-menu-item { min-height: 46px; padding: 0 9px; font-size: 15px; }
-  .editor-menu-row { gap: 10px; min-height: 60px; }
-  .editor-menu-label { font-size: 12px; letter-spacing: 0.06em; }
   .font-ctl { width: 146px; height: 46px; }
   .font-step { width: 42px; font-size: 16px; }
   .font-ctl .font-size-val { width: 40px; font-size: 15px; }
-  .editor-theme-group { gap: 20px; }
-  .editor-theme-choice { min-width: 44px; height: 44px; padding: 0; font-size: 15px; }
-  .editor-save-final-btn { min-height: 58px; font-size: 19px; }
-  .editor-menu-note { font-size: 12px; }
   .modal-title { font-size: 20px; }
 }
 
@@ -1206,7 +1153,6 @@ button { font-family: var(--sans); }
 .menu-close,
 .editor-font-btn,
 .editor-top-final,
-.editor-theme-choice,
 .editor-theme-btn,
 .font-picker-item,
 .organize-group-head,
