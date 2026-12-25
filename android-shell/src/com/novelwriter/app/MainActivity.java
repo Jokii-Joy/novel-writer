@@ -3,7 +3,10 @@ package com.novelwriter.app;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -22,10 +25,19 @@ import android.webkit.JavascriptInterface;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 精神空间 · 安卓 WebView 壳（R279）。
@@ -42,8 +54,11 @@ public class MainActivity extends Activity {
     private static final int INK = Color.rgb(0x0B, 0x0B, 0x0B);
     private static final String THEME_PREFS = "nw_mobile_theme";
     private static final String THEME_DARK = "dark";
+    private static final int REQUEST_PICK_BACKUP = 4011;
 
     private WebView webView;
+    private ExportBridge exportBridge;
+    private boolean backupPickInFlight = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "SetJavaScriptCanAccessClipboard"})
     @Override
@@ -77,7 +92,8 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient());
         // R292：整本导出时把生成的 TXT/DOCX 字节交给原生层保存。只注册给这份
         // 本地可信页面；WebView 不导航到远程页面（见下方 shouldOverrideUrlLoading）。
-        webView.addJavascriptInterface(new ExportBridge(), "NWAndroid");
+        exportBridge = new ExportBridge();
+        webView.addJavascriptInterface(exportBridge, "NWAndroid");
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -107,6 +123,43 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         if (webView != null) webView.saveState(outState);
         super.onSaveInstanceState(outState);
+    }
+
+    // R317：自动备份的恢复按钮交给系统文件选择器，用户可挑选任意一份本应用
+    // 生成的 JSON 备份。读取完立即把原文交给网页校验和恢复，不保留 URI 权限。
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PICK_BACKUP) return;
+        backupPickInFlight = false;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            deliverAutoBackupPick(null, "");
+            return;
+        }
+        try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+            if (in == null) throw new IOException("无法读取所选的备份文件");
+            String raw = exportBridge.readUtf8Limited(in);
+            deliverAutoBackupPick(raw, "");
+        } catch (Throwable failure) {
+            String message = failure.getMessage() == null || failure.getMessage().trim().isEmpty()
+                ? "读取备份文件失败" : failure.getMessage();
+            deliverAutoBackupPick(null, message);
+        }
+    }
+
+    private void deliverAutoBackupPick(final String raw, final String error) {
+        final WebView target = webView;
+        if (target == null) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                String argument = raw == null ? "null" : JSONObject.quote(raw);
+                String script = "window.__nwAutoBackupPicked && window.__nwAutoBackupPicked(" +
+                    argument + "," + JSONObject.quote(error == null ? "" : error) + ");";
+                webView.evaluateJavascript(script, null);
+            }
+        });
     }
 
     @Override
@@ -162,6 +215,9 @@ public class MainActivity extends Activity {
      */
     public class ExportBridge {
         private static final String DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        private static final String AUTO_BACKUP_NAME = "精神空间-自动备份.json";
+        private static final String AUTO_BACKUP_DIR = Environment.DIRECTORY_DOWNLOADS + "/精神空间自动备份";
+        private static final int AUTO_BACKUP_MAX_BYTES = 64 * 1024 * 1024;
 
         @JavascriptInterface
         public void setStatusBarTheme(final String theme) {
@@ -198,6 +254,228 @@ public class MainActivity extends Activity {
                     : ((failure.getMessage() == null || failure.getMessage().trim().isEmpty())
                         ? "保存到手机失败" : failure.getMessage());
                 return errorJson(message);
+            }
+        }
+
+        /**
+         * R314: silent local backup. The private copy is written atomically and is
+         * auto-restored at startup; Android 10+ also keeps one public Downloads copy
+         * so the manuscript can survive clearing app data. No UI/button is involved.
+         */
+        @JavascriptInterface
+        public String saveAutoBackup(String rawJson) {
+            boolean privateOk = false;
+            boolean publicOk = false;
+            String lastError = "";
+            try {
+                if (rawJson == null || rawJson.length() < 2) return errorJson("备份内容为空");
+                byte[] bytes = rawJson.getBytes(StandardCharsets.UTF_8);
+                try {
+                    writePrivateAutoBackup(bytes);
+                    privateOk = true;
+                } catch (Throwable failure) {
+                    lastError = failure.getMessage() == null ? "私有备份写入失败" : failure.getMessage();
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        publicOk = writePublicAutoBackup(bytes);
+                    } catch (Throwable failure) {
+                        lastError = failure.getMessage() == null ? "下载目录备份写入失败" : failure.getMessage();
+                    }
+                }
+                if (!privateOk && !publicOk) return errorJson(lastError);
+                try {
+                    JSONObject result = new JSONObject();
+                    result.put("ok", true);
+                    result.put("private", privateOk);
+                    result.put("public", publicOk);
+                    result.put("filename", AUTO_BACKUP_NAME);
+                    return result.toString();
+                } catch (Exception jsonFailure) {
+                    return "{\"ok\":true}";
+                }
+            } catch (Throwable failure) {
+                return errorJson(failure.getMessage() == null ? "自动备份失败" : failure.getMessage());
+            }
+        }
+
+        /** Returns the newest readable local backup, or an empty string. */
+        @JavascriptInterface
+        public String loadAutoBackup() {
+            try {
+                String raw = readPrivateAutoBackup();
+                if (looksLikeBackup(raw)) return raw;
+            } catch (Throwable ignored) { /* try the public copy */ }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    String raw = readPublicAutoBackup();
+                    if (looksLikeBackup(raw)) return raw;
+                } catch (Throwable ignored) { /* unavailable after reinstall on some ROMs */ }
+            }
+            return "";
+        }
+
+        /** Human-readable primary location for the latest local backup. */
+        @JavascriptInterface
+        public String getAutoBackupAddress() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return AUTO_BACKUP_DIR + "/" + AUTO_BACKUP_NAME;
+            }
+            return "应用私有目录/backup/auto-backup.json";
+        }
+
+        /** R317: let the writer choose any JSON backup in the system file picker. */
+        @JavascriptInterface
+        public void pickAutoBackup() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (backupPickInFlight) return;
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        backupPickInFlight = true;
+                        startActivityForResult(intent, REQUEST_PICK_BACKUP);
+                    } catch (Throwable failure) {
+                        backupPickInFlight = false;
+                        String message = failure.getMessage() == null ? "无法打开文件选择器" : failure.getMessage();
+                        deliverAutoBackupPick(null, message);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void clearAutoBackup() {
+            try {
+                File dir = new File(getFilesDir(), "backup");
+                new File(dir, "auto-backup.json").delete();
+                new File(dir, "auto-backup.tmp").delete();
+            } catch (Throwable ignored) { /* best effort */ }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try { deletePublicAutoBackups(getContentResolver()); } catch (Throwable ignored) { /* best effort */ }
+            }
+        }
+
+        private boolean looksLikeBackup(String raw) {
+            if (raw == null || raw.length() < 2) return false;
+            try {
+                JSONObject object = new JSONObject(raw);
+                return object.optJSONObject("session") != null && object.optJSONObject("library") != null;
+            } catch (Throwable invalid) {
+                return false;
+            }
+        }
+
+        private void writePrivateAutoBackup(byte[] bytes) throws Exception {
+            File dir = new File(getFilesDir(), "backup");
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建备份目录");
+            File temp = new File(dir, "auto-backup.tmp");
+            File target = new File(dir, "auto-backup.json");
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(bytes);
+                out.flush();
+                out.getFD().sync();
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException atomicFailure) {
+                    Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } else {
+                if (target.exists() && !target.delete()) throw new IOException("无法更新旧备份");
+                if (!temp.renameTo(target)) throw new IOException("无法保存自动备份");
+            }
+        }
+
+        private String readPrivateAutoBackup() throws Exception {
+            File file = new File(new File(getFilesDir(), "backup"), "auto-backup.json");
+            if (!file.isFile() || file.length() < 2 || file.length() > AUTO_BACKUP_MAX_BYTES) return "";
+            try (FileInputStream in = new FileInputStream(file)) {
+                return readUtf8Limited(in);
+            }
+        }
+
+        private String readUtf8Limited(InputStream in) throws Exception {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16 * 1024];
+            int total = 0;
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                total += count;
+                if (total > AUTO_BACKUP_MAX_BYTES) throw new IOException("备份文件过大");
+                out.write(buffer, 0, count);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+
+        private boolean writePublicAutoBackup(byte[] bytes) throws Exception {
+            ContentResolver resolver = getContentResolver();
+            deletePublicAutoBackups(resolver);
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, AUTO_BACKUP_NAME);
+            values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+            values.put(MediaStore.Downloads.RELATIVE_PATH, AUTO_BACKUP_DIR);
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return false;
+            boolean committed = false;
+            try {
+                OutputStream out = resolver.openOutputStream(uri, "w");
+                if (out == null) throw new IOException("无法写入下载目录备份");
+                try {
+                    out.write(bytes);
+                    out.flush();
+                } finally {
+                    out.close();
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(uri, done, null, null);
+                committed = true;
+                return true;
+            } finally {
+                if (!committed) {
+                    try { resolver.delete(uri, null, null); } catch (Exception ignored) { /* best effort */ }
+                }
+            }
+        }
+
+        private void deletePublicAutoBackups(ContentResolver resolver) {
+            List<Uri> stale = new ArrayList<>();
+            try (Cursor cursor = resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"精神空间-自动备份%"},
+                    null)) {
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        stale.add(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0)));
+                    }
+                }
+            } catch (Exception ignored) { /* query may be restricted on some ROMs */ }
+            for (Uri uri : stale) {
+                try { resolver.delete(uri, null, null); } catch (Exception ignored) { /* keep going */ }
+            }
+        }
+
+        private String readPublicAutoBackup() throws Exception {
+            ContentResolver resolver = getContentResolver();
+            Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            try (Cursor cursor = resolver.query(
+                    collection,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"精神空间-自动备份%"},
+                    MediaStore.Downloads.DATE_MODIFIED + " DESC")) {
+                if (cursor == null || !cursor.moveToFirst()) return "";
+                Uri uri = ContentUris.withAppendedId(collection, cursor.getLong(0));
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    return in == null ? "" : readUtf8Limited(in);
+                }
             }
         }
 
@@ -291,6 +569,7 @@ public class MainActivity extends Activity {
 
         private String normalizedMime(String rawMime, String name) {
             String lowerName = name.toLowerCase(java.util.Locale.ROOT);
+            if (lowerName.endsWith(".zip") || "application/zip".equals(rawMime)) return "application/zip";
             if (lowerName.endsWith(".docx")) return DOCX_MIME;
             if (lowerName.endsWith(".txt")) return "text/plain";
             if (DOCX_MIME.equals(rawMime)) return DOCX_MIME;

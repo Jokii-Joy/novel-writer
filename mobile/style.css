@@ -394,10 +394,6 @@ a { color: var(--ink); text-underline-offset: 3px; }
   padding: 0 16px 4px 20px; border-bottom: none;
   background: var(--editor-bg); position: relative; z-index: 2;
 }
-.editor-head-book {
-  flex: 1; min-width: 0; font-family: var(--sans); font-size: 12px; font-weight: 500; line-height: 1.5;
-  color: var(--muted); letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .editor-save-flag {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
   padding: 0; font-size: 11.5px; line-height: 1; letter-spacing: 0.03em;
@@ -444,26 +440,6 @@ a { color: var(--ink); text-underline-offset: 3px; }
   flex: 1; min-height: 0; display: flex; flex-direction: column;
   width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px; overflow: hidden;
 }
-/* R309: a quiet inline type button (no native select, no focus box) opens the small font sheet. */
-.editor-top-tools .editor-font-btn {
-  position: relative; flex: none; display: inline-flex; align-items: center;
-  height: 36px; margin: 0; padding: 0 14px 0 0; border: none; border-radius: 0;
-  background: transparent; box-shadow: none; color: var(--ink-soft);
-  font-family: var(--sans); font-size: 12.5px; font-weight: 500; line-height: 1.4;
-  letter-spacing: 0.02em; cursor: pointer; touch-action: manipulation;
-  -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent;
-}
-.editor-top-tools .editor-font-btn::after {
-  content: ""; position: absolute; right: 2px; top: calc(50% - 3px);
-  width: 4px; height: 4px; border-right: 1px solid var(--muted); border-bottom: 1px solid var(--muted);
-  transform: rotate(45deg); pointer-events: none; opacity: 0.8;
-}
-.editor-top-tools .editor-font-btn:focus,
-.editor-top-tools .editor-font-btn:focus-visible,
-.editor-top-tools .editor-font-btn:active {
-  outline: none; border: none; box-shadow: none; background: transparent;
-}
-.editor-top-tools .editor-font-btn:active { opacity: 0.4; }
 .editor-topline {
   flex: none; display: flex; align-items: center; gap: 6px;
   padding: calc(8px + env(safe-area-inset-top)) 16px 4px 20px;
@@ -472,10 +448,11 @@ a { color: var(--ink); text-underline-offset: 3px; }
 .editor-title-input {
   flex: 1 1 0; min-width: 0; width: auto; border: none; outline: none; background: transparent;
   font-family: var(--sans); font-size: 22px; font-weight: 600; letter-spacing: 0.01em;
-  line-height: 34px; height: 36px; padding: 0; margin: 0; color: var(--ink);
-  border-radius: 0; -webkit-appearance: none; appearance: none;
+  line-height: 1.2; height: 36px; min-height: 36px; padding: 3px 0; margin: 0; color: var(--ink);
+  border-radius: 0; -webkit-appearance: none; appearance: none; resize: none; display: block;
+  overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  caret-color: var(--ink); vertical-align: top;
 }
-.editor-title-input::placeholder { color: var(--muted); opacity: 0.55; }
 .editor-top-tools { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .editor-topline .font-ctl { width: 96px; height: 36px; padding: 0 1px; }
 .editor-topline .font-step { width: 26px; font-size: 12px; font-weight: 500; letter-spacing: -0.02em; color: var(--ink-soft); }
@@ -512,7 +489,6 @@ a { color: var(--ink); text-underline-offset: 3px; }
   -webkit-appearance: none; appearance: none; tab-size: 2;
   overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
-.editor-area::placeholder { color: var(--muted); opacity: 0.55; }
 
 /* punctuation row: plain glyphs on white, no key boxes or separator line */
 .punct-bar { display: none; }
@@ -577,6 +553,13 @@ html.is-typing .punct-bar {
 .sheet.menu-page .addr-del { margin-right: -4px; }
 .sheet.menu-page .sheet-actions { margin-top: 2px; padding-bottom: 0; }
 .sheet.menu-page .menu-action { min-height: 44px; padding: 0 4px; font-size: 14px; }
+.sheet.menu-page .sheet-backup {
+  display: flex; align-items: baseline; gap: 10px;
+  margin: 10px 4px 2px; padding-top: 9px;
+  color: var(--muted); font-family: var(--sans); font-size: 11px; line-height: 1.65; letter-spacing: 0.02em;
+}
+.sheet-backup-label { flex: none; color: var(--muted); letter-spacing: 0.06em; }
+.sheet-backup-path { flex: 1; min-width: 0; color: var(--ink-soft); overflow-wrap: anywhere; word-break: break-word; }
 .sheet-grip { display: none; }
 .menu-page-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
@@ -796,7 +779,6 @@ html.is-typing .punct-bar {
   line-height: 1.5; letter-spacing: 0.01em; caret-color: var(--ink);
   -webkit-appearance: none; appearance: none;
 }
-.flat-input::placeholder { color: var(--muted); opacity: 0.5; }
 .flat-input:focus { outline: none; background: transparent; box-shadow: none; }
 .flat-dialog-actions {
   display: flex; align-items: center; justify-content: flex-end; gap: 14px;
@@ -813,29 +795,8 @@ html.is-typing .punct-bar {
 .flat-text-btn.is-primary { color: var(--ink); }
 .flat-text-btn.is-danger { color: var(--danger-ink); }
 .flat-text-btn:active { opacity: 0.4; }
-.flat-text-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-
-/* R309: font sheet — the same quiet corner card and text rows as the other small dialogs. */
-.modal-card.font-picker-card {
-  width: min(100%, 272px); max-width: 272px; padding: 12px 12px 10px;
-}
-.font-picker-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0; padding: 0; }
-.font-picker-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  width: 100%; min-height: 46px; margin: 0; padding: 4px 10px;
-  border: none; border-radius: 10px; background: transparent; box-shadow: none;
-  color: var(--ink); text-align: left; cursor: pointer; touch-action: manipulation;
-  -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent;
-}
-.font-picker-item:active { background: var(--paper-deep); }
-.font-picker-item:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-.font-picker-name {
-  flex: 1; min-width: 0; color: var(--ink); font-size: 18px; font-weight: 400;
-  line-height: 1.5; letter-spacing: 0.03em; white-space: nowrap;
-}
-.font-picker-current {
-  flex: none; color: var(--muted); font-family: var(--sans); font-size: 10.5px;
-  font-weight: 400; line-height: 1.4; letter-spacing: 0.08em;
+.flat-text-btn:focus-visible {
+  outline: none; text-decoration: underline; text-underline-offset: 5px;
 }
 
 /* R293/R294: finals — read-only white sheet */
@@ -900,7 +861,7 @@ html.is-typing .punct-bar {
 .toast {
   position: fixed; left: 50%; bottom: calc(78px + var(--kb-inset, 0px) + env(safe-area-inset-bottom));
   transform: translate(-50%, 8px); max-width: min(88vw, 420px); padding: 10px 16px;
-  border-radius: 0; background: var(--toast-bg); color: var(--toast-fg);
+  border-radius: 16px; background: var(--toast-bg); color: var(--toast-fg);
   font-family: var(--sans); font-size: 12px; line-height: 1.6; text-align: center;
   box-shadow: none; opacity: 0; pointer-events: none; z-index: 80;
   transition: opacity 0.2s ease, transform 0.2s ease;
@@ -932,9 +893,8 @@ html.is-typing .punct-bar {
   .chapter-title { font-size: 16px; }
   .chapter-row { gap: 10px; padding: 16px 0 15px; }
   .editor-topline { padding: calc(6px + env(safe-area-inset-top)) 12px 3px 16px; gap: 4px; }
-  .editor-title-input { font-size: 20px; line-height: 34px; height: 36px; }
+  .editor-title-input { min-width: 0; }
   .editor-top-tools { gap: 5px; }
-  .editor-top-tools .editor-font-btn { height: 34px; padding-right: 13px; font-size: 12px; }
   .editor-topline .font-ctl { width: 86px; height: 34px; }
   .editor-topline .font-step { width: 24px; font-size: 11.5px; }
   .editor-topline .font-ctl .font-size-val { width: 28px; font-size: 11.5px; }
@@ -943,7 +903,6 @@ html.is-typing .punct-bar {
   .editor-theme-btn .icon { width: 16px; height: 16px; }
   .editor-meta { font-size: 10.5px; gap: 4px; padding-bottom: 0; }
   .editor-head { padding: 0 12px 4px 16px; gap: 6px; min-height: 34px; }
-  .editor-head-book { font-size: 11px; letter-spacing: 0.03em; }
   .editor-save-flag { font-size: 10.5px; gap: 4px; }
   .editor-more-btn { width: 44px; height: 44px; margin-right: -4px; }
   .editor-sheet { padding: 0 20px; }
@@ -990,3 +949,354 @@ html.is-typing .punct-bar {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
+
+/* R310: 全书整理。仍是白描：细线分栏、居中纸窗。 */
+.hero-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+
+.modal-card.book-menu-card.flat-dialog-card.organize-card {
+  width: min(100%, 356px); max-width: 356px; max-height: min(82dvh, 680px);
+  display: flex; flex-direction: column; padding: 12px 14px 8px; overflow: hidden;
+}
+.organize-card .flat-dialog-head,
+.organize-card .flat-dialog-sub { flex: none; }
+.organize-book { padding-left: 8px; }
+.organize-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.organize-fields { flex: none; padding: 4px 0 0; }
+.organize-field {
+  display: flex; align-items: center; gap: 8px; min-height: 47px;
+  padding: 0 8px; border-bottom: 1px solid var(--line);
+}
+.organize-field:focus-within { border-bottom-color: var(--ink); }
+.organize-field-label {
+  flex: none; width: 48px; color: var(--muted); font-family: var(--sans);
+  font-size: 11px; font-weight: 400; line-height: 1.6; letter-spacing: 0.06em;
+}
+.organize-input {
+  flex: 1; min-width: 0; width: 100%; height: 46px; margin: 0; padding: 0;
+  border: none; border-radius: 0; outline: none; background: transparent; box-shadow: none;
+  color: var(--ink); font-family: var(--sans); font-size: 16px; font-weight: 400;
+  line-height: 1.5; letter-spacing: 0.01em; caret-color: var(--ink);
+  -webkit-appearance: none; appearance: none;
+}
+.organize-input::-webkit-search-cancel-button,
+.organize-input::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+.organize-results {
+  flex: 1 1 auto; min-height: 72px; max-height: 268px; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 8px 8px 2px;
+}
+.organize-summary {
+  margin: 0 0 6px; color: var(--muted); font-family: var(--sans);
+  font-size: 11.5px; line-height: 1.6; letter-spacing: 0.02em;
+}
+.organize-empty {
+  margin: 22px 0; color: var(--muted); font-family: var(--sans);
+  font-size: 12.5px; line-height: 1.8; text-align: center;
+}
+.organize-group + .organize-group { margin-top: 8px; }
+.organize-group-title {
+  margin: 0 0 1px; color: var(--ink-soft); font-family: var(--sans);
+  font-size: 11.5px; font-weight: 600; line-height: 1.7; letter-spacing: 0.02em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.organize-hit {
+  display: block; width: 100%; margin: 0; padding: 8px 0;
+  border: none; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--ink-soft); font-family: var(--sans); font-size: 13px; font-weight: 400;
+  line-height: 1.8; letter-spacing: 0.01em; text-align: left; overflow-wrap: anywhere;
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.organize-hit:active { background: var(--paper-deep); }
+.organize-hit:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.organize-hit-mark { background: transparent; color: var(--ink); font-weight: 600; }
+.organize-actions { flex: none; margin-top: 0; }
+.organize-replace-btn { color: var(--ink); font-weight: 600; }
+.organize-replace-btn:disabled { opacity: 0.28; cursor: default; }
+.organize-replace-btn:active:not(:disabled) { opacity: 0.45; }
+.organize-hint {
+  flex: none; margin: 11px 8px 4px; color: var(--muted); font-family: var(--sans);
+  font-size: 11.5px; line-height: 1.75; letter-spacing: 0.01em;
+}
+.organize-order-list {
+  flex: 1 1 auto; min-height: 0; max-height: 310px; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 0 8px;
+}
+.organize-order-row {
+  display: flex; align-items: center; gap: 8px; min-height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+.organize-order-row:last-child { border-bottom: none; }
+.organize-order-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font-family: var(--sans); font-size: 14.5px; font-weight: 500;
+  line-height: 1.5; letter-spacing: 0.01em;
+}
+.organize-order-tools { flex: none; display: inline-flex; align-items: center; }
+.organize-move-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; padding: 0; margin: 0; border: none; border-radius: 0;
+  background: transparent; color: var(--ink); font-family: var(--sans);
+  font-size: 18px; font-weight: 400; line-height: 1;
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.organize-move-btn:active:not(:disabled) { opacity: 0.4; }
+.organize-move-btn:disabled { opacity: 0.18; cursor: default; }
+.organize-move-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+@media (max-width: 380px) {
+  .hero-actions { gap: 0; }
+  .modal-card.book-menu-card.flat-dialog-card.organize-card { padding: 10px 10px 6px; max-height: 84dvh; }
+}
+
+/* R313：书名不再另开改名窗，标题本身就是可直接点按的输入。 */
+.book-hero-title.book-title-input {
+  display: block; width: 100%; height: auto; min-height: 0; margin: 0 0 2px; padding: 0;
+  border: none; border-radius: 0; outline: none; background: transparent; box-shadow: none;
+  color: var(--ink); font-family: var(--sans); font-size: 26px; font-weight: 600;
+  line-height: 1.25; letter-spacing: 0; text-overflow: ellipsis;
+  caret-color: var(--ink); cursor: text;
+  -webkit-appearance: none; appearance: none;
+}
+.book-hero-title.book-title-input:focus { border: none; outline: none; box-shadow: none; }
+.book-hero-title.book-title-input::selection { background: var(--selection); }
+
+/* R314：正文使用随字号、行高一起变化的细光标；输入法组字时交还系统光标。 */
+.editor-sheet { position: relative; }
+.editor-area { caret-color: transparent; }
+html.is-composing .editor-area { caret-color: var(--editor-ink); }
+.editor-caret {
+  position: absolute; left: 0; top: 0; display: none; z-index: 2;
+  width: 2px; height: 36px; border: 0; border-radius: 0; padding: 0; margin: 0;
+  background: var(--editor-ink); pointer-events: none;
+  transform: translate3d(-40px, -40px, 0); will-change: transform;
+}
+.editor-caret.is-visible { display: block; opacity: 1; }
+.editor-caret.is-visible.is-blink { animation: nwCaretBlink 1.05s steps(1, end) infinite; }
+html.is-composing .editor-caret { display: none !important; }
+@keyframes nwCaretBlink { 0%, 58% { opacity: 1; } 59%, 100% { opacity: 0; } }
+
+/* R315：重绘已有浮层时保持静止，不重播入场；删地址只让该行收起。 */
+.sheet-overlay.is-settled,
+.modal-overlay.is-settled,
+.sheet-overlay.is-settled .sheet,
+.modal-overlay.is-settled .modal-card { animation: none; }
+.addr-item {
+  max-height: 44px; overflow: hidden;
+  transition: max-height 0.19s ease, min-height 0.19s ease, opacity 0.15s ease;
+}
+.addr-item.is-removing {
+  min-height: 0; max-height: 0; opacity: 0; pointer-events: none;
+}
+.addr-del:disabled { opacity: 0.35; }
+
+/* R315：查找结果按章收起；点开一章后，替换范围只限该章。 */
+.organize-groups { display: flex; flex-direction: column; gap: 0; }
+.organize-group { border-bottom: 1px solid var(--line); }
+.organize-group:last-child { border-bottom: none; }
+.organize-group-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+  margin: 0; padding: 0 2px; border: none; border-radius: 0;
+  background: transparent; color: var(--ink); font-family: var(--sans);
+  text-align: left; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.organize-group-head:active { opacity: 0.45; }
+.organize-group-head:focus-visible { outline: none; background: var(--paper-deep); }
+.organize-group-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 500; line-height: 1.6; letter-spacing: 0.01em;
+}
+.organize-group.is-open .organize-group-name { font-weight: 600; }
+.organize-group-count {
+  flex: none; color: var(--muted); font-family: var(--sans); font-size: 11px;
+  line-height: 1.6; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.organize-group-chevron {
+  flex: none; display: grid; place-items: center; width: 16px; height: 16px;
+  color: var(--muted); transition: transform 0.16s ease;
+}
+.organize-group-chevron .icon { width: 13px; height: 13px; }
+.organize-group.is-open .organize-group-chevron { transform: rotate(90deg); }
+.organize-group-hits { margin: 0 0 6px 3px; padding: 0 0 0 11px; border-left: 1px solid var(--line); }
+.organize-group-hits .organize-hit { padding: 7px 0; }
+/* R315：替换前的小确认窗，沿用白描小窗的细线与留白。 */
+.modal-card.book-menu-card.flat-dialog-card.organize-confirm-card {
+  width: min(100%, 304px); max-width: 304px; padding: 12px 14px 6px;
+}
+.organize-confirm-meta {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin: 2px 8px 10px; color: var(--muted); font-family: var(--sans);
+  font-size: 12px; line-height: 1.7; letter-spacing: 0.01em;
+}
+.organize-confirm-meta strong {
+  min-width: 0; color: var(--ink); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.organize-confirm-meta span { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.organize-confirm-pair {
+  margin: 0 8px 8px; padding: 10px 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  color: var(--ink); font-family: var(--sans); font-size: 13.5px; line-height: 1.75;
+  letter-spacing: 0.01em; overflow-wrap: anywhere;
+}
+.organize-confirm-pair span[aria-hidden="true"] { color: var(--muted); }
+
+/* R317：编辑页头部、字体选择与圆角提示。 */
+.editor-head { justify-content: space-between; }
+.editor-head .editor-meta { margin-left: auto; }
+.editor-font-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  height: 34px; min-width: 38px; padding: 0 3px; margin: 0;
+  border: none; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--ink-soft); font-family: var(--sans); font-size: 12px; font-weight: 500;
+  line-height: 1; letter-spacing: 0.02em; white-space: nowrap;
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.editor-font-btn:active { opacity: 0.4; }
+.editor-font-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+/* 编辑区的查找替换和字体弹层永远用界面无衬线，不继承任何正文字体。 */
+.organize-card, .organize-card *,
+.organize-confirm-card, .organize-confirm-card *,
+.font-picker-card, .font-picker-card * { font-family: var(--sans) !important; }
+
+.modal-card.book-menu-card.flat-dialog-card.font-picker-card {
+  width: min(100%, 312px); max-width: 312px; padding: 10px 10px 8px;
+}
+.font-picker-list { display: flex; flex-direction: column; }
+.font-picker-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px;
+  padding: 0 10px; border: none; border-radius: 10px; background: transparent;
+  color: var(--ink); text-align: left; cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.font-picker-item:active { background: var(--paper-deep); }
+.font-picker-item:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.font-picker-name { flex: none; width: 48px; font-size: 16px; font-weight: 500; line-height: 1.5; }
+.font-picker-sample { flex: 1; min-width: 0; color: var(--muted); font-size: 16px; line-height: 1.55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-picker-check { flex: none; width: 20px; color: var(--ink); font-size: 15px; font-weight: 600; text-align: center; }
+.font-picker-item.is-current .font-picker-name { font-weight: 600; }
+
+.pair-error, .versions-note { border-radius: 12px; }
+
+/* R317：自动备份下方的 JSON 恢复入口，沿用无框纯文字操作。 */
+.sheet.menu-page .sheet-restore-btn {
+  width: calc(100% - 8px); min-height: 42px; margin: 0 4px 2px; padding: 0;
+  color: var(--ink-soft); font-size: 13px; font-weight: 500;
+}
+
+/* R318：全站同一套界面字阶——按钮同色、字段标签同款，输入内容与按钮拉开区分。 */
+:root {
+  --ui-button-color: var(--ink);
+  --ui-label-color: var(--muted);
+  --ui-field-color: var(--ink);
+  --ui-label-size: 12px;
+  --ui-label-weight: 500;
+  --ui-label-spacing: 0.04em;
+  --ui-field-size: 16px;
+  --ui-field-weight: 500;
+}
+button { font-family: var(--sans); }
+.btn-text,
+.flat-text-btn,
+.menu-action,
+.menu-action-quiet,
+.sheet-actions .menu-action,
+.sheet-actions .menu-action-quiet,
+.book-menu-item,
+.book-menu-close,
+.menu-close,
+.editor-font-btn,
+.editor-top-final,
+.editor-theme-choice,
+.editor-theme-btn,
+.font-picker-item,
+.organize-group-head,
+.organize-move-btn,
+.organize-replace-btn,
+.organize-hit,
+.addr-pick,
+.addr-del,
+.versions-item,
+.export-option,
+.flat-option,
+.font-step,
+.font-ctl .font-size-val,
+.editor-topline .font-step,
+.punct-key,
+.punct-key.punct-tab,
+.punct-key.punct-undo { color: var(--ui-button-color); }
+
+/* 编辑页「字体」与「完稿」共用同一字号、字重、字距和高度。 */
+.editor-font-btn {
+  height: 36px; min-width: 0; padding: 0 6px; margin: 0;
+  color: var(--ui-button-color); font-family: var(--sans); font-size: 12.5px; font-weight: 600;
+  line-height: 1; letter-spacing: 0.03em;
+}
+
+/* 表单标签统一为小号中灰，输入值统一为 16px 墨色；按钮与输入内容一眼可分。 */
+.flat-field-label,
+.organize-field-label,
+.sheet-field-label,
+.menu-page .field-label,
+.field-label {
+  color: var(--ui-label-color); font-family: var(--sans);
+  font-size: var(--ui-label-size); font-weight: var(--ui-label-weight);
+  line-height: 1.6; letter-spacing: var(--ui-label-spacing);
+}
+.flat-field-label { margin: 6px 8px 0; }
+.organize-field-label { flex: none; width: 48px; }
+.flat-input,
+.organize-input,
+.sheet.menu-page .input {
+  color: var(--ui-field-color); font-family: var(--sans);
+  font-size: var(--ui-field-size); font-weight: var(--ui-field-weight);
+  line-height: 1.5; letter-spacing: 0.01em;
+}
+.flat-input { height: 44px; }
+.organize-field { min-height: 50px; }
+
+/* 同步小窗：连接、选择 JSON 恢复、下载离线版都是同款右对齐文字操作。 */
+.sheet.menu-page .sheet-status { margin: 0 4px 8px; }
+.sheet.menu-page .offline-addr { margin: 0 0 6px; }
+.sheet.menu-page .sheet-field-label { display: block; margin: 6px 0 0; }
+.sheet.menu-page .input {
+  height: 44px; margin: 0; padding: 0 4px;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.sheet.menu-page .input:focus { box-shadow: inset 0 -1.5px 0 var(--ink); }
+.sheet.menu-page .addr-list { margin-bottom: 0; }
+.sheet.menu-page .addr-pick { color: var(--ui-button-color); font-size: 13px; font-weight: 500; }
+.sheet.menu-page .addr-item.is-active .addr-pick { font-weight: 600; }
+.sheet.menu-page .sheet-backup-group { margin: 4px 0 0; }
+.sheet.menu-page .sheet-backup { margin: 0 4px; padding-top: 8px; }
+.sheet-backup-label {
+  color: var(--ui-label-color); font-family: var(--sans);
+  font-size: var(--ui-label-size); font-weight: var(--ui-label-weight);
+  line-height: 1.6; letter-spacing: var(--ui-label-spacing);
+}
+.sheet.menu-page .sheet-actions { margin-top: 0; padding-bottom: 0; }
+.sheet.menu-page .sheet-action-row { display: flex; align-items: center; justify-content: flex-end; }
+.sheet.menu-page .sheet-action-row .menu-action {
+  width: auto; min-height: 44px; margin: 0; padding: 0 4px;
+  justify-content: flex-end; text-align: right;
+  color: var(--ui-button-color); font-family: var(--sans);
+  font-size: 15px; font-weight: 600; line-height: 1.2; letter-spacing: 0.02em;
+}
+
+/* 字体选择只留名称与当前勾选，不再显示示例字。 */
+.font-picker-item { min-height: 52px; }
+.font-picker-name { flex: 1; width: auto; font-size: 16px; font-weight: 500; line-height: 1.5; }
+.font-picker-item.is-current .font-picker-name { font-weight: 600; }
+.font-picker-sample { display: none; }
+
+@media (max-width: 380px) {
+  .editor-font-btn { height: 34px; padding: 0 4px; font-size: 12px; }
+}
+
+/* R319：连接回到左侧；恢复入口移到自动备份上方。 */
+.sheet.menu-page .sheet-action-row .sheet-addr-submit {
+  margin-right: auto; justify-content: flex-start; text-align: left;
+}
+.sheet.menu-page .sheet-action-row .sheet-restore-btn {
+  margin-right: auto; justify-content: flex-start; text-align: left;
+}
+.sheet.menu-page .sheet-backup-group .sheet-restore-btn { margin-bottom: 0; }

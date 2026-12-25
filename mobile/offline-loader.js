@@ -409,7 +409,19 @@
     var mismatchWithPending = !!(existingState && !sameWriter && hasUnsynced);
     if (seed.state) {
       if (shouldSeed) {
-        window.localStorage.setItem(STATE_KEY, JSON.stringify(seed.state));
+        // 离线文件里只带恢复手稿需要的字段，且必须是 app 的持久化信封（v/savedAt）。
+        // 旧文件若仍是内存 state，这里顺手升级，防止带 token 的旧格式被当成无效状态。
+        var seedStoredState = seed.state.v === 1 ? seed.state : {
+          v: 1,
+          savedAt: Number(seed.exportedAt) || 0,
+          session: seedSession,
+          library: seed.state.library || { version: 1, updatedAt: 0, books: [], versions: [] },
+          drafts: seed.state.drafts && typeof seed.state.drafts === 'object' ? seed.state.drafts : {},
+          pendingOps: Array.isArray(seed.state.pendingOps) ? seed.state.pendingOps : [],
+          conflicts: Array.isArray(seed.state.conflicts) ? seed.state.conflicts : [],
+          lastSyncAt: Number(seed.state.lastSyncAt) || 0
+        };
+        window.localStorage.setItem(STATE_KEY, JSON.stringify(seedStoredState));
         try {
           window.localStorage.setItem(SEED_META_KEY, JSON.stringify({
             deviceId: seedSession ? seedSession.deviceId : '',
@@ -434,25 +446,6 @@
 
   var styleEl = document.getElementById('nwOfflineStyle');
   if (styleEl) styleEl.textContent = active.css;
-
-  // R309：随离线文件带走四套内嵌字体，直接以 data URI 注入，不占 localStorage 配额。
-  var seedFonts = Array.isArray(seed.fonts) ? seed.fonts : [];
-  var fontCss = '';
-  for (var fi = 0; fi < seedFonts.length; fi += 1) {
-    var font = seedFonts[fi] || {};
-    if (['NW FangSong', 'NW Kai', 'NW ShuSong', 'NW WenKai'].indexOf(font.family) < 0) continue;
-    if (typeof font.data !== 'string' || font.data.length < 10000) continue;
-    fontCss += '@font-face{font-family:"' + font.family + '";src:url("data:font/woff2;base64,' + font.data + '") format("woff2");font-weight:400;font-style:normal;font-display:swap}';
-  }
-  if (fontCss) {
-    var fontEl = document.getElementById('nwOfflineFonts');
-    if (!fontEl) {
-      fontEl = document.createElement('style');
-      fontEl.id = 'nwOfflineFonts';
-      (document.head || document.documentElement).appendChild(fontEl);
-    }
-    fontEl.textContent = fontCss;
-  }
 
   var appScript = document.createElement('script');
   appScript.setAttribute('data-nw-offline-app', '1');

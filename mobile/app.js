@@ -24,21 +24,18 @@
   var FONT_MAX = 30;
   var FONT_DEFAULT = 19;
   var MAX_OPS_PER_REQUEST = 30;
-  // R309: 黑体、宋体用系统字库；仿宋、楷体、书宋、文楷随应用内嵌（GB2312
-  // 常用字 + ASCII + 标点）。没有收录的生僻字继续由后面的系统字体补齐。
-  var EDITOR_FONT_FILES = [
-    { family: 'NW FangSong', file: 'nw-fangsong.woff2' },
-    { family: 'NW Kai', file: 'nw-kai.woff2' },
-    { family: 'NW ShuSong', file: 'nw-shusong.woff2' },
-    { family: 'NW WenKai', file: 'nw-wenkai.woff2' }
-  ];
+  // R314：静默自动备份（原生私有文件 + 下载目录副本；浏览器用 IndexedDB）。
+  var AUTO_BACKUP_DELAY = 1800;
+  var AUTO_BACKUP_INTERVAL = 12000;
+  var WEB_BACKUP_DB = 'nw-mobile-autobackup';
+  // R318：正文只调用设备已安装的字体，不再随网页、离线文件或 APK 内嵌字库。
+  // 字体列表保留系统字族名；设备没装的字体由后面的系统衬线/无衬线兜底。
   var EDITOR_FONTS = [
-    { id: 'hei', label: '黑体', stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif' },
-    { id: 'song', label: '宋体', stack: '"Songti SC", "STSong", "SimSun", "宋体", "Noto Serif CJK SC", serif' },
-    { id: 'fangsong', label: '仿宋', stack: '"NW FangSong", "FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "FZFangSong-Z02", "Noto Serif CJK SC", serif' },
-    { id: 'kai', label: '楷体', stack: '"NW Kai", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "楷体", "AR PL UKai CN", "Noto Serif CJK SC", serif' },
-    { id: 'shusong', label: '书宋', stack: '"NW ShuSong", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif CJK SC", "Noto Serif SC", "FZShuSong-Z01", "STSong", "SimSun", serif' },
-    { id: 'wenkai', label: '文楷', stack: '"NW WenKai", "LXGW WenKai Screen", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "KaiTi", "AR PL UKai CN", "Noto Serif CJK SC", serif' }
+    { id: 'hei', label: '黑体', stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "MiSans", "HarmonyOS Sans SC", "OPPO Sans", "vivo Sans", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif' },
+    { id: 'song', label: '宋体', stack: '"Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "SimSun", serif' },
+    { id: 'fangsong', label: '仿宋', stack: '"FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "仿宋", "Noto Serif CJK SC", serif' },
+    { id: 'kai', label: '楷体', stack: '"Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "华文楷体", "楷体", "Noto Serif CJK SC", serif' },
+    { id: 'shusong', label: '书宋', stack: '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif' }
   ];
 
   // -------------------------------------------------------------------------
@@ -446,7 +443,9 @@
   function setEditorFontSize(value) {
     var px = clampEditorFontSize(value);
     try { window.localStorage.setItem(FONT_KEY, String(px)); } catch (e) { /* private mode: still applies to this page */ }
-    return applyEditorFontSize(px);
+    var applied = applyEditorFontSize(px);
+    queueEditorCaret(true);
+    return applied;
   }
 
   function adjustEditorFontSize(delta) {
@@ -489,14 +488,100 @@
     var root = document.documentElement;
     root.style.setProperty('--editor-font-family', face.stack);
     root.setAttribute('data-editor-font', face.id);
-    var triggerLabel = document.getElementById('editorFontBtnLabel');
-    if (triggerLabel) triggerLabel.textContent = face.label;
-    var trigger = document.getElementById('editorFontBtn');
-    if (trigger) {
-      trigger.setAttribute('aria-label', '正文字体：' + face.label + '，点击切换');
-      trigger.setAttribute('title', '当前正文字体：' + face.label);
-    }
+    queueEditorCaret(true);
     return face.id;
+  }
+
+  // R314：WebView 的原生 textarea 光标只有几个像素宽、也不随字号/行高增长。
+  // 用透明的镜像排版量出插入点，再按当前字号和行高画一条细墨线。只读测量，
+  // 不改正文；组字、选区、失焦时隐藏。镜像使用与 textarea 完全相同的排版属性。
+  var caretMirror = null;
+  var caretUpdateFrame = 0;
+  var caretResetPending = false;
+
+  function hideEditorCaret() {
+    var caret = document.getElementById('editorCaret');
+    if (!caret) return;
+    caret.classList.remove('is-visible');
+    caret.classList.remove('is-blink');
+  }
+
+  function syncEditorCaret(resetBlink) {
+    var area = document.getElementById('editorArea');
+    var caret = document.getElementById('editorCaret');
+    if (!area || !caret) return;
+    var active = false;
+    try { active = document.activeElement === area; } catch (e) { /* ignore */ }
+    var start = 0, end = 0;
+    try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { hideEditorCaret(); return; }
+    if (!active || composingEditor || start !== end || start == null ||
+        document.documentElement.classList.contains('is-composing')) {
+      hideEditorCaret();
+      return;
+    }
+    var cs;
+    try { cs = window.getComputedStyle(area); } catch (e3) { hideEditorCaret(); return; }
+    var sheet = caret.parentNode;
+    var sheetRect = sheet.getBoundingClientRect();
+    var areaRect = area.getBoundingClientRect();
+    if (!area.clientWidth || sheetRect.height <= 0) { hideEditorCaret(); return; }
+    if (!caretMirror || !caretMirror.parentNode) {
+      caretMirror = document.createElement('div');
+      caretMirror.setAttribute('aria-hidden', 'true');
+      (document.body || document.documentElement).appendChild(caretMirror);
+    }
+    var m = caretMirror;
+    m.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;' +
+      'z-index:-1;margin:0;border:0;box-sizing:border-box;height:auto;overflow:visible;white-space:pre-wrap;';
+    var copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing',
+      'wordSpacing', 'lineHeight', 'textTransform', 'textAlign', 'textIndent', 'direction',
+      'overflowWrap', 'wordBreak', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'];
+    for (var i = 0; i < copied.length; i += 1) {
+      try { m.style[copied[i]] = cs[copied[i]]; } catch (e4) { /* old WebView */ }
+    }
+    m.style.width = area.clientWidth + 'px';
+    var value = String(area.value == null ? '' : area.value);
+    m.textContent = value.slice(0, start);
+    var marker = document.createElement('span');
+    marker.textContent = '\u200b';
+    m.appendChild(marker);
+    var markerRect = marker.getBoundingClientRect();
+    var mirrorRect = m.getBoundingClientRect();
+    var fontPx = parseFloat(cs.fontSize) || 19;
+    var linePx = parseFloat(cs.lineHeight);
+    if (!isFinite(linePx)) linePx = fontPx * 1.5;
+    var caretHeight = Math.max(fontPx * 1.1, linePx * 0.88, 18);
+    var caretWidth = Math.max(2, Math.round(fontPx * 0.105 * 10) / 10);
+    var x = (areaRect.left - sheetRect.left) + (markerRect.left - mirrorRect.left) - area.scrollLeft;
+    var y = (areaRect.top - sheetRect.top) + (markerRect.top - mirrorRect.top) - area.scrollTop +
+      ((markerRect.height || fontPx) - caretHeight) / 2;
+    m.textContent = '';
+    if (x < -4 || x > sheetRect.width + 4 || y + caretHeight < 0 || y > sheetRect.height) {
+      hideEditorCaret();
+      return;
+    }
+    caret.style.width = caretWidth + 'px';
+    caret.style.height = caretHeight.toFixed(1) + 'px';
+    caret.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+    var wasVisible = caret.classList.contains('is-visible');
+    caret.classList.add('is-visible');
+    if (resetBlink || !wasVisible) {
+      caret.classList.remove('is-blink');
+      void caret.offsetWidth;
+      caret.classList.add('is-blink');
+    }
+  }
+
+  function queueEditorCaret(resetBlink) {
+    if (resetBlink) caretResetPending = true;
+    if (caretUpdateFrame) return;
+    var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    caretUpdateFrame = raf(function () {
+      caretUpdateFrame = 0;
+      var reset = caretResetPending;
+      caretResetPending = false;
+      syncEditorCaret(reset);
+    });
   }
 
   function setEditorFontFamily(value) {
@@ -505,12 +590,23 @@
     return id;
   }
 
-  function editorFontTriggerHtml() {
-    var activeId = currentEditorFontFamily();
-    var active = editorFontById(activeId) || editorFontById(EDITOR_FONT_DEFAULT);
-    return '<button type="button" class="editor-font-btn" id="editorFontBtn" data-action="open-font-picker" aria-label="正文字体：' + esc(active.label) + '，点击切换" title="当前正文字体：' + esc(active.label) + '" aria-haspopup="dialog">' +
-      '<span id="editorFontBtnLabel">' + esc(active.label) + '</span>' +
-    '</button>';
+  function editorFontButtonHtml() {
+    var face = editorFontById(currentEditorFontFamily()) || EDITOR_FONTS[0];
+    return '<button type="button" class="editor-font-btn" id="editorFontBtn" data-action="open-font-picker" aria-label="选择正文字体，当前' + esc(face.label) + '" title="正文字体 · ' + esc(face.label) + '" aria-haspopup="dialog">' + esc(face.label) + '</button>';
+  }
+
+  function fontPickerItemsHtml() {
+    var current = currentEditorFontFamily();
+    var html = '';
+    for (var i = 0; i < EDITOR_FONTS.length; i += 1) {
+      var face = EDITOR_FONTS[i];
+      var active = face.id === current;
+      html += '<button type="button" class="font-picker-item' + (active ? ' is-current' : '') + '" data-action="pick-editor-font" data-font="' + esc(face.id) + '"' + (active ? ' aria-current="true"' : '') + '>' +
+        '<span class="font-picker-name">' + esc(face.label) + '</span>' +
+        (active ? '<span class="font-picker-check" aria-hidden="true">✓</span>' : '') +
+        '</button>';
+    }
+    return html;
   }
 
   function fontSizeControlHtml() {
@@ -753,6 +849,7 @@
     root.style.setProperty('--app-top', Math.round(top) + 'px');
     root.style.setProperty('--kb-inset', Math.round(kb) + 'px');
     syncKeyboardState(h, kb);
+    fitEditorTitle();
   }
 
   function queueViewportSync() {
@@ -827,6 +924,7 @@
     syncError: '',
     authLost: false,
     blockSync: false,
+    restoreBlocked: false,
     retargetPending: false,
     lastSyncAt: 0,
     sheetOpen: false,
@@ -840,6 +938,13 @@
   var persistTimer = null;
   var toastTimer = null;
   var tickTimer = null;
+  var autoBackupTimer = null;
+  var autoBackupPendingRaw = '';
+  var autoBackupFingerprint = '';
+  var autoBackupLastAt = 0;
+  var autoBackupRestored = false;
+  var autoBackupStatus = { mode: '', ok: false, lastAt: 0, error: '' };
+  var autoBackupPickInFlight = false;
   var syncInFlight = null;
   var forceResync = false;
   // R307：手机上长按书/章进入删除确认（仍在手机上显式确认后才修改并排队）。
@@ -1003,6 +1108,12 @@
     clearHistoryDropTimer();
     // 系统返回键从浮层记录退回下层的视图记录：先关浮层，正文编辑状态原样保留。
     if (state.sheetOpen || state.modal) {
+      if (state.modal && state.modal.type === 'organize' && state.modal.confirm) {
+        state.modal.confirm = null;
+        state.modal.focusId = 'bookFindInput';
+        renderOverlays();
+        return;
+      }
       state.sheetOpen = false;
       state.modal = null;
       renderOverlays();
@@ -1643,6 +1754,365 @@
     }, 80);
   }
 
+  // -------------------------------------------------------------------------
+  // R310: 全书查找、替换与章节排序。全部在手机本地完成，替换和排序进入
+  // 正常的离线队列；不另开页面，也不把入口挤进顶栏。
+  // -------------------------------------------------------------------------
+
+  var ORGANIZE_HIT_LIMIT = 60;
+
+  // 返回这本书这一章当前可见的正文草稿（只匹配同步状态里的章节）。
+  function organizeDraftFor(book, chapter) {
+    var drafts = state.drafts || {};
+    var d = drafts[chapter.id] || null;
+    if (d && d.chapterId && String(d.chapterId) !== String(chapter.id)) d = drafts[d.chapterId] || d;
+    if (!d || String(d.bookId == null ? book.id : d.bookId) !== String(book.id)) return null;
+    return d;
+  }
+
+  function organizeChapterText(book, chapter) {
+    var d = organizeDraftFor(book, chapter);
+    if (d) return String(d.content == null ? '' : d.content);
+    return String(chapter.content == null ? '' : chapter.content);
+  }
+
+  // 一次扫完全书：统计每章的总处数，并按章节保留前 ORGANIZE_HIT_LIMIT 个位置。
+  // offset 是 JS/textarea 的 UTF-16 下标，后面直接用来定位编辑光标。
+  function findBookMatches(book, query) {
+    var needle = String(query == null ? '' : query);
+    var result = { total: 0, hits: [], groups: [] };
+    if (!book || !needle) return result;
+    for (var i = 0; i < book.chapters.length; i += 1) {
+      var chapter = book.chapters[i];
+      var text = organizeChapterText(book, chapter);
+      var from = 0;
+      var group = null;
+      while (from <= text.length - needle.length) {
+        var at = text.indexOf(needle, from);
+        if (at < 0) break;
+        result.total += 1;
+        if (!group) {
+          group = {
+            chapterId: String(chapter.id),
+            title: chapter.title || '未命名章节',
+            count: 0,
+            offsets: []
+          };
+          result.groups.push(group);
+        }
+        group.count += 1;
+        if (group.offsets.length < ORGANIZE_HIT_LIMIT) group.offsets.push(at);
+        if (result.hits.length < ORGANIZE_HIT_LIMIT) {
+          result.hits.push({ chapterId: String(chapter.id), offset: at, text: text });
+        }
+        from = at + needle.length;
+      }
+    }
+    return result;
+  }
+
+  // 展开是可选的单章上下文；任何时刻最多只展开一章。没有展开时，替换作用
+  // 于全书；展开某一章时，只作用于该章。
+  function organizeExpandedGroup(book, modal, found) {
+    if (!modal || !modal.expandedChapterId || !found || !found.groups) return null;
+    var wanted = String(modal.expandedChapterId);
+    for (var i = 0; i < found.groups.length; i += 1) {
+      if (String(found.groups[i].chapterId) === wanted) return found.groups[i];
+    }
+    return null;
+  }
+
+  function organizeSnippetHtml(text, offset, query) {
+    var beforeStart = Math.max(0, offset - 18);
+    var afterEnd = Math.min(text.length, offset + query.length + 32);
+    var before = text.slice(beforeStart, offset).replace(/\s+/g, ' ');
+    var hit = text.slice(offset, offset + query.length).replace(/\s+/g, ' ');
+    var after = text.slice(offset + query.length, afterEnd).replace(/\s+/g, ' ');
+    return (beforeStart > 0 ? '…' : '') + esc(before) +
+      '<mark class="organize-hit-mark">' + esc(hit) + '</mark>' + esc(after) +
+      (afterEnd < text.length ? '…' : '');
+  }
+
+  function organizeResultsView(book) {
+    var modal = state.modal && state.modal.type === 'organize' ? state.modal : null;
+    var query = modal ? String(modal.query || '') : '';
+    if (!query) {
+      return { total: 0, html: '' };
+    }
+    var found = findBookMatches(book, query);
+    if (!found.total) {
+      return { total: 0, html: '<p class="organize-empty">没有找到「' + esc(query) + '」。</p>' };
+    }
+    var openGroup = organizeExpandedGroup(book, modal, found);
+    var openId = openGroup ? String(openGroup.chapterId) : '';
+    var html = '<div class="organize-summary">' + found.total + ' 处 · ' + found.groups.length + ' 章</div><div class="organize-groups">';
+    for (var g = 0; g < found.groups.length; g += 1) {
+      var group = found.groups[g];
+      var isOpen = String(group.chapterId) === openId;
+      html += '<div class="organize-group' + (isOpen ? ' is-open' : '') + '">' +
+        '<button type="button" class="organize-group-head" data-action="organize-toggle-chapter" data-chapter="' +
+        esc(group.chapterId) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
+          '<span class="organize-group-name">' + esc(group.title) + '</span>' +
+          '<span class="organize-group-count">' + group.count + ' 处</span>' +
+          '<span class="organize-group-chevron" aria-hidden="true">' + ICON.chevron + '</span>' +
+        '</button>';
+      if (isOpen) {
+        var chapter = findChapterInBook(book, group.chapterId);
+        var text = chapter ? organizeChapterText(book, chapter) : '';
+        html += '<div class="organize-group-hits">';
+        for (var h = 0; h < group.offsets.length; h += 1) {
+          var offset = group.offsets[h];
+          html += '<button type="button" class="organize-hit" data-action="organize-open-hit" data-book="' +
+            esc(book.id) + '" data-chapter="' + esc(group.chapterId) + '" data-offset="' + offset + '">' +
+            organizeSnippetHtml(text, offset, query) + '</button>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+    return { total: found.total, groups: found.groups, expandedGroup: openGroup, html: html };
+  }
+
+  function syncOrganizeInputs() {
+    var m = state.modal;
+    if (!m || m.type !== 'organize') return;
+    var findInput = document.getElementById('bookFindInput');
+    var replaceInput = document.getElementById('bookReplaceInput');
+    if (findInput) m.query = String(findInput.value == null ? '' : findInput.value);
+    if (replaceInput) m.replace = String(replaceInput.value == null ? '' : replaceInput.value);
+  }
+
+  function updateOrganizeResults(keepScroll) {
+    var m = state.modal;
+    if (!m || m.type !== 'organize') return;
+    var book = findBook(m.bookId);
+    var box = document.getElementById('organizeResults');
+    var replaceBtn = document.getElementById('organizeReplaceBtn');
+    if (!book) {
+      if (box) box.innerHTML = '<p class="organize-empty">这本书已经不在书架上了。</p>';
+      if (replaceBtn) { replaceBtn.disabled = true; replaceBtn.textContent = '全部替换'; }
+      return;
+    }
+    var view = organizeResultsView(book);
+    if (m.expandedChapterId && !view.expandedGroup) m.expandedChapterId = null;
+    var oldScroll = box ? box.scrollTop : 0;
+    if (box) {
+      box.innerHTML = view.html;
+      if (keepScroll) box.scrollTop = oldScroll;
+    }
+    if (replaceBtn) {
+      replaceBtn.disabled = !view.total || m.query === m.replace;
+      var replaceLabel = view.expandedGroup ? '替换本章' : '全部替换';
+      replaceBtn.textContent = replaceLabel;
+      replaceBtn.setAttribute('aria-label', view.expandedGroup ? '仅替换已展开的章节' : '替换全书');
+    }
+  }
+
+  // R315: build a small, self-contained description of exactly what the next
+  // replace action will touch. The calculation always follows the currently
+  // expanded chapter; with no expansion the whole book is in scope.
+  function organizeReplacePlan() {
+    var m = state.modal;
+    if (!m || m.type !== 'organize' || m.confirm) return null;
+    syncOrganizeInputs();
+    var book = findBook(m.bookId);
+    var query = String(m.query || '');
+    var replacement = String(m.replace == null ? '' : m.replace);
+    if (!book) { showToast('这本书已经不在书架上了', 2800); return null; }
+    if (!query) { showToast('先输入要查找的内容', 2600); return null; }
+    if (query === replacement) { showToast('查找和替换的内容相同', 2600); return null; }
+    var found = findBookMatches(book, query);
+    if (!found.total) {
+      showToast('没有可替换的内容', 2600);
+      updateOrganizeResults();
+      return null;
+    }
+    var openGroup = organizeExpandedGroup(book, m, found);
+    if (openGroup) {
+      return {
+        scope: 'chapter',
+        chapterId: String(openGroup.chapterId),
+        chapterTitle: openGroup.title,
+        count: openGroup.count,
+        chapters: 1,
+        query: query,
+        replacement: replacement
+      };
+    }
+    return {
+      scope: 'book',
+      chapterId: '',
+      chapterTitle: '',
+      count: found.total,
+      chapters: found.groups.length,
+      query: query,
+      replacement: replacement
+    };
+  }
+
+  function requestOrganizeReplace() {
+    var m = state.modal;
+    if (!m || m.type !== 'organize' || m.confirm) return;
+    var plan = organizeReplacePlan();
+    if (!plan) return;
+    m.confirm = plan;
+    m.focusId = 'organizeConfirmBtn';
+    m.selectAll = false;
+    renderOverlays();
+  }
+
+  function cancelOrganizeReplace() {
+    var m = state.modal;
+    if (!m || m.type !== 'organize' || !m.confirm) return;
+    m.confirm = null;
+    m.focusId = 'bookFindInput';
+    m.selectAll = false;
+    renderOverlays();
+  }
+
+  // R310：同步回来后，打开着的整理窗口也要换成新的章节顺序/正文；
+  // 若用户正在输入，保留焦点和光标位置，避免定时同步打断输入。
+  function refreshOrganizeOverlay() {
+    var m = state.modal;
+    if (!m || m.type !== 'organize') return;
+    var active = document.activeElement;
+    var focusId = active && (active.id === 'bookFindInput' || active.id === 'bookReplaceInput') ? active.id : '';
+    var caret = active && typeof active.selectionStart === 'number' ? active.selectionStart : 0;
+    renderOverlays();
+    if (!focusId) return;
+    var input = document.getElementById(focusId);
+    if (!input) return;
+    try {
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    } catch (e) { /* ignore */ }
+  }
+
+  function replaceAllInBook(bookId, onlyChapterId) {
+    var m = state.modal;
+    if (!m || m.type !== 'organize') return;
+    syncOrganizeInputs();
+    var book = findBook(bookId || m.bookId);
+    var query = String(m.query || '');
+    var replacement = String(m.replace == null ? '' : m.replace);
+    var scopeId = onlyChapterId == null ? '' : String(onlyChapterId);
+    if (!book) { showToast('这本书已经不在书架上了', 2800); return; }
+    if (!query) { showToast('先输入要查找的内容', 2600); return; }
+    if (query === replacement) { showToast('查找和替换的内容相同', 2600); return; }
+    var changedChapters = 0;
+    var replaced = 0;
+    var now = Date.now();
+    for (var i = 0; i < book.chapters.length; i += 1) {
+      var chapter = book.chapters[i];
+      if (scopeId && String(chapter.id) !== scopeId) continue;
+      var text = organizeChapterText(book, chapter);
+      if (text.indexOf(query) < 0) continue;
+      var pieces = text.split(query);
+      var count = pieces.length - 1;
+      if (!count) continue;
+      var nextText = pieces.join(replacement);
+      if (nextText === text) continue;
+      var draft = organizeDraftFor(book, chapter);
+      if (!draft) {
+        draft = {
+          opId: newOpId(),
+          bookId: book.id,
+          bookTitle: book.title || '未命名小说',
+          chapterId: String(chapter.id),
+          chapterTitle: chapter.title || '新章节',
+          baseHash: hashText(chapter.content || ''),
+          content: nextText,
+          dirty: true,
+          updatedAt: now
+        };
+        state.drafts[chapter.id] = draft;
+      } else {
+        draft.content = nextText;
+        draft.dirty = true;
+        draft.updatedAt = now;
+        if (!draft.opId) draft.opId = newOpId();
+      }
+      changedChapters += 1;
+      replaced += count;
+    }
+    if (!replaced) { showToast('没有可替换的内容', 2600); updateOrganizeResults(true); return; }
+    state.blockSync = false;
+    if (state.syncError && !state.authLost) state.syncError = '';
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    render();
+    updateOrganizeResults(true);
+    showToast('已替换 ' + replaced + ' 处', 3000);
+  }
+
+  // 替换后的新顺序需要作为一条可重试、可去重的操作同步到电脑，
+  // 否则下一次整库拉取会把本地顺序覆盖回去。
+  function queueReorderChapters(book) {
+    var ids = [];
+    for (var c = 0; c < book.chapters.length; c += 1) ids.push(String(book.chapters[c].id));
+    for (var i = 0; i < state.pendingOps.length; i += 1) {
+      var op = state.pendingOps[i];
+      if (op && op.type === 'reorderChapters' && String(op.bookId) === String(book.id)) {
+        // 在途请求持有的可能是这个旧对象：换成新对象，旧响应回来时才不会
+        // 误把继续调整后的新顺序当成已确认的操作删掉。
+        state.pendingOps[i] = { opId: newOpId(), type: 'reorderChapters', bookId: book.id, chapterIds: ids };
+        return;
+      }
+    }
+    state.pendingOps.push({ opId: newOpId(), type: 'reorderChapters', bookId: book.id, chapterIds: ids });
+  }
+
+  function moveChapterInOrder(bookId, chapterId, direction) {
+    var book = findBook(bookId);
+    if (!book) { showToast('这本书已经不在书架上了', 2600); return; }
+    var index = findChapterIndex(book, chapterId);
+    var next = index + (direction < 0 ? -1 : 1);
+    if (index < 0 || next < 0 || next >= book.chapters.length) return;
+    var moved = book.chapters[index];
+    book.chapters[index] = book.chapters[next];
+    book.chapters[next] = moved;
+    for (var i = 0; i < book.chapters.length; i += 1) book.chapters[i].order = i;
+    book.updatedAt = Date.now();
+    queueReorderChapters(book);
+    state.blockSync = false;
+    if (state.syncError && !state.authLost) state.syncError = '';
+    persistNow();
+    requestSyncSoon(120);
+    updateTopStatus();
+    render();
+    renderOverlays();
+  }
+
+  function openOrganizeHit(bookId, chapterId, offset) {
+    var book = findBook(bookId);
+    var chapter = book ? findChapterInBook(book, chapterId) : null;
+    if (!book || !chapter) { showToast('这一章已经不在书架上了'); syncNow('manual'); return; }
+    var query = state.modal && state.modal.type === 'organize' ? String(state.modal.query || '') : '';
+    state.modal = null;
+    state.sheetOpen = false;
+    state.view = 'editor';
+    state.bookId = book.id;
+    state.chapterId = String(chapter.id);
+    pushOrReplaceViewHistory();
+    // 命中跳转是把浮层记录直接换成编辑页记录，必须同时清掉已经渲染的浮层 DOM；
+    // render() 只负责主界面，不会移除 #modalRoot。
+    renderOverlays();
+    render();
+    window.scrollTo(0, 0);
+    setTimeout(function () {
+      var area = document.getElementById('editorArea');
+      if (!area) return;
+      var start = Math.max(0, Math.min(area.value.length, Number(offset) || 0));
+      var end = Math.min(area.value.length, start + query.length);
+      try {
+        area.focus();
+        area.setSelectionRange(start, end);
+      } catch (e) { /* ignore */ }
+    }, 120);
+  }
+
   function hasPendingChanges() {
     if (state.pendingOps && state.pendingOps.length) return true;
     var keys = Object.keys(state.drafts || {});
@@ -1667,21 +2137,42 @@
   function persistNow() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     if (!state.session) return;
+    var raw = '';
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      raw = JSON.stringify({
         v: 1,
+        savedAt: Date.now(),
         session: state.session,
         library: state.library,
         drafts: state.drafts,
         pendingOps: state.pendingOps,
         conflicts: state.conflicts,
         lastSyncAt: state.lastSyncAt
-      }));
+      });
+      window.localStorage.setItem(STORAGE_KEY, raw);
     } catch (e) {
       if (!state.storageWarned) {
         state.storageWarned = true;
-        showToast('手机浏览器缓存空间不足；改动先留在当前页面，请尽快连电脑同步', 4000);
+        showToast('本机缓存空间不足；改动仍会写入自动备份，请尽快同步到电脑', 4000);
       }
+    }
+    if (!raw) return;
+    // 自动备份与界面无关：只有书稿/草稿/队列真的变了才排一次写入，同步时间戳
+    // 的变化不触发；即使 localStorage 满了，原生备份仍能保住最新正文。
+    var fingerprint = '';
+    try {
+      fingerprint = JSON.stringify({
+        session: state.session,
+        library: state.library,
+        drafts: state.drafts,
+        pendingOps: state.pendingOps,
+        conflicts: state.conflicts
+      });
+    } catch (e2) { /* ignore */ }
+    if (autoBackupTimer) autoBackupPendingRaw = raw;
+    if (fingerprint && fingerprint !== autoBackupFingerprint) {
+      autoBackupFingerprint = fingerprint;
+      scheduleAutoBackup(raw);
     }
   }
 
@@ -1690,14 +2181,360 @@
     persistTimer = setTimeout(function () { persistTimer = null; persistNow(); }, 350);
   }
 
-  function loadLocal() {
+  function parseStoredState(raw) {
+    if (!raw) return null;
     try {
-      var raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
       var data = JSON.parse(raw);
       if (!data || !data.session || !data.session.deviceId || !data.session.secret) return null;
+      if (!data.library || !Array.isArray(data.library.books)) return null;
+      // 早期离线文件把应用内存里的 state 直接写进了 localStorage（没有 v/savedAt）。
+      // 自动备份改为校验持久化信封后，继续接受这种旧信封，并交给 boot 重新写成标准格式，
+      // 避免已经下载的离线手稿打开后停在配对页。
+      if (data.v !== 1) {
+        if (data.v !== undefined) return null;
+        data = {
+          v: 1,
+          savedAt: Number(data.savedAt) || 0,
+          session: data.session,
+          library: data.library,
+          drafts: data.drafts && typeof data.drafts === 'object' ? data.drafts : {},
+          pendingOps: Array.isArray(data.pendingOps) ? data.pendingOps : [],
+          conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+          lastSyncAt: Number(data.lastSyncAt) || 0
+        };
+      }
       return data;
     } catch (e) { return null; }
+  }
+
+  function readNativeAutoBackupRaw() {
+    try {
+      var bridge = window.NWAndroid;
+      if (!bridge || typeof bridge.loadAutoBackup !== 'function') return '';
+      var raw = bridge.loadAutoBackup();
+      return typeof raw === 'string' && raw.length > 2 ? raw : '';
+    } catch (e) { return ''; }
+  }
+
+  function autoBackupAddressText() {
+    var bridge = window.NWAndroid;
+    if (bridge && typeof bridge.saveAutoBackup === 'function') {
+      try {
+        if (typeof bridge.getAutoBackupAddress === 'function') {
+          var address = bridge.getAutoBackupAddress();
+          if (address) return String(address);
+        }
+      } catch (e) { /* use the documented Android location */ }
+      return 'Download/精神空间自动备份/精神空间-自动备份.json';
+    }
+    return '本机浏览器存储（IndexedDB）';
+  }
+
+  function webAutoBackupAvailable() {
+    return !!(window.indexedDB && typeof window.Promise === 'function');
+  }
+
+  function openWebBackupDb() {
+    return new Promise(function (resolve, reject) {
+      var request;
+      try { request = window.indexedDB.open(WEB_BACKUP_DB, 1); } catch (e) { reject(e); return; }
+      request.onupgradeneeded = function () {
+        try {
+          if (!request.result.objectStoreNames.contains('backups')) request.result.createObjectStore('backups');
+        } catch (e2) { /* ignore */ }
+      };
+      request.onsuccess = function () { resolve(request.result); };
+      request.onerror = function () { reject(request.error || new Error('backup-db')); };
+      request.onblocked = function () { reject(new Error('backup-db-blocked')); };
+    });
+  }
+
+  function writeWebAutoBackup(raw) {
+    if (!webAutoBackupAvailable()) return false;
+    openWebBackupDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx;
+        try {
+          tx = db.transaction('backups', 'readwrite');
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { reject(tx.error || new Error('backup-write')); };
+          tx.onabort = function () { reject(tx.error || new Error('backup-abort')); };
+          tx.objectStore('backups').put({ raw: raw, savedAt: Date.now() }, 'latest');
+        } catch (e) { reject(e); }
+      }).then(function () { try { db.close(); } catch (e2) { /* ignore */ } },
+        function (err) { try { db.close(); } catch (e3) { /* ignore */ } throw err; });
+    }).then(function () {
+      autoBackupStatus.ok = true; autoBackupStatus.error = ''; autoBackupStatus.lastAt = Date.now(); autoBackupLastAt = autoBackupStatus.lastAt;
+    }).catch(function (e) {
+      autoBackupStatus.ok = false; autoBackupStatus.error = String(e && e.message ? e.message : e);
+    });
+    return true;
+  }
+
+  function readWebAutoBackupRaw() {
+    if (!webAutoBackupAvailable()) return Promise.resolve('');
+    return openWebBackupDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('backups', 'readonly');
+          var req = tx.objectStore('backups').get('latest');
+          req.onsuccess = function () {
+            var value = req.result;
+            resolve(value && typeof value.raw === 'string' ? value.raw : '');
+          };
+          req.onerror = function () { resolve(''); };
+        } catch (e) { resolve(''); }
+      }).then(function (raw) { try { db.close(); } catch (e2) { /* ignore */ } return raw; });
+    }).catch(function () { return ''; });
+  }
+
+  function clearWebAutoBackup() {
+    if (!webAutoBackupAvailable()) return;
+    openWebBackupDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('backups', 'readwrite');
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };
+          tx.objectStore('backups').delete('latest');
+        } catch (e) { resolve(); }
+      }).then(function () { try { db.close(); } catch (e2) { /* ignore */ } });
+    }).catch(function () { /* ignore */ });
+  }
+
+  function writeAutoBackupNow(raw) {
+    if (!raw || !state.session) return false;
+    var bridge = window.NWAndroid;
+    if (bridge && typeof bridge.saveAutoBackup === 'function') {
+      try {
+        var reply = bridge.saveAutoBackup(raw);
+        var parsed = null;
+        try { parsed = JSON.parse(reply || '{}'); } catch (e) { parsed = { ok: true }; }
+        autoBackupStatus.mode = 'native';
+        autoBackupStatus.ok = !(parsed && parsed.ok === false);
+        autoBackupStatus.error = autoBackupStatus.ok ? '' : String(parsed && parsed.error ? parsed.error : '');
+        autoBackupStatus.lastAt = Date.now();
+        autoBackupLastAt = autoBackupStatus.lastAt;
+        return autoBackupStatus.ok;
+      } catch (e2) {
+        autoBackupStatus.mode = 'native'; autoBackupStatus.ok = false; autoBackupStatus.error = String(e2 && e2.message ? e2.message : e2);
+        return false;
+      }
+    }
+    autoBackupStatus.mode = 'indexeddb';
+    return writeWebAutoBackup(raw);
+  }
+
+  function flushAutoBackup() {
+    if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
+    var raw = autoBackupPendingRaw;
+    autoBackupPendingRaw = '';
+    if (!raw) return false;
+    var wrote = writeAutoBackupNow(raw);
+    if (!wrote) {
+      // 原生写入失败（例如存储暂不可用）时保留快照并退避重试；
+      // 不改指纹之外的持久化逻辑，下一次内容变化仍会刷新快照。
+      autoBackupPendingRaw = raw;
+      autoBackupFingerprint = '';
+      autoBackupTimer = setTimeout(function () {
+        autoBackupTimer = null;
+        flushAutoBackup();
+      }, AUTO_BACKUP_INTERVAL);
+    }
+    return wrote;
+  }
+
+  function scheduleAutoBackup(raw) {
+    autoBackupPendingRaw = raw;
+    if (autoBackupTimer) return;
+    var elapsed = autoBackupLastAt ? Date.now() - autoBackupLastAt : AUTO_BACKUP_INTERVAL;
+    var delay = elapsed < AUTO_BACKUP_INTERVAL ? Math.max(AUTO_BACKUP_DELAY, AUTO_BACKUP_INTERVAL - elapsed) : AUTO_BACKUP_DELAY;
+    autoBackupTimer = setTimeout(function () {
+      autoBackupTimer = null;
+      flushAutoBackup();
+    }, delay);
+  }
+
+  function clearAutoBackupStorage() {
+    if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
+    autoBackupPendingRaw = '';
+    autoBackupFingerprint = '';
+    autoBackupLastAt = 0;
+    autoBackupStatus.ok = false; autoBackupStatus.lastAt = 0; autoBackupStatus.error = '';
+    var bridge = window.NWAndroid;
+    if (bridge && typeof bridge.clearAutoBackup === 'function') {
+      try { bridge.clearAutoBackup(); } catch (e) { /* ignore */ }
+    }
+    clearWebAutoBackup();
+  }
+
+  function loadLocal() {
+    var local = null, localRaw = '';
+    try {
+      localRaw = window.localStorage.getItem(STORAGE_KEY) || '';
+      local = parseStoredState(localRaw);
+    } catch (e) { /* ignore */ }
+    var backupRaw = readNativeAutoBackupRaw();
+    var backup = parseStoredState(backupRaw);
+    if (backup && (!local || (Number(backup.savedAt) || 0) > (Number(local.savedAt) || 0))) {
+      autoBackupRestored = true;
+      try { window.localStorage.setItem(STORAGE_KEY, backupRaw); } catch (e2) { /* quota: native backup stays authoritative */ }
+      return backup;
+    }
+    return local;
+  }
+
+  // -------------------------------------------------------------------------
+  // R317: restore any JSON backup chosen by the writer.
+  // The backup is local-first. We then queue one whole-library restore so the
+  // desktop returns to the same snapshot instead of silently overwriting the
+  // restored phone with its newer copy. Unsynced drafts are kept and sent after
+  // that restore operation, rebased onto the restored chapters.
+  // -------------------------------------------------------------------------
+  function readPickedBackupText(file) {
+    if (file && typeof file.text === 'function') return file.text();
+    return new Promise(function (resolve, reject) {
+      try {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || '')); };
+        reader.onerror = function () { reject(reader.error || new Error('read-backup')); };
+        reader.readAsText(file);
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function restoreDraftsFromBackup(rawDrafts, library) {
+    var chapters = {};
+    var books = Array.isArray(library.books) ? library.books : [];
+    for (var i = 0; i < books.length; i += 1) {
+      var book = books[i];
+      if (!book || book.deleted || !Array.isArray(book.chapters)) continue;
+      for (var j = 0; j < book.chapters.length; j += 1) {
+        var chapter = book.chapters[j];
+        if (chapter && chapter.id) chapters[String(chapter.id)] = { book: book, chapter: chapter };
+      }
+    }
+    var restored = {};
+    var keys = rawDrafts && typeof rawDrafts === 'object' ? Object.keys(rawDrafts) : [];
+    for (var k = 0; k < keys.length; k += 1) {
+      var d = rawDrafts[keys[k]];
+      if (!d || typeof d !== 'object' || typeof d.content !== 'string' || d.dirty === false) continue;
+      var chapterId = String(d.chapterId || keys[k]);
+      var target = chapters[chapterId];
+      if (!target) continue;
+      restored[chapterId] = {
+        bookId: target.book.id,
+        chapterId: chapterId,
+        bookTitle: target.book.title,
+        chapterTitle: target.chapter.title,
+        content: d.content,
+        baseHash: hashText(target.chapter.content || ''),
+        dirty: true,
+        savedAt: Number(d.savedAt) || Date.now(),
+        opId: newOpId()
+      };
+    }
+    return restored;
+  }
+
+  function importAutoBackupRaw(raw) {
+    var data = parseStoredState(raw);
+    if (!data || !data.session || !data.library || !Array.isArray(data.library.books)) {
+      showToast('这份文件不是有效的精神空间备份', 3600);
+      return false;
+    }
+    if (state.syncing && syncInFlight) {
+      syncInFlight.then(function () { importAutoBackupRaw(raw); });
+      return true;
+    }
+    var restoredLibrary = normalizeLibrary(data.library);
+    var restoredDrafts = restoreDraftsFromBackup(data.drafts, restoredLibrary);
+    var sessionSource = state.session || data.session;
+    var nextSession;
+    try { nextSession = JSON.parse(JSON.stringify(sessionSource)); } catch (e) { nextSession = null; }
+    if (!nextSession || !nextSession.deviceId || !nextSession.secret) {
+      showToast('备份里没有可用的配对信息', 3600);
+      return false;
+    }
+    nextSession.rev = '';
+    state.session = nextSession;
+    state.token = '';
+    state.library = restoredLibrary;
+    state.drafts = restoredDrafts;
+    state.pendingOps = [{
+      opId: newOpId(),
+      type: 'restoreBackup',
+      library: JSON.parse(JSON.stringify(restoredLibrary))
+    }];
+    state.conflicts = [];
+    state.lastSyncAt = Number(data.lastSyncAt) || 0;
+    state.view = 'shelf';
+    state.bookId = null;
+    state.chapterId = null;
+    state.sheetOpen = false;
+    state.modal = null;
+    state.syncError = '';
+    state.authLost = false;
+    state.blockSync = false;
+    state.needFreshPull = false;
+    state.syncAgain = true;
+    state.retargetPending = false;
+    resetUndoHistory();
+    collapseHistoryToRoot();
+    renderOverlays();
+    render();
+    window.scrollTo(0, 0);
+    persistNow();
+    flushAutoBackup();
+    requestSyncSoon(120);
+    showToast('已从备份恢复，正在同步到电脑', 3600);
+    return true;
+  }
+
+  function handleAutoBackupPick(raw, error) {
+    autoBackupPickInFlight = false;
+    if (error) { showToast(String(error), 3600); return; }
+    if (raw === null || raw === undefined || raw === '') return;
+    importAutoBackupRaw(String(raw));
+  }
+
+  window.__nwAutoBackupPicked = function (raw, error) {
+    handleAutoBackupPick(raw, error);
+  };
+
+  function openAutoBackupPicker() {
+    var bridge = window.NWAndroid;
+    if (bridge && typeof bridge.pickAutoBackup === 'function') {
+      if (autoBackupPickInFlight) return;
+      autoBackupPickInFlight = true;
+      try { bridge.pickAutoBackup(); } catch (e) {
+        autoBackupPickInFlight = false;
+        showToast('无法打开文件选择器', 3200);
+      }
+      return;
+    }
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json,text/plain';
+    input.setAttribute('aria-hidden', 'true');
+    input.style.position = 'fixed';
+    input.style.left = '-9999px';
+    input.style.top = '0';
+    input.style.opacity = '0';
+    function cleanup() { try { input.remove(); } catch (e) { /* ignore */ } }
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      if (!file) { cleanup(); return; }
+      readPickedBackupText(file).then(function (text) {
+        cleanup();
+        handleAutoBackupPick(text, '');
+      }, function () {
+        cleanup();
+        showToast('读取备份文件失败', 3400);
+      });
+    });
+    (document.body || document.documentElement).appendChild(input);
+    input.click();
   }
 
   // -------------------------------------------------------------------------
@@ -1714,7 +2551,15 @@
   }
 
   function closeSheet() { state.sheetOpen = false; renderOverlays(); }
-  function closeModal() { state.modal = null; renderOverlays(); }
+  function closeModal() {
+    if (state.modal && state.modal.type === 'organize' && state.modal.confirm) {
+      state.modal.confirm = null;
+      renderOverlays();
+      return;
+    }
+    state.modal = null;
+    renderOverlays();
+  }
 
   // -------------------------------------------------------------------------
   // R307：删除书 / 章 / 单篇完稿
@@ -1906,10 +2751,18 @@
     var root = document.getElementById('modalRoot');
     if (!root) return;
     syncOverlayHistory();
+    // R315: only the first open gets an entrance animation. Re-rendering the
+    // same sheet (delete an address, toggle a tab, sync status) must not make
+    // the whole card blink. Individual rows can still animate inside it.
+    var hadOverlay = !!root.querySelector('.sheet-overlay, .modal-overlay');
     var html = '';
     if (state.sheetOpen && state.session) html += renderSheetHTML();
     if (state.modal) html += renderModalHTML();
     root.innerHTML = html;
+    if (hadOverlay) {
+      var overlays = root.querySelectorAll('.sheet-overlay, .modal-overlay');
+      for (var oi = 0; oi < overlays.length; oi += 1) overlays[oi].classList.add('is-settled');
+    }
     if (state.modal && state.modal.focusId) {
       var focusId = state.modal.focusId;
       var select = !!state.modal.selectAll;
@@ -1949,13 +2802,23 @@
     var addrForm = canEditAddr
       ? '<form class="offline-addr" id="offlineAddrForm" autocomplete="off" novalidate>' +
           '<div class="addr-list" id="offlineAddrList" role="group" aria-label="已保存的同步地址">' + addrItems + '</div>' +
-          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="电脑同步地址" placeholder="电脑地址，如 192.168.1.20:41288">' +
-          '<button type="submit" class="menu-action sheet-addr-submit">连接</button>' +
+          '<label class="sheet-field-label" for="offlineAddrInput">电脑地址</label>' +
+          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="电脑同步地址">' +
+          '<div class="sheet-action-row"><button type="submit" class="menu-action sheet-addr-submit">连接</button></div>' +
         '</form>'
       : '';
-    var downloadBtn = offline ? '' : '<button type="button" class="menu-action menu-action-quiet offline-download-btn" data-action="offline-download">' + (state.exporting ? '正在准备…' : '下载离线版') + '</button>';
-    var statusLine = esc(status.text) + (pending ? ' ' + pending + ' 项' : '') +
+    var downloadBtn = offline ? '' : '<div class="sheet-action-row"><button type="button" class="menu-action offline-download-btn" data-action="offline-download">' + (state.exporting ? '正在准备…' : '下载离线版') + '</button></div>';
+    var statusLine = esc(status.text) +
       (s.hostName ? '<span class="sheet-status-sep" aria-hidden="true"> · </span>' + esc(s.hostName) : '');
+    var sheetActions = downloadBtn ? '<div class="sheet-actions">' + downloadBtn + '</div>' : '';
+    var backupInfo =
+      '<div class="sheet-backup-group">' +
+        '<div class="sheet-action-row"><button type="button" class="menu-action sheet-restore-btn" data-action="import-auto-backup">恢复书籍</button></div>' +
+        '<div class="sheet-backup" id="autoBackupAddress">' +
+          '<span class="sheet-backup-label">自动备份</span>' +
+          '<span class="sheet-backup-path">' + esc(autoBackupAddressText()) + '</span>' +
+        '</div>' +
+      '</div>';
     return '' +
       '<div class="sheet-overlay" data-overlay="sheet">' +
         '<div class="sheet menu-page" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">' +
@@ -1967,11 +2830,8 @@
           '</div>' +
           '<p class="sheet-status ' + status.cls + '">' + statusLine + '</p>' +
           addrForm +
-          '<div class="sheet-actions">' +
-            downloadBtn +
-            '<button type="button" class="menu-action menu-action-quiet" data-action="sheet-repair">重新配对</button>' +
-            '<button type="button" class="menu-action menu-action-quiet" data-action="sheet-unpair">断开此手机</button>' +
-          '</div>' +
+          backupInfo +
+          sheetActions +
         '</div>' +
       '</div>';
   }
@@ -2014,6 +2874,18 @@
           '</div>' +
         '</div>';
     }
+    if (modal.type === 'fontPicker') {
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay font-picker-overlay" data-overlay="modal">' +
+          '<div class="modal-card flat-dialog-card font-picker-card" role="dialog" aria-modal="true" aria-labelledby="fontPickerTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="fontPickerTitle">正文字体</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭字体选择">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="font-picker-list" role="listbox" aria-label="正文字体">' + fontPickerItemsHtml() + '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'bookMenu') {
       var menuBook = findBook(modal.bookId);
       if (!menuBook) return '';
@@ -2028,7 +2900,8 @@
             '<div class="book-menu-list">' +
               '<button type="button" class="book-menu-item" data-action="open-export" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">导出整本</span><span class="book-menu-note">Word · TXT</span></button>' +
               '<button type="button" class="book-menu-item" data-action="open-versions" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">完稿</span><span class="book-menu-note">' + menuFinalCount + ' 篇</span></button>' +
-              '<button type="button" class="book-menu-item" data-action="rename-book" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">修改书名</span></button>' +
+              '<button type="button" class="book-menu-item" data-action="open-find-replace" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">查找替换</span></button>' +
+              '<button type="button" class="book-menu-item" data-action="open-chapter-order" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">章节排序</span></button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -2098,28 +2971,6 @@
               '<button type="button" class="icon-btn versions-close" data-action="modal-close" aria-label="关闭完稿">' + ICON.close + '</button>' +
             '</div>' +
             '<div class="versions-body" tabindex="0" role="region" aria-label="完稿列表">' + listBody + '</div>' +
-          '</div>' +
-        '</div>';
-    }
-    if (modal.type === 'fontPicker') {
-      var fpActiveId = currentEditorFontFamily();
-      var fpItems = '';
-      for (var fi = 0; fi < EDITOR_FONTS.length; fi += 1) {
-        var fpFace = EDITOR_FONTS[fi];
-        var fpActive = fpFace.id === fpActiveId;
-        fpItems += '<button type="button" class="font-picker-item' + (fpActive ? ' is-active' : '') + '" data-action="pick-font" data-font="' + esc(fpFace.id) + '" aria-pressed="' + (fpActive ? 'true' : 'false') + '">' +
-          '<span class="font-picker-name" style="font-family:' + esc(fpFace.stack) + '">' + esc(fpFace.label) + '</span>' +
-          (fpActive ? '<span class="font-picker-current" aria-hidden="true">当前</span>' : '') +
-        '</button>';
-      }
-      return '' +
-        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
-          '<div class="modal-card book-menu-card flat-dialog-card font-picker-card" role="dialog" aria-modal="true" aria-labelledby="fontPickerTitle">' +
-            '<div class="flat-dialog-head">' +
-              '<h2 class="flat-dialog-title" id="fontPickerTitle">正文字体</h2>' +
-              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭字体选择">' + ICON.close + '</button>' +
-            '</div>' +
-            '<div class="font-picker-list" role="group" aria-label="正文字体">' + fpItems + '</div>' +
           '</div>' +
         '</div>';
     }
@@ -2199,6 +3050,91 @@
           '</div>' +
         '</div>';
     }
+    if (modal.type === 'organize' && modal.confirm) {
+      var confirmPlan = modal.confirm;
+      var confirmQuery = String(confirmPlan.query || '');
+      var confirmReplacement = String(confirmPlan.replacement == null ? '' : confirmPlan.replacement);
+      if (confirmQuery.length > 40) confirmQuery = confirmQuery.slice(0, 40) + '…';
+      if (confirmReplacement.length > 40) confirmReplacement = confirmReplacement.slice(0, 40) + '…';
+      var confirmScopeText = confirmPlan.scope === 'chapter'
+        ? '<strong>《' + esc(confirmPlan.chapterTitle) + '》</strong><span>' + confirmPlan.count + ' 处</span>'
+        : '<strong>全书</strong><span>' + confirmPlan.chapters + ' 章 · ' + confirmPlan.count + ' 处</span>';
+      var confirmActionText = confirmPlan.scope === 'chapter' ? '替换本章' : '全部替换';
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card organize-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="organizeConfirmTitle" aria-describedby="organizeConfirmDesc">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="organizeConfirmTitle">' + confirmActionText + '</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="取消替换">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="organize-confirm-meta" id="organizeConfirmDesc">' + confirmScopeText + '</p>' +
+            '<p class="organize-confirm-pair">「' + esc(confirmQuery) + '」<span aria-hidden="true"> → </span>' +
+              (confirmReplacement ? '「' + esc(confirmReplacement) + '」' : '空（删除）') + '</p>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="organize-confirm-cancel">取消</button>' +
+              '<button type="button" class="flat-text-btn is-primary" id="organizeConfirmBtn" data-action="organize-confirm-replace">' + confirmActionText + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'organize') {
+      var organizeBook = findBook(modal.bookId);
+      if (!organizeBook) return '';
+      var organizeTab = modal.tab === 'order' ? 'order' : 'find';
+      var organizeTitleText = organizeTab === 'order' ? '章节排序' : '查找替换';
+      var organizeQuery = String(modal.query || '');
+      var organizeReplace = String(modal.replace == null ? '' : modal.replace);
+      var organizeBody = '';
+      if (organizeTab === 'find') {
+        var organizeView = organizeResultsView(organizeBook);
+        var canReplace = organizeView.total > 0 && organizeQuery !== organizeReplace;
+        var organizeReplaceText = organizeView.expandedGroup ? '替换本章' : '全部替换';
+        organizeBody = '' +
+          '<div class="organize-fields">' +
+            '<label class="organize-field"><span class="organize-field-label">查找</span>' +
+              '<input class="organize-input" id="bookFindInput" type="search" value="' + esc(organizeQuery) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
+            '</label>' +
+            '<label class="organize-field"><span class="organize-field-label">替换为</span>' +
+              '<input class="organize-input" id="bookReplaceInput" type="text" value="' + esc(organizeReplace) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
+            '</label>' +
+          '</div>' +
+          '<div class="organize-results" id="organizeResults" aria-live="polite">' + organizeView.html + '</div>' +
+          '<div class="flat-dialog-actions organize-actions">' +
+            '<button type="button" class="flat-text-btn" data-action="modal-close">关闭</button>' +
+            '<button type="button" class="flat-text-btn organize-replace-btn" id="organizeReplaceBtn" data-action="organize-replace-all"' + (canReplace ? '' : ' disabled') + '>' + organizeReplaceText + '</button>' +
+          '</div>';
+      } else {
+        var orderRows = '';
+        for (var oi = 0; oi < organizeBook.chapters.length; oi += 1) {
+          var orderChapter = organizeBook.chapters[oi];
+          var orderTitle = orderChapter.title || '未命名章节';
+          orderRows += '' +
+            '<div class="organize-order-row">' +
+              '<span class="organize-order-title">' + esc(orderTitle) + '</span>' +
+              '<span class="organize-order-tools">' +
+                '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(organizeBook.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="-1" aria-label="上移《' + esc(orderTitle) + '》" title="上移"' + (oi === 0 ? ' disabled' : '') + '>↑</button>' +
+                '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(organizeBook.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="1" aria-label="下移《' + esc(orderTitle) + '》" title="下移"' + (oi === organizeBook.chapters.length - 1 ? ' disabled' : '') + '>↓</button>' +
+              '</span>' +
+            '</div>';
+        }
+        organizeBody = '' +
+          '<div class="organize-order-list" role="list">' + orderRows + '</div>' +
+          '<div class="flat-dialog-actions organize-actions">' +
+            '<button type="button" class="flat-text-btn" data-action="modal-close">完成</button>' +
+          '</div>';
+      }
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card organize-card" role="dialog" aria-modal="true" aria-labelledby="organizeTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="organizeTitle">' + organizeTitleText + '</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭' + organizeTitleText + '">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-sub organize-book">《' + esc(organizeBook.title) + '》 · ' + organizeBook.chapters.length + ' 章</p>' +
+            '<div class="organize-pane" id="organizePane" role="region" aria-label="' + organizeTitleText + '">' + organizeBody + '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'newBook') {
       return '' +
         '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
@@ -2207,9 +3143,8 @@
               '<h2 class="flat-dialog-title" id="newBookTitleHeading">新建一本书</h2>' +
               '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭新建书籍">' + ICON.close + '</button>' +
             '</div>' +
-            '<p class="flat-dialog-desc">书稿会保存在手机上，并自动同步到电脑的精神空间。</p>' +
             '<label class="flat-field-label" for="newBookTitle">书名</label>' +
-            '<input class="flat-input" id="newBookTitle" name="title" maxlength="200" placeholder="比如：长夜将明" required>' +
+            '<input class="flat-input" id="newBookTitle" name="title" maxlength="200" required>' +
             '<div class="flat-dialog-actions">' +
               '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
               '<button type="submit" class="flat-text-btn is-primary">创建</button>' +
@@ -2217,26 +3152,7 @@
           '</form>' +
         '</div>';
     }
-    if (modal.type === 'renameBook') {
-      var book = findBook(modal.bookId);
-      return '' +
-        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
-          '<form class="modal-card book-menu-card flat-dialog-card" id="renameBookForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="renameBookTitleHeading">' +
-            '<div class="flat-dialog-head">' +
-              '<h2 class="flat-dialog-title" id="renameBookTitleHeading">修改书名</h2>' +
-              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭修改书名">' + ICON.close + '</button>' +
-            '</div>' +
-            '<p class="flat-dialog-desc">只改书名，不会动书里的章节和正文。</p>' +
-            '<label class="flat-field-label" for="renameBookTitle">书名</label>' +
-            '<input class="flat-input" id="renameBookTitle" name="title" maxlength="200" value="' + esc(book ? book.title : '') + '" placeholder="输入书名" required>' +
-            '<div class="flat-dialog-actions">' +
-              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
-              '<button type="submit" class="flat-text-btn is-primary">保存</button>' +
-            '</div>' +
-          '</form>' +
-        '</div>';
-    }
-    if (modal.type === 'repair') {
+        if (modal.type === 'repair') {
       return '' +
         '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
           '<div class="modal-card book-menu-card flat-dialog-card" role="dialog" aria-modal="true" aria-labelledby="repairTitle">' +
@@ -2401,7 +3317,9 @@
         '<div class="hero-copy">' +
           '<div class="hero-title-row">' +
             '<h1 class="hero-title">书架</h1>' +
-          '<button type="button" class="btn btn-new-book shelf-add" data-action="new-book" aria-label="新建一本书" title="新建一本书">' + ICON.plus + '</button>' +
+            '<div class="hero-actions">' +
+              '<button type="button" class="btn btn-new-book shelf-add" data-action="new-book" aria-label="新建一本书" title="新建一本书">' + ICON.plus + '</button>' +
+            '</div>' +
           '</div>' +
           '<div class="hero-meta"><span><b>' + books.length + '</b> 本书</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + totalChapters + '</b> 章</span><span class="meta-dot" aria-hidden="true">·</span><span><b>' + formatCount(totalWords) + '</b> 字</span></div>' +
         '</div>' +
@@ -2443,7 +3361,7 @@
     html += '' +
       '<header class="book-hero">' +
         '<div class="book-hero-top">' +
-          '<h1 class="book-hero-title">' + esc(book.title) + '</h1>' +
+          '<input id="bookTitleInput" class="book-hero-title book-title-input" type="text" maxlength="200" value="' + esc(book.title) + '" data-book="' + esc(book.id) + '" aria-label="书名，点按修改" title="点按修改书名" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
           '<button type="button" class="icon-btn book-more-btn" data-action="open-book-menu" data-book="' + esc(book.id) + '" aria-label="更多本书操作" title="更多本书操作"><span class="more-dots" aria-hidden="true">···</span></button>' +
         '</div>' +
         '<p class="book-hero-meta"><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
@@ -2508,21 +3426,21 @@
     var html = '<section class="view editor-view">';
     html += '' +
       '<div class="editor-topline">' +
-        '<input id="editorTitle" class="editor-title-input" type="text" maxlength="200" aria-label="章节标题" placeholder="章节标题" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+        '<textarea id="editorTitle" class="editor-title-input" rows="1" maxlength="200" aria-label="章节标题" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></textarea>' +
         '<div class="editor-top-tools">' +
-          editorFontTriggerHtml() +
+          editorFontButtonHtml() +
           fontSizeControlHtml() +
           '<button type="button" class="editor-top-final" data-action="save-final" data-book="' + esc(book.id) + '" data-chapter="' + esc(chapter.id) + '" aria-label="保存当前正文为完稿" title="保存为完稿">完稿</button>' +
           '<button type="button" class="editor-theme-btn" data-action="toggle-theme" aria-label="' + themeLabel + '" title="' + themeLabel + '" aria-pressed="' + (editorDark ? 'true' : 'false') + '">' + (editorDark ? ICON.sun : ICON.moon) + '</button>' +
         '</div>' +
       '</div>' +
       '<div class="editor-head">' +
-        '<div class="editor-head-book">' + esc(book.title || '未命名小说') + '</div>' +
-        '<div class="editor-meta"><span id="editorWordCount">0 字</span>' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '</div>' +
         '<span class="editor-save-flag" id="editorSaveFlag"></span>' +
+        '<div class="editor-meta">' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '<span id="editorWordCount">0 字</span></div>' +
       '</div>' +
       '<div class="editor-sheet">' +
-        '<textarea id="editorArea" class="editor-area" aria-label="正文" placeholder="从这里开始写…" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
+        '<textarea id="editorArea" class="editor-area" aria-label="正文" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
+        '<span id="editorCaret" class="editor-caret" aria-hidden="true"></span>' +
       '</div>' +
       renderPunctBar() +
       '</section>';
@@ -2544,6 +3462,48 @@
     return renderShelf();
   }
 
+  // R320：标题栏高度固定，名字越长字越小并自然折行；所有行都收在原有顶栏内，
+  // 不再向下撑高占正文空间。最小字号仍放不下时只在标题框内滚动。
+  function fitEditorTitle() {
+    var title = document.getElementById('editorTitle');
+    if (!title) return;
+    var fixedHeight = 36;
+    var maxPx = 22, minPx = 7.5;
+    title.style.height = '0px';
+    title.style.minHeight = '0px';
+    title.style.paddingTop = '0px';
+    title.style.paddingBottom = '0px';
+    title.style.overflowY = 'hidden';
+    var chosenPx = 0, contentHeight = 0;
+    for (var px = maxPx; px >= minPx; px -= 0.5) {
+      var lineHeight = Math.round(px * 1.2 * 10) / 10;
+      title.style.fontSize = px + 'px';
+      title.style.lineHeight = lineHeight + 'px';
+      var needed = title.scrollHeight;
+      if (needed <= fixedHeight) {
+        chosenPx = px;
+        contentHeight = needed;
+        break;
+      }
+    }
+    if (!chosenPx) {
+      title.style.fontSize = minPx + 'px';
+      title.style.lineHeight = Math.round(minPx * 1.2 * 10) / 10 + 'px';
+      title.style.height = fixedHeight + 'px';
+      title.style.minHeight = fixedHeight + 'px';
+      title.style.overflowY = 'auto';
+      return;
+    }
+    var free = Math.max(0, fixedHeight - contentHeight);
+    var padTop = Math.floor(free / 2);
+    title.style.fontSize = chosenPx + 'px';
+    title.style.height = fixedHeight + 'px';
+    title.style.minHeight = fixedHeight + 'px';
+    title.style.paddingTop = padTop + 'px';
+    title.style.paddingBottom = (free - padTop) + 'px';
+    title.style.overflowY = 'hidden';
+  }
+
   function hydrateEditor() {
     var ctx = resolveEditorContext();
     var area = document.getElementById('editorArea');
@@ -2559,15 +3519,19 @@
       if (undoId) undoBase[undoId] = content;
     }
     if (title && ctx.chapter) title.value = ctx.chapter.title || '';
+    fitEditorTitle();
     applyEditorFontFamily(currentEditorFontFamily());
     updateEditorIndicators();
     updateUndoUi();
+    queueEditorCaret(true);
   }
 
   function render() {
     var app = document.getElementById('app');
     if (!app) return;
     document.documentElement.classList.remove('is-typing');
+    document.documentElement.classList.remove('is-composing');
+    composingEditor = false;
     if (!state.session) {
       document.documentElement.classList.remove('is-editing');
       app.innerHTML = renderPairView();
@@ -2630,7 +3594,9 @@
     if (!book) return;
     var chapter = findChapterInBook(book, state.chapterId);
     if (!chapter) return;
-    var value = String(input.value == null ? '' : input.value);
+    var value = String(input.value == null ? '' : input.value).replace(/[\r\n]+/g, ' ');
+    if (input.value !== value) input.value = value;
+    fitEditorTitle();
     if (chapter.title === value) return;
     chapter.title = value;
     book.updatedAt = Date.now();
@@ -2662,6 +3628,51 @@
       if (op && op.type === 'renameBook' && op.bookId === book.id) { op.title = title; return; }
     }
     state.pendingOps.push({ opId: newOpId(), type: 'renameBook', bookId: book.id, title: title });
+  }
+
+  // R313：书名直接就是输入框。逐字写入草稿和待同步队列，失焦时统一去掉首尾空白。
+  function onBookTitleInput(input) {
+    if (!input) return;
+    var book = findBook(input.getAttribute('data-book') || state.bookId);
+    if (!book) return;
+    var value = String(input.value == null ? '' : input.value).trim();
+    // 输入到空串的中间状态不往库或同步队列里写；失焦时再恢复/校验。
+    if (!value || value === book.title) return;
+    book.title = value;
+    book.updatedAt = Date.now();
+    queueRenameBook(book, value);
+    Object.keys(state.drafts).forEach(function (key) {
+      var d = state.drafts[key];
+      if (d && d.bookId === book.id) d.bookTitle = value;
+    });
+    updateTopStatus();
+    persistSoon();
+    requestSyncSoon(1200);
+  }
+
+  function finishBookTitleEdit(input) {
+    if (!input) return;
+    var book = findBook(input.getAttribute('data-book') || state.bookId);
+    if (!book) return;
+    var value = String(input.value == null ? '' : input.value).trim();
+    if (!value) {
+      input.value = book.title || '';
+      showToast('书名不能为空');
+      return;
+    }
+    input.value = value;
+    if (value !== book.title) {
+      book.title = value;
+      book.updatedAt = Date.now();
+      queueRenameBook(book, value);
+      Object.keys(state.drafts).forEach(function (key) {
+        var d = state.drafts[key];
+        if (d && d.bookId === book.id) d.bookTitle = value;
+      });
+    }
+    updateTopStatus();
+    persistNow();
+    requestSyncSoon(120);
   }
 
   function createBook(title, author) {
@@ -3083,6 +4094,21 @@
 
   function processResult(op, res) {
     if (!res || typeof res !== 'object') res = { status: 'error', code: 'no-result', message: '电脑没有返回处理结果' };
+    if (op.type === 'restoreBackup') {
+      if (res.status === 'error') {
+        // Keep the imported snapshot and the restore operation on the phone.
+        // An older desktop build may not know this operation yet; stop the
+        // automatic loop and let the writer retry after updating the desktop.
+        state.restoreBlocked = true;
+        state.blockSync = true;
+        state.syncError = '备份已恢复到手机，但电脑端尚未接受；请更新电脑端后手动同步';
+        showToast(state.syncError, 4400);
+        return;
+      }
+      state.restoreBlocked = false;
+      removePendingIfSame(op);
+      return;
+    }
     if (op.type === 'saveChapter') {
       var key = op.chapterId;
       var draft = state.drafts[key] || null;
@@ -3176,6 +4202,30 @@
       return;
     }
 
+    if (op.type === 'reorderChapters') {
+      if (res.status === 'error') {
+        var reorderBookId = String(op.bookId || '');
+        if (res.code === 'bad-op' || res.code === 'bad-id' || res.code === 'book-missing' || res.code === 'order-stale') {
+          // 电脑上的章节已经变化（或旧宿主不认得排序）：丢掉这本书的排序，
+          // 拉回电脑的真实章序，避免下一次整库拉取之前短暂显示错序。
+          state.pendingOps = (state.pendingOps || []).filter(function (item) {
+            return !(item && item.type === 'reorderChapters' && String(item.bookId) === reorderBookId);
+          });
+        }
+        showToast(res.message || '章节顺序还没同步到电脑，稍后会自动重试', 3600);
+        if (res.code === 'order-stale' || res.code === 'book-missing') {
+          state.needFreshPull = true;
+          state.syncAgain = true;
+        } else if (res.code === 'bad-op') {
+          state.syncError = res.message || '手机端版本太旧，请刷新后再试';
+          state.blockSync = true;
+        }
+        return;
+      }
+      removePendingIfSame(op);
+      return;
+    }
+
     if (op.type === 'deleteBook' || op.type === 'deleteChapter' || op.type === 'deleteVersion') {
       if (res.status === 'error') {
         if (res.code === 'book-missing' || res.code === 'chapter-missing' || res.code === 'version-missing') {
@@ -3223,10 +4273,40 @@
     }
   }
 
+  // 排序已进入离线队列时，整库拉取仍可能带回电脑上的旧章序；在本地重放一次
+  // 尚未确认的排序，界面就不会先跳回旧顺序，等服务端确认后再自然落定。
+  function reapplyPendingReorders(library) {
+    if (!library || !Array.isArray(library.books) || !Array.isArray(state.pendingOps)) return;
+    for (var i = 0; i < state.pendingOps.length; i += 1) {
+      var op = state.pendingOps[i];
+      if (!op || op.type !== 'reorderChapters' || !Array.isArray(op.chapterIds)) continue;
+      var book = null;
+      for (var b = 0; b < library.books.length; b += 1) {
+        if (String(library.books[b].id) === String(op.bookId)) { book = library.books[b]; break; }
+      }
+      if (!book || !Array.isArray(book.chapters)) continue;
+      var byId = {};
+      for (var c = 0; c < book.chapters.length; c += 1) byId[String(book.chapters[c].id)] = book.chapters[c];
+      var ordered = [];
+      var seen = {};
+      for (var k = 0; k < op.chapterIds.length; k += 1) {
+        var id = String(op.chapterIds[k]);
+        if (byId[id] && !seen[id]) { ordered.push(byId[id]); seen[id] = true; }
+      }
+      for (var rest = 0; rest < book.chapters.length; rest += 1) {
+        var chapter = book.chapters[rest];
+        if (!seen[String(chapter.id)]) ordered.push(chapter);
+      }
+      book.chapters = ordered;
+      for (var o = 0; o < ordered.length; o += 1) ordered[o].order = o;
+    }
+  }
+
   function adoptLibrary(raw) {
     var prevView = state.view;
     var prevChapterId = state.chapterId;
     state.library = normalizeLibrary(raw);
+    reapplyPendingReorders(state.library);
     if (prevView === 'editor') {
       var book = findBook(state.bookId);
       var chapter = book ? findChapterInBook(book, prevChapterId) : null;
@@ -3242,6 +4322,7 @@
         }
         var titleInput = document.getElementById('editorTitle');
         if (titleInput && document.activeElement !== titleInput && titleInput.value !== (chapter.title || '')) titleInput.value = chapter.title || '';
+        fitEditorTitle();
         updateEditorIndicators();
       } else if (!chapter && !draft) {
         state.view = book ? 'book' : 'shelf';
@@ -3303,14 +4384,25 @@
               if (!allOps.length) break;
               var ops = allOps.slice(0, MAX_OPS_PER_REQUEST);
               if (allOps.length > MAX_OPS_PER_REQUEST) state.syncAgain = true;
+              var sendsRestore = ops.some(function (op) { return op && op.type === 'restoreBackup'; });
+              if (sendsRestore) state.restoreBlocked = true;
               var resp = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: ops });
               handleBatchResults(ops, resp.results || []);
               if (resp.rev) state.session.rev = resp.rev;
-              if (resp.library) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
-              state.lastSyncAt = Date.now();
-              state.session.lastSyncAt = state.lastSyncAt;
-              state.authLost = false;
-              state.syncError = '';
+              // If the desktop rejected a whole-library restore, do not let its
+              // old snapshot overwrite the backup the writer just chose.
+              if (resp.library && !state.restoreBlocked) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
+              if (state.needFreshPull) {
+                state.needFreshPull = false;
+                state.session.rev = '';
+                state.syncAgain = true;
+              }
+              if (!state.restoreBlocked) {
+                state.lastSyncAt = Date.now();
+                state.session.lastSyncAt = state.lastSyncAt;
+                state.authLost = false;
+                state.syncError = '';
+              }
               persistNow();
               updateTopStatus();
               if (state.blockSync) break;
@@ -3352,6 +4444,7 @@
           render();
         } else if (adoptedAny && state.view !== 'editor') {
           render();
+          refreshOrganizeOverlay();
         } else {
           updateTopStatus();
         }
@@ -3391,22 +4484,7 @@
     });
   }
 
-  function offlineAssetBuffer(path) {
-    return fetch(path, { cache: 'no-store' }).then(function (res) {
-      if (!res.ok) throw new Error('asset ' + res.status);
-      return res.arrayBuffer();
-    });
-  }
-
-  function offlineFontAssets() {
-    return Promise.all(EDITOR_FONT_FILES.map(function (entry) {
-      return offlineAssetBuffer('/m/fonts/' + entry.file).then(function (buf) {
-        return { family: entry.family, data: bytesToBase64(new Uint8Array(buf)) };
-      });
-    }));
-  }
-
-  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot, fontAssets) {
+  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot) {
     var root = document.documentElement.cloneNode(true);
     root.querySelectorAll('script, link[rel="stylesheet"], link[rel="manifest"], link[rel="icon"]').forEach(function (n) { n.remove(); });
     root.querySelectorAll('[data-nw-offline]').forEach(function (n) { n.remove(); });
@@ -3424,6 +4502,17 @@
     if (toast) { toast.textContent = ''; toast.className = 'toast'; toast.removeAttribute('style'); }
     var modal = root.querySelector('#modalRoot');
     if (modal) modal.innerHTML = '';
+    var liveState = snapshot.state || {};
+    var storedState = {
+      v: 1,
+      savedAt: Number(snapshot.exportedAt) || Date.now(),
+      session: liveState.session,
+      library: liveState.library || { version: 1, updatedAt: 0, books: [], versions: [] },
+      drafts: liveState.drafts && typeof liveState.drafts === 'object' ? liveState.drafts : {},
+      pendingOps: Array.isArray(liveState.pendingOps) ? liveState.pendingOps : [],
+      conflicts: Array.isArray(liveState.conflicts) ? liveState.conflicts : [],
+      lastSyncAt: Number(liveState.lastSyncAt) || 0
+    };
     var seed = {
       v: 1,
       exportedAt: snapshot.exportedAt,
@@ -3432,8 +4521,7 @@
       hostName: snapshot.hostName || '',
       css: appCss,
       js: appJs,
-      fonts: Array.isArray(fontAssets) ? fontAssets : [],
-      state: snapshot.state
+      state: storedState
     };
     var seedEl = document.createElement('script');
     seedEl.type = 'application/json';
@@ -3463,8 +4551,7 @@
     Promise.all([
       offlineAssetText('/m/app.js'),
       offlineAssetText('/m/style.css'),
-      offlineAssetText('/m/offline-loader.js'),
-      offlineFontAssets()
+      offlineAssetText('/m/offline-loader.js')
     ]).then(function (parts) {
       persistNow();
       var snapshotState = JSON.parse(JSON.stringify(state));
@@ -3485,7 +4572,7 @@
         apiBase: apiBase,
         hostName: state.session.hostName || '',
         state: snapshotState
-      }, parts[3]);
+      });
       var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -3511,6 +4598,7 @@
   function doUnpair() {
     state.modal = null;
     state.sheetOpen = false;
+    clearAutoBackupStorage();
     state.session = null;
     state.library = { version: 1, updatedAt: 0, books: [], versions: [] };
     state.drafts = {};
@@ -3537,24 +4625,9 @@
     if (action === 'font-dec') { adjustEditorFontSize(-1); return; }
     if (action === 'font-inc') { adjustEditorFontSize(1); return; }
     if (action === 'font-reset') { resetEditorFontSize(); return; }
-    if (action === 'open-font-picker') {
-      if (state.view !== 'editor') return;
-      state.sheetOpen = false;
-      state.modal = { type: 'fontPicker' };
-      renderOverlays();
-      return;
-    }
-    if (action === 'pick-font') {
-      if (!state.modal || state.modal.type !== 'fontPicker') return;
-      var pickedFont = el.getAttribute('data-font') || '';
-      if (!editorFontById(pickedFont)) return;
-      setEditorFontFamily(pickedFont);
-      state.modal = null;
-      renderOverlays();
-      return;
-    }
     if (action === 'toggle-theme') { toggleTheme(); return; }
     if (action === 'sync') { syncNow('manual'); return; }
+    if (action === 'import-auto-backup') { openAutoBackupPicker(); return; }
     if (action === 'go-shelf') {
       var shelfFromEditor = state.view === 'editor';
       state.view = 'shelf'; state.bookId = null; state.chapterId = null;
@@ -3562,6 +4635,27 @@
       collapseHistoryToRoot();
       persistNow();
       if (shelfFromEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
+      return;
+    }
+    if (action === 'open-font-picker') {
+      if (state.view !== 'editor') return;
+      state.modal = { type: 'fontPicker' };
+      renderOverlays();
+      return;
+    }
+    if (action === 'pick-editor-font') {
+      var pickedFont = editorFontById(el.getAttribute('data-font') || '');
+      if (!pickedFont) return;
+      setEditorFontFamily(pickedFont.id);
+      state.modal = null;
+      renderOverlays();
+      var fontBtn = document.getElementById('editorFontBtn');
+      if (fontBtn) {
+        fontBtn.textContent = pickedFont.label;
+        fontBtn.setAttribute('aria-label', '选择正文字体，当前' + pickedFont.label);
+        fontBtn.setAttribute('title', '正文字体 · ' + pickedFont.label);
+      }
+      queueEditorCaret(true);
       return;
     }
     if (action === 'open-book') {
@@ -3633,6 +4727,66 @@
       exportBookFromUi(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-format') || 'txt');
       return;
     }
+    if (action === 'open-find-replace' || action === 'open-chapter-order') {
+      var organizeId = el.getAttribute('data-book') || state.bookId;
+      var organizeBook = findBook(organizeId);
+      if (!organizeBook) { showToast('这本书已经不在书架上了', 2800); syncNow('manual'); return; }
+      if (!Array.isArray(organizeBook.chapters) || !organizeBook.chapters.length) {
+        showToast(action === 'open-chapter-order' ? '还没有章节可以排序' : '还没有章节可以查找', 2600);
+        return;
+      }
+      state.sheetOpen = false;
+      state.modal = {
+        type: 'organize',
+        bookId: organizeId,
+        tab: action === 'open-chapter-order' ? 'order' : 'find',
+        query: '',
+        replace: '',
+        focusId: action === 'open-find-replace' ? 'bookFindInput' : null
+      };
+      renderOverlays();
+      return;
+    }
+    if (action === 'organize-replace-all') {
+      var replaceModal = state.modal;
+      if (!replaceModal || replaceModal.type !== 'organize') return;
+      requestOrganizeReplace();
+      return;
+    }
+    if (action === 'organize-confirm-cancel') { cancelOrganizeReplace(); return; }
+    if (action === 'organize-confirm-replace') {
+      var confirmModal = state.modal;
+      if (!confirmModal || confirmModal.type !== 'organize' || !confirmModal.confirm) return;
+      var confirmPlan = confirmModal.confirm;
+      confirmModal.confirm = null;
+      confirmModal.focusId = '';
+      confirmModal.selectAll = false;
+      renderOverlays();
+      replaceAllInBook(confirmModal.bookId, confirmPlan.scope === 'chapter' ? confirmPlan.chapterId : null);
+      return;
+    }
+    if (action === 'organize-toggle-chapter') {
+      var toggleModal = state.modal;
+      if (!toggleModal || toggleModal.type !== 'organize' || toggleModal.tab === 'order' || toggleModal.confirm) return;
+      var toggleId = String(el.getAttribute('data-chapter') || '');
+      if (!toggleId) return;
+      toggleModal.expandedChapterId = String(toggleModal.expandedChapterId || '') === toggleId ? '' : toggleId;
+      updateOrganizeResults(true);
+      return;
+    }
+    if (action === 'organize-open-hit') {
+      var hitModal = state.modal;
+      if (!hitModal || hitModal.type !== 'organize') return;
+      openOrganizeHit(el.getAttribute('data-book') || hitModal.bookId, el.getAttribute('data-chapter'), Number(el.getAttribute('data-offset')) || 0);
+      return;
+    }
+    if (action === 'move-chapter') {
+      var moveModal = state.modal;
+      if (!moveModal || moveModal.type !== 'organize' || moveModal.tab !== 'order') return;
+      var moveDir = Number(el.getAttribute('data-dir')) === -1 ? -1 : 1;
+      moveChapterInOrder(el.getAttribute('data-book') || moveModal.bookId, el.getAttribute('data-chapter'), moveDir);
+      return;
+    }
     if (action === 'save-final') {
       var savedFinal = saveCurrentAsFinal(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-chapter') || state.chapterId);
       if (savedFinal && state.modal && state.modal.type === 'editorMenu') {
@@ -3691,13 +4845,6 @@
       return;
     }
     if (action === 'new-chapter') { createChapter(); return; }
-    if (action === 'rename-book') {
-      var rb = el.getAttribute('data-book') || state.bookId;
-      if (!findBook(rb)) return;
-      state.modal = { type: 'renameBook', bookId: rb, focusId: 'renameBookTitle', selectAll: true };
-      renderOverlays();
-      return;
-    }
     if (action === 'open-menu') {
       state.sheetOpen = true;
       renderOverlays();
@@ -3723,21 +4870,34 @@
       var removeOffline = window.__NW_OFFLINE__;
       if (!removeOffline || typeof removeOffline.removeApiBase !== 'function') return;
       var removeBase = el.getAttribute('data-addr') || '';
-      var removed = removeOffline.removeApiBase(removeBase);
-      if (!removed || !removed.ok) {
-        showToast(removed && removed.reason === 'last' ? '至少要保留一个同步地址' : '这个地址已经不在列表里了', 2800);
+      var addrRow = el.closest ? el.closest('.addr-item') : null;
+      el.disabled = true;
+      var finishAddrRemove = function () {
+        addrRow = null;
+        var removed = removeOffline.removeApiBase(removeBase);
+        if (!removed || !removed.ok) {
+          showToast(removed && removed.reason === 'last' ? '至少要保留一个同步地址' : '这个地址已经不在列表里了', 2800);
+          renderOverlays();
+          return;
+        }
+        if (removed.switched) {
+          state.syncError = '';
+          state.authLost = false;
+          state.blockSync = false;
+          if (state.syncing) forceResync = true;
+        }
         renderOverlays();
-        return;
+        showToast(removed.switched ? '已删除地址，切换到 ' + String(removed.base).replace(/^https?:\/\//, '') : '已删除地址', 2800);
+        if (removed.switched) syncNow('manual');
+      };
+      var reduceMotion = false;
+      try { reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* ignore */ }
+      if (addrRow && !reduceMotion) {
+        addrRow.classList.add('is-removing');
+        setTimeout(finishAddrRemove, 190);
+      } else {
+        finishAddrRemove();
       }
-      if (removed.switched) {
-        state.syncError = '';
-        state.authLost = false;
-        state.blockSync = false;
-        if (state.syncing) forceResync = true;
-      }
-      renderOverlays();
-      showToast(removed.switched ? '已删除地址，切换到 ' + String(removed.base).replace(/^https?:\/\//, '') : '已删除地址', 2800);
-      if (removed.switched) syncNow('manual');
       return;
     }
     if (action === 'offline-download') { downloadOfflineFile(); return; }
@@ -3930,33 +5090,6 @@
       createBook(title, '');
       return;
     }
-    if (form.id === 'renameBookForm') {
-      ev.preventDefault();
-      var modal = state.modal;
-      if (!modal || modal.type !== 'renameBook') return;
-      var book = findBook(modal.bookId);
-      var input = document.getElementById('renameBookTitle');
-      var newTitle = String(input && input.value ? input.value : '').trim();
-      if (!book) { closeModal(); return; }
-      if (!newTitle) { showToast('书名不能为空'); if (input) input.focus(); return; }
-      if (book.title !== newTitle) {
-        book.title = newTitle;
-        book.updatedAt = Date.now();
-        queueRenameBook(book, newTitle);
-        Object.keys(state.drafts).forEach(function (key) {
-          var d = state.drafts[key];
-          if (d && d.bookId === book.id) d.bookTitle = newTitle;
-        });
-        state.modal = null;
-        renderOverlays();
-        render();
-        persistNow();
-        syncNow('rename-book');
-      } else {
-        closeModal();
-      }
-      return;
-    }
   });
 
   document.addEventListener('input', function (ev) {
@@ -3964,6 +5097,19 @@
     if (!t || !t.id) return;
     if (t.id === 'editorArea') onContentInput(t);
     else if (t.id === 'editorTitle') onTitleInput(t);
+    else if (t.id === 'bookTitleInput') onBookTitleInput(t);
+    else if (t.id === 'bookFindInput' || t.id === 'bookReplaceInput') {
+      var inputModal = state.modal;
+      var previousQuery = inputModal && inputModal.type === 'organize' ? String(inputModal.query || '') : '';
+      syncOrganizeInputs();
+      if (t.id === 'bookFindInput' && inputModal && inputModal.type === 'organize' && String(inputModal.query || '') !== previousQuery) {
+        inputModal.expandedChapterId = '';
+      }
+      updateOrganizeResults();
+    }
+  });
+  document.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
   });
   // R287：原生键入、退格、粘贴、剪切以及输入法落字前的快照。
   document.addEventListener('beforeinput', function (ev) {
@@ -3977,16 +5123,35 @@
   document.addEventListener('compositionstart', function (ev) {
     if (!ev.target || ev.target.id !== 'editorArea') return;
     composingEditor = true;
+    document.documentElement.classList.add('is-composing');
+    hideEditorCaret();
     captureUndoSnapshot(ev.target, state.chapterId, false);
   });
   document.addEventListener('compositionend', function (ev) {
+    if (ev.target && ev.target.id === 'editorTitle') fitEditorTitle();
     if (!ev.target || ev.target.id !== 'editorArea') return;
     composingEditor = false;
+    document.documentElement.classList.remove('is-composing');
+    queueEditorCaret(true);
   });
+  document.addEventListener('keyup', function (ev) {
+    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
+  });
+  document.addEventListener('click', function (ev) {
+    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
+  });
+  document.addEventListener('selectionchange', function () {
+    var active = null;
+    try { active = document.activeElement; } catch (e) { /* ignore */ }
+    if (active && active.id === 'editorArea') queueEditorCaret(true);
+  });
+  document.addEventListener('scroll', function (ev) {
+    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(false);
+  }, true);
 
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
-      if (state.modal) { state.modal = null; renderOverlays(); }
+      if (state.modal) { closeModal(); }
       else if (state.sheetOpen) { state.sheetOpen = false; renderOverlays(); }
     }
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-action')) {
@@ -3996,6 +5161,19 @@
         handleAction(a, ev.target);
       }
     }
+    if (ev.key === 'Enter' && ev.target && ev.target.id === 'bookTitleInput' && !ev.isComposing) {
+      ev.preventDefault();
+      ev.target.blur();
+    }
+    if (ev.key === 'Enter' && ev.target && ev.target.id === 'editorTitle' && !ev.isComposing && ev.keyCode !== 229) {
+      ev.preventDefault();
+      fitEditorTitle();
+      ev.target.blur();
+    }
+  });
+  document.addEventListener('focusout', function (ev) {
+    if (ev.target && ev.target.id === 'bookTitleInput') finishBookTitleEdit(ev.target);
+    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(false);
   });
 
   window.addEventListener('online', function () { if (state.session) syncNow('online'); });
@@ -4018,6 +5196,7 @@
     if (!state.session) return;
     if (document.visibilityState === 'hidden') {
       persistNow();
+      flushAutoBackup();
       if (hasPendingChanges()) syncNow('hidden');
     } else {
       syncNow('visible');
@@ -4026,6 +5205,7 @@
 
   window.addEventListener('pagehide', function () {
     persistNow();
+    flushAutoBackup();
     if (state.session && hasPendingChanges()) syncNow('pagehide');
   });
   window.addEventListener('popstate', onHistoryPop);
@@ -4033,6 +5213,30 @@
   // -------------------------------------------------------------------------
   // boot
   // -------------------------------------------------------------------------
+
+  function restoreWebAutoBackupAtBoot() {
+    if (!webAutoBackupAvailable()) return;
+    readWebAutoBackupRaw().then(function (raw) {
+      if (!raw || state.session || tokenFromHash()) return;
+      var data = parseStoredState(raw);
+      if (!data) return;
+      autoBackupRestored = true;
+      state.session = data.session;
+      state.library = normalizeLibrary(data.library);
+      state.drafts = data.drafts && typeof data.drafts === 'object' ? data.drafts : {};
+      state.pendingOps = Array.isArray(data.pendingOps) ? data.pendingOps : [];
+      state.conflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
+      state.lastSyncAt = data.lastSyncAt || data.session.lastSyncAt || 0;
+      state.view = 'shelf'; state.bookId = null; state.chapterId = null;
+      state.booted = true;
+      try { window.localStorage.setItem(STORAGE_KEY, raw); } catch (e) { /* quota */ }
+      try { window.history.replaceState(baseHistoryEntry(), ''); } catch (e2) { /* ignore */ }
+      render();
+      showToast('已从本机自动备份恢复', 3000);
+      persistNow();
+      setTimeout(function () { syncNow('backup-restore'); }, 150);
+    });
+  }
 
   function boot() {
     if (state.booted) return;
@@ -4076,6 +5280,8 @@
       }
     }
     render();
+    if (saved && autoBackupRestored) showToast('已从本机自动备份恢复', 3000);
+    if (saved && state.session) persistNow();
     if (dropRestoredOverlay) {
       historyDropPending = true;
       try {
@@ -4103,6 +5309,7 @@
       if (document.visibilityState === 'hidden') return;
       syncNow('tick');
     }, 7000);
+    if (!saved && !token && !window.NWAndroid) restoreWebAutoBackupAtBoot();
   }
 
   function initTheme() {
@@ -4139,10 +5346,20 @@
     editorFonts: EDITOR_FONTS,
     currentEditorFontFamily: currentEditorFontFamily,
     setEditorFontFamily: setEditorFontFamily,
+    flushAutoBackup: flushAutoBackup,
+    autoBackupStatus: function () {
+      return { mode: autoBackupStatus.mode, ok: autoBackupStatus.ok, lastAt: autoBackupStatus.lastAt, error: autoBackupStatus.error, pending: !!autoBackupTimer };
+    },
+    readAutoBackupRaw: readNativeAutoBackupRaw,
     exportSnapshot: exportSnapshot,
     buildTxtText: buildTxtText,
     buildDocxBytes: buildDocxBytes,
     buildBookExportData: buildBookExportData,
+    findBookMatches: findBookMatches,
+    organizeResultsView: organizeResultsView,
+    replaceAllInBook: replaceAllInBook,
+    queueReorderChapters: queueReorderChapters,
+    moveChapterInOrder: moveChapterInOrder,
     zipStore: zipStore,
     bytesToBase64: bytesToBase64,
     saveExportedFile: saveExportedFile,
@@ -4153,7 +5370,7 @@
     resetUndoHistory: resetUndoHistory,
     syncViewportVars: syncViewportVars,
     hashText: hashText,
-    offlineFontAssets: offlineFontAssets,
+    fitEditorTitle: fitEditorTitle,
     b64urlEncode: b64urlEncode,
     b64urlDecode: b64urlDecode,
     hmacSha256: hmacSha256,
