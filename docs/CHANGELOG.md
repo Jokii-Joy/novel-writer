@@ -1,6 +1,11 @@
 # 精神空间 · 开发日志与详细文档
 
 
+- 第三百二十四轮（R324）**新建章节按当前序号命名（已重封离线包 / APK 2.7.7）**：
+  - 起因与行为：新章节不再停在「新章节」或从旧的「新章节 N」取号，而是按该书当前的章节顺序命名。手机端 `createChapter()` 取 `'第' + (book.chapters.length + 1) + '章'`，创建章节与待同步的 `createChapter` 操作使用同一标题；电脑端 `createChapter()` 统计同书章节后用 `'第' + (bookRows.length + 1) + '章'`，打开无章节的书自动补首章时也命名为「第1章」。不改已有章节名，电脑端新建书首章仍沿用书名这一既有语义。
+  - 实现与验证：手机端仍为 ES5 `var`/`function` 单 IIFE，无新增依赖；电脑端修改 `client/src/90-app.js` 后用 `node scripts/build-client.mjs` 重建 `client/client.js`，重建时一并纳入 HEAD 源码中已有、旧 bundle 尚未包含的 R307 终稿删除同步修复。新增 `scripts/verify-chapter-naming.mjs`，直接提取执行手机端与电脑端真实 `createChapter()`，覆盖首章、连续新建、删章后序号、自定义标题、不同书籍隔离、空书补首章及手机待同步操作标题，**24 项全过**；`node --check mobile/app.js`、`node --check mobile/offline-loader.js`、`node --check scripts/verify-chapter-naming.mjs` 通过；`node scripts/verify-all.mjs --only mobile,chapter-naming` **2 个检查通过**；源码完成时全量 `node scripts/verify-all.mjs` **47 个检查通过**（端到端按约定跳过）。
+  - 打包与生效：刷新 `dist/精神空间离线版.html` 时保留原书稿快照（4 本在架书籍、4 章有正文、12 条删除墓碑）、配对信息与 `exportedAt=1798078988772`，`assetsAt=1798243848515`，内嵌 `app.js`（235,591 字符）、`style.css`（64,363 字符）、`offline-loader.js`（22,328 字符）与当轮源文件逐字符一致，原书稿与配对状态未改。离线页 **456,243 字节**，SHA-256 `4a544cd487c5c3ebbf08f35a1b1ecc7d75a96abf19b169e9c0f0eac0afe44466`。`android-shell/AndroidManifest.xml` 与 `tools/build-apk.mjs` 升为 **2.7.7 / versionCode 31**，重建 `dist/精神空间.apk` **168,987 字节（165.0 KB）**，SHA-256 `909edfbe277d53775b340baad8f29dce64a83c7353b07ec0acbe344241fa9bd7`；aapt2 确认包名 `com.novelwriter.app`、版本 2.7.7 / code 31、minSdk 24 / targetSdk 34、仅 INTERNET 权限，zipalign 校验通过，apksigner 验证 v2/v3 通过并沿用原签名证书 `f8358787…0da4cd`，APK 内 `assets/offline.html`（456,243 字节）与离线版 SHA-256 完全一致。在线网页刷新即生效；离线页与 APK 内已含本次命名逻辑。**离线 HTML / APK 含书稿快照和配对凭据，请勿转发，也不纳入 Git。** 本轮未做真机安装。
+
 - 第三百二十三轮（R323）**移动端内部优化、离线资源缓存签名校验（已重封离线包 / APK 2.7.6）**：
   - 起因与边界：按选定的十项（1、3、6、7、8、9、10、13、15、17）做纯内部优化，不改界面、不加按钮/说明/提示文案，保持极简白描、ES5 `var`/`function` 与单 IIFE，无新增依赖和构建步骤。
   - 同步、保存与输入：未同步改动存在时阻止换连，避免草稿被新书库覆盖；写盘内容指纹排除 `lastSyncAt`，仅同步时间变化不重复写 localStorage，真实改动仍正常写盘并在配额失败时安排自动备份；同步失败按 7/15/30/60 秒退避，周期与输入防抖触发的同步遵守退避，手动同步等不受限，成功或强制重同步后清零，并跳过紧跟批量提交后的空拉取；正文输入触发同步防抖由 1200ms 调整为 3000ms，标题仍为 1200ms；查找/替换输入增加 160ms 防抖，显式刷新、替换与关闭小窗会取消待执行计时。

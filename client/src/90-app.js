@@ -3634,7 +3634,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         try {
-          const created = await NW.db.createChapter(id, { title: NW.t('新章节') });
+          const created = await NW.db.createChapter(id, { title: '第1章' });
           if (!aliveRef.current || !created) return;
           const list = await NW.db.listChapters();
           if (!aliveRef.current) return;
@@ -4395,22 +4395,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             pushToast('正文还没有保存成功，先不新建章节。请检查存储空间后重试。', 'error');
             return;
           }
-          // R22: number the default title. Every chapter used to be called
-          // 新章节, so a book of ten chapters showed ten identical rows.
-          // R183: number from the largest existing 「新章节 N」 rather than
-          // the sibling count. Deleting 2 of 3 chapters used to hand the next
-          // one a title already in the book (3), which made two rows collide.
           const bookRows = (Array.isArray(chapters) ? chapters : []).filter(
             (row) => row && String(row.novelId) === String(novelId),
           );
-          let highest = 0;
-          for (let i = 0; i < bookRows.length; i += 1) {
-            const match = /^新章节(?:\s*(\d+))?$/.exec(String(bookRows[i].title || '').trim());
-            if (!match) continue;
-            const n = match[1] ? Number(match[1]) : 1;
-            if (n > highest) highest = n;
-          }
-          const title = NW.t('新章节') + (highest > 0 ? ' ' + (highest + 1) : '');
+          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号。
+          const title = '第' + (bookRows.length + 1) + '章';
           const created = await NW.db.createChapter(novelId, { parentId: parentId == null ? null : parentId, title: title });
           await refreshChapters();
           if (!aliveRef.current) return;

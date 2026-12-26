@@ -3782,7 +3782,7 @@
     var chapterId = 'mchap_' + randomHex(10);
     var order = 0;
     for (var i = 0; i < book.chapters.length; i += 1) order = Math.max(order, Number(book.chapters[i].order) || 0);
-    var chapter = { id: chapterId, title: '新章节', content: '', order: order + 1 };
+    var chapter = { id: chapterId, title: '第' + (book.chapters.length + 1) + '章', content: '', order: order + 1 };
     book.chapters.push(chapter);
     book.updatedAt = now;
     state.pendingOps.push({ opId: newOpId(), type: 'createChapter', bookId: book.id, bookTitle: book.title, chapterId: chapterId, title: chapter.title, content: '' });

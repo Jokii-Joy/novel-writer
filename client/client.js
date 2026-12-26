@@ -2132,9 +2132,14 @@ window.__ModuleLoader__.load({
    * 元数据；正文照常过 sealContent，让「正文加密」打开时库里不出现明文完稿。
    * 本机待推送的删除墓碑优先于镜像，避免删完下一秒又被轮询拉回来。
    */
-  async function applyFinals(versions, allowedChapterIds) {
+  async function applyFinals(versions, allowedChapterIds, deletedVersionIds) {
     const list = Array.isArray(versions) ? versions : [];
-    if (!list.length) return 0;
+    const deleted = new Set(
+      (Array.isArray(deletedVersionIds) ? deletedVersionIds : [])
+        .map((value) => String(value == null ? '' : value))
+        .filter(Boolean)
+    );
+    if (!list.length && !deleted.size) return 0;
     const allowed = allowedChapterIds instanceof Set
       ? allowedChapterIds
       : (Array.isArray(allowedChapterIds) ? new Set(allowedChapterIds.map(String)) : null);
@@ -2142,6 +2147,17 @@ window.__ModuleLoader__.load({
     const have = new Set(existing.map((row) => String(row && row.id)).filter(Boolean));
     const dead = new Set(readVersionTombstones());
     const ops = [];
+    // R307: a final deleted on the phone is reported through deletedVersionIds.
+    // Remove the local row too, otherwise the 6-second pull would keep showing
+    // a final that no longer exists in the mirror or on the phone.
+    for (const row of existing) {
+      if (!row || row.id == null) continue;
+      const id = String(row.id);
+      if (!deleted.has(id) || dead.has(id)) continue;
+      ops.push({ store: 'versions', type: 'delete', key: id });
+      have.delete(id);
+      dead.add(id);
+    }
     for (const row of list) {
       if (!row || typeof row !== 'object' || row.kind !== 'final' || row.id == null || row.chapterId == null) continue;
       const id = String(row.id);
@@ -32984,7 +33000,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         try {
-          const created = await NW.db.createChapter(id, { title: NW.t('新章节') });
+          const created = await NW.db.createChapter(id, { title: '第1章' });
           if (!aliveRef.current || !created) return;
           const list = await NW.db.listChapters();
           if (!aliveRef.current) return;
@@ -33587,8 +33603,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             if (chapter && chapter.id != null) liveRemoteChapters.add(String(chapter.id));
           }
         }
-        const addedFinals = remoteVersions && typeof NW.db.applyFinals === 'function'
-          ? await NW.db.applyFinals(remoteVersions, liveRemoteChapters)
+        const deletedRemoteVersionIds = data && data.library && Array.isArray(data.library.deletedVersionIds)
+          ? data.library.deletedVersionIds
+          : [];
+        const addedFinals = (remoteVersions || deletedRemoteVersionIds.length) && typeof NW.db.applyFinals === 'function'
+          ? await NW.db.applyFinals(remoteVersions || [], liveRemoteChapters, deletedRemoteVersionIds)
           : 0;
         if (!remote.length) {
           if (addedFinals) await refreshFinalRows();
@@ -33742,22 +33761,11 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
             pushToast('正文还没有保存成功，先不新建章节。请检查存储空间后重试。', 'error');
             return;
           }
-          // R22: number the default title. Every chapter used to be called
-          // 新章节, so a book of ten chapters showed ten identical rows.
-          // R183: number from the largest existing 「新章节 N」 rather than
-          // the sibling count. Deleting 2 of 3 chapters used to hand the next
-          // one a title already in the book (3), which made two rows collide.
           const bookRows = (Array.isArray(chapters) ? chapters : []).filter(
             (row) => row && String(row.novelId) === String(novelId),
           );
-          let highest = 0;
-          for (let i = 0; i < bookRows.length; i += 1) {
-            const match = /^新章节(?:\s*(\d+))?$/.exec(String(bookRows[i].title || '').trim());
-            if (!match) continue;
-            const n = match[1] ? Number(match[1]) : 1;
-            if (n > highest) highest = n;
-          }
-          const title = NW.t('新章节') + (highest > 0 ? ' ' + (highest + 1) : '');
+          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号。
+          const title = '第' + (bookRows.length + 1) + '章';
           const created = await NW.db.createChapter(novelId, { parentId: parentId == null ? null : parentId, title: title });
           await refreshChapters();
           if (!aliveRef.current) return;
