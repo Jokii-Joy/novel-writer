@@ -3634,7 +3634,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         try {
-          const created = await NW.db.createChapter(id, { title: '第壹章' });
+          const created = await NW.db.createChapter(id, { title: '第一章' });
           if (!aliveRef.current || !created) return;
           const list = await NW.db.listChapters();
           if (!aliveRef.current) return;
@@ -4398,8 +4398,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           const bookRows = (Array.isArray(chapters) ? chapters : []).filter(
             (row) => row && String(row.novelId) === String(novelId),
           );
-          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号（中文大写）。
-          const title = '第' + NW.cnUpperNumber(bookRows.length + 1) + '章';
+          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号（常用汉字数字）。
+          const title = '第' + NW.cnChapterNumber(bookRows.length + 1) + '章';
           const created = await NW.db.createChapter(novelId, { parentId: parentId == null ? null : parentId, title: title });
           await refreshChapters();
           if (!aliveRef.current) return;

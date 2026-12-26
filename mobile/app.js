@@ -3775,9 +3775,9 @@
     syncNow('create-book');
   }
 
-  function cnUpperNumber(value) {
-    var digits = '零壹贰叁肆伍陆柒捌玖';
-    var units = ['', '拾', '佰', '仟'];
+  function cnChapterNumber(value) {
+    var digits = '零一二三四五六七八九';
+    var units = ['', '十', '百', '千'];
     var groups = ['', '万', '亿', '万亿'];
     var powers = [1000, 100, 10, 1];
     var n = Math.floor(Number(value) || 0);
@@ -3810,7 +3810,7 @@
       out += part + groups[g];
       pendingZero = false;
     }
-    if (out.indexOf('壹拾') === 0) out = out.slice(1);
+    if (out.indexOf('一十') === 0) out = out.slice(1);
     return out;
   }
 
@@ -3821,7 +3821,7 @@
     var chapterId = 'mchap_' + randomHex(10);
     var order = 0;
     for (var i = 0; i < book.chapters.length; i += 1) order = Math.max(order, Number(book.chapters[i].order) || 0);
-    var chapter = { id: chapterId, title: '第' + cnUpperNumber(book.chapters.length + 1) + '章', content: '', order: order + 1 };
+    var chapter = { id: chapterId, title: '第' + cnChapterNumber(book.chapters.length + 1) + '章', content: '', order: order + 1 };
     book.chapters.push(chapter);
     book.updatedAt = now;
     state.pendingOps.push({ opId: newOpId(), type: 'createChapter', bookId: book.id, bookTitle: book.title, chapterId: chapterId, title: chapter.title, content: '' });
