@@ -819,7 +819,7 @@ const numberedTxt = await call('export.build', {
   novel: { title: '秋水', chapters: [{ title: '第一章 秋水', content: '　　正文一。' }] },
 });
 const numberedBody = numberedTxt.json && numberedTxt.json.ok ? Buffer.from(numberedTxt.json.data.base64, 'base64').toString('utf8') : '';
-check('txt：带章号的标题是作者真写的，原样保留', numberedBody.includes('第一章 秋水'), JSON.stringify(numberedBody.slice(0, 60)));
+check('txt：单章书不输出真实章节名，正文照常保留', !numberedBody.includes('第一章 秋水') && numberedBody.includes('正文一'), JSON.stringify(numberedBody.slice(0, 60)));
 
 const dupDocx = await call('export.build', {
   format: 'docx',

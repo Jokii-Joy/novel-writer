@@ -2,10 +2,13 @@ package com.novelwriter.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -22,6 +25,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.JavascriptInterface;
+import android.widget.FrameLayout;
+import android.window.SplashScreen;
+import android.window.SplashScreenView;
 
 import org.json.JSONObject;
 
@@ -54,19 +60,44 @@ public class MainActivity extends Activity {
     private static final int INK = Color.rgb(0x0B, 0x0B, 0x0B);
     private static final String THEME_PREFS = "nw_mobile_theme";
     private static final String THEME_DARK = "dark";
+    private static final String THEME_FOLLOWS_SYSTEM = "followsSystem";
     private static final int REQUEST_PICK_BACKUP = 4011;
 
     private WebView webView;
+    private View bootCover;
     private ExportBridge exportBridge;
     private boolean backupPickInFlight = false;
+    private int appliedApplicationNightMode = Integer.MIN_VALUE;
+    private final Runnable hideBootCover = new Runnable() {
+        @Override
+        public void run() {
+            View cover = bootCover;
+            if (cover == null) return;
+            bootCover = null;
+            ViewGroup parent = (ViewGroup) cover.getParent();
+            if (parent != null) parent.removeView(cover);
+        }
+    };
 
     @SuppressLint({"SetJavaScriptEnabled", "SetJavaScriptCanAccessClipboard"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // R334: pick the launch window and splash colours before the first frame.
+        SharedPreferences themePrefs = getSharedPreferences(THEME_PREFS, MODE_PRIVATE);
+        boolean followsSystem = themePrefs.contains(THEME_FOLLOWS_SYSTEM)
+            ? themePrefs.getBoolean(THEME_FOLLOWS_SYSTEM, true)
+            : !themePrefs.contains(THEME_DARK);
+        boolean launchDark = followsSystem ? isSystemNightMode() : themePrefs.getBoolean(THEME_DARK, false);
+        int launchTheme = getResources().getIdentifier(
+            launchDark ? "AppThemeDark" : "AppThemeLight", "style", getPackageName());
+        if (launchTheme != 0) setTheme(launchTheme);
+        else setTheme(launchDark ? android.R.style.Theme_Material_NoActionBar
+            : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
+        applyApplicationNightMode(followsSystem, launchDark);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(PAPER);
+        webView.setBackgroundColor(launchDark ? INK : PAPER);
         WebSettings settings = webView.getSettings();
 
         // 页面本体是随包携带的可信本地 HTML；脚本和同步逻辑全部来自它。
@@ -103,14 +134,33 @@ public class MainActivity extends Activity {
             }
         });
 
-        setContentView(webView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        applySystemBars(getSharedPreferences(THEME_PREFS, MODE_PRIVATE).getBoolean(THEME_DARK, false));
+        // R336: draw the same loading page natively on the first app frame. It stays above
+        // WebView only until the page reports two painted frames, so parsing the large offline
+        // snapshot never shows an empty paper first.
+        FrameLayout launchRoot = new FrameLayout(this);
+        launchRoot.setBackgroundColor(launchDark ? INK : PAPER);
+        launchRoot.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bootCover = new BootCoverView(this, launchDark);
+        launchRoot.addView(bootCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(launchRoot, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applySystemBars(launchDark);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // The system splash already shows this same loading artwork; hand straight over
+            // to the native page instead of animating the artwork towards the launcher icon.
+            getSplashScreen().setOnExitAnimationListener(new SplashScreen.OnExitAnimationListener() {
+                @Override
+                public void onSplashScreenExit(SplashScreenView splashScreenView) {
+                    splashScreenView.remove();
+                }
+            });
+        }
 
         if (savedInstanceState != null) {
             if (webView.restoreState(savedInstanceState) == null) webView.loadUrl(START_URL);
         } else {
             webView.loadUrl(START_URL);
         }
+        webView.postDelayed(hideBootCover, 3500);
     }
 
     @Override
@@ -186,6 +236,31 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private boolean isSystemNightMode() {
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * R334: Android 12+ remembers an app-specific night mode and uses it for the
+     * system starting window too. AUTO keeps following the phone when the reader
+     * has not made an explicit choice inside the app.
+     */
+    private void applyApplicationNightMode(boolean followsSystem, boolean dark) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        int mode = followsSystem ? UiModeManager.MODE_NIGHT_AUTO
+            : (dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO);
+        if (mode == appliedApplicationNightMode) return;
+        try {
+            UiModeManager manager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+            if (manager == null) return;
+            manager.setApplicationNightMode(mode);
+            appliedApplicationNightMode = mode;
+        } catch (Throwable ignored) {
+            // Older/vendor ROMs still get the matching windowBackground and WebView colours.
+        }
+    }
+
     /**
      * R304：网页主题切换时，同步真实系统栏颜色与深浅图标。
      * WebView 内网页的亮色是纯白 #FFFFFF、夜色是 #0B0B0B；Android 8.0 以下
@@ -227,6 +302,27 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() { applySystemBars(dark); }
             });
+        }
+
+        @JavascriptInterface
+        public void setApplicationTheme(final String theme, final boolean followsSystem) {
+            final boolean dark = "dark".equalsIgnoreCase(theme);
+            getSharedPreferences(THEME_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(THEME_DARK, dark)
+                .putBoolean(THEME_FOLLOWS_SYSTEM, followsSystem)
+                .apply();
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    applyApplicationNightMode(followsSystem, dark);
+                    applySystemBars(dark);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void bootReady() {
+            runOnUiThread(hideBootCover);
         }
 
         @JavascriptInterface

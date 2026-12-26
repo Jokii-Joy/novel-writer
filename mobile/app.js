@@ -360,11 +360,11 @@
   function setTheme(theme) {
     var next = theme === 'dark' ? 'dark' : 'light';
     try { window.localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: still switch for this page */ }
-    applyTheme(next);
+    applyTheme(next, false);
     return next;
   }
 
-  function applyTheme(theme) {
+  function applyTheme(theme, followsSystem) {
     var dark = theme === 'dark';
     var root = document.documentElement;
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
@@ -372,6 +372,7 @@
     if (meta) meta.setAttribute('content', dark ? '#0b0b0b' : '#ffffff');
     try {
       if (window.NWAndroid && typeof window.NWAndroid.setStatusBarTheme === 'function') window.NWAndroid.setStatusBarTheme(dark ? 'dark' : 'light');
+      if (window.NWAndroid && typeof window.NWAndroid.setApplicationTheme === 'function') window.NWAndroid.setApplicationTheme(dark ? 'dark' : 'light', followsSystem !== false);
     } catch (e) { /* browser / older shell: meta theme-color already follows the theme */ }
     var btns = document.querySelectorAll('[data-action="toggle-theme"]');
     var label = dark ? '切换到白天模式' : '切换到夜间模式';
@@ -504,8 +505,13 @@
   var caretUpdateFrame = 0;
   var caretResetPending = false;
   // 长章节里每敲一个字都不必把光标前的全文重新排版：按逻辑段落缓存行高，
-  // 只测量光标所在段落的前缀；排版条件（宽度/字体/字号/间距等）变化时整体失效。
+  // 当前段落用完整文字配合 Range 测插入点（保留相邻标点的字距整形）；
+  // 排版条件（宽度/字体/字号/间距等）变化时整体失效。
   var caretLayoutCache = { sig: '', items: [], firstTop: null };
+  // R329：软折行恰好落在两行交界时，同一个 selectionStart 同时贴着上一行尾和下一行首。
+  // 记住最近一次点按的纵向位置和左移到行首的意图，量出另一侧的落点后再决定画在哪一行。
+  var caretTapY = null;
+  var caretKeyAffinity = '';
 
   function hideEditorCaret() {
     var caret = document.getElementById('editorCaret');
@@ -542,7 +548,7 @@
     m.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;' +
       'z-index:-1;margin:0;border:0;box-sizing:border-box;height:auto;overflow:visible;white-space:pre-wrap;';
     var copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing',
-      'wordSpacing', 'lineHeight', 'textTransform', 'textAlign', 'textIndent', 'direction',
+      'wordSpacing', 'lineHeight', 'textTransform', 'textAlign', 'textIndent', 'direction', 'textWrapStyle',
       'overflowWrap', 'wordBreak', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'];
     for (var i = 0; i < copied.length; i += 1) {
       try { m.style[copied[i]] = cs[copied[i]]; } catch (e4) { /* old WebView */ }
@@ -557,7 +563,10 @@
     var sigParts = [area.clientWidth];
     for (var s = 0; s < copied.length; s += 1) sigParts.push(cs[copied[s]]);
     var sig = sigParts.join('|');
-    if (caretLayoutCache.sig !== sig) caretLayoutCache = { sig: sig, items: [], firstTop: null };
+    if (caretLayoutCache.sig !== sig) {
+      if (caretLayoutCache.sig) { caretTapY = null; caretKeyAffinity = ''; }
+      caretLayoutCache = { sig: sig, items: [], firstTop: null };
+    }
     var items = caretLayoutCache.items;
     var marker = document.createElement('span');
     marker.textContent = '\u200b';
@@ -592,14 +601,58 @@
     }
     var nextNl = value.indexOf('\n', paraStart);
     var paraEnd = nextNl === -1 ? value.length : nextNl;
-    // 只镜像光标所在段落的已输入前缀。
-    m.textContent = value.slice(paraStart, Math.min(start, paraEnd));
-    m.appendChild(marker);
-    var markerRect = marker.getBoundingClientRect();
+    // R330：相邻全角标点会被浏览器挤压字距，只排前缀量出的位置会偏移甚至误换行。
+    // 当前段排完整文字，再用零宽 Range 取插入点的真实边界；前段高度仍逐段缓存。
+    var currentPara = value.slice(paraStart, paraEnd);
+    var paraOffset = start - paraStart;
+    m.textContent = currentPara;
     var mirrorRect = m.getBoundingClientRect();
-    var x = (areaRect.left - sheetRect.left) + (markerRect.left - mirrorRect.left) - area.scrollLeft;
-    var y = (areaRect.top - sheetRect.top) + topBase + (markerRect.top - mirrorRect.top) - area.scrollTop +
-      ((markerRect.height || fontPx) - caretHeight) / 2;
+    var glyphRect = null;
+    var nextRect = null;
+    if (currentPara.length) {
+      var textNode = m.firstChild;
+      var caretRange = document.createRange();
+      caretRange.setStart(textNode, paraOffset);
+      caretRange.setEnd(textNode, paraOffset);
+      glyphRect = caretRange.getBoundingClientRect();
+      // R329：软折行交界处，Range 的默认落点贴着上一行尾；再量下一个字，
+      // 若它被折到下一行，就有两侧落点。点按/左移决定取下一行首，其余取上一行尾。
+      if (paraOffset < currentPara.length && caretKeyAffinity !== 'upstream' &&
+          (caretKeyAffinity === 'downstream' || caretTapY != null)) {
+        var nextLen = 1;
+        if (paraOffset + 1 < currentPara.length) {
+          var firstCode = currentPara.charCodeAt(paraOffset);
+          var secondCode = currentPara.charCodeAt(paraOffset + 1);
+          if (firstCode >= 0xD800 && firstCode <= 0xDBFF && secondCode >= 0xDC00 && secondCode <= 0xDFFF) nextLen = 2;
+        }
+        var nextRange = document.createRange();
+        nextRange.setStart(textNode, paraOffset);
+        nextRange.setEnd(textNode, paraOffset + nextLen);
+        try {
+          var nextRects = nextRange.getClientRects();
+          nextRect = nextRects && nextRects.length ? nextRects[0] : nextRange.getBoundingClientRect();
+        } catch (e5) { nextRect = null; }
+      }
+    } else {
+      // 空段落没有可测量的文字节点，用零宽标记取段首的稳定高度。
+      m.appendChild(marker);
+      glyphRect = marker.getBoundingClientRect();
+    }
+    if (nextRect && glyphRect && nextRect.top - glyphRect.top > linePx * 0.5) {
+      var preferDownstream = caretKeyAffinity === 'downstream';
+      if (!preferDownstream && caretTapY != null) {
+        var upAdjust = ((glyphRect.height || fontPx) - caretHeight) / 2;
+        var downAdjust = ((nextRect.height || fontPx) - caretHeight) / 2;
+        var upY = topBase + (glyphRect.top - mirrorRect.top) + upAdjust;
+        var downY = topBase + (nextRect.top - mirrorRect.top) + downAdjust;
+        var boundaryY = (upY + downY) / 2 + caretHeight / 2;
+        preferDownstream = caretTapY >= boundaryY;
+      }
+      if (preferDownstream) glyphRect = nextRect;
+    }
+    var x = (areaRect.left - sheetRect.left) + (glyphRect.left - mirrorRect.left) - area.scrollLeft;
+    var y = (areaRect.top - sheetRect.top) + topBase + (glyphRect.top - mirrorRect.top) - area.scrollTop +
+      ((glyphRect.height || fontPx) - caretHeight) / 2;
     m.textContent = '';
     if (x < -4 || x > sheetRect.width + 4 || y + caretHeight < 0 || y > sheetRect.height) {
       hideEditorCaret();
@@ -1332,13 +1385,13 @@
 
   function bookStats(book) {
     var words = 0;
-    for (var i = 0; i < book.chapters.length; i += 1) words += countWords(book.chapters[i].content);
+    for (var i = 0; i < book.chapters.length; i += 1) words += countWords(organizeChapterText(book, book.chapters[i]));
     return { chapters: book.chapters.length, words: words };
   }
 
   function latestChapter(book) {
     for (var i = book.chapters.length - 1; i >= 0; i -= 1) {
-      if (String(book.chapters[i].content || '').trim()) return book.chapters[i];
+      if (String(organizeChapterText(book, book.chapters[i]) || '').trim()) return book.chapters[i];
     }
     return book.chapters.length ? book.chapters[book.chapters.length - 1] : null;
   }
@@ -1431,9 +1484,11 @@
     var parts = [snapshot.title];
     if (snapshot.author) parts.push('作者：' + snapshot.author);
     parts.push('');
+    // R328：只有一章就是一篇连续的正文，不再把章节名当作小标题写进去。
+    var single = snapshot.chapters.length === 1;
     for (var i = 0; i < snapshot.chapters.length; i += 1) {
       var ch = snapshot.chapters[i];
-      if (String(ch.title || '').trim()) {
+      if (!single && String(ch.title || '').trim()) {
         parts.push(String(ch.title));
         parts.push('');
       }
@@ -1583,6 +1638,8 @@
     var body = docxTitleParagraph(snapshot.title);
     if (snapshot.author) body += docxSubtitleParagraph(snapshot.author);
     var exported = 0;
+    // R328：单章导出只留书名和正文，不再把章节名排成一级标题。
+    var single = snapshot.chapters.length === 1;
     for (var i = 0; i < snapshot.chapters.length; i += 1) {
       var ch = snapshot.chapters[i];
       var content = String(ch.content == null ? '' : ch.content);
@@ -1590,7 +1647,7 @@
       if (!content.trim()) continue;
       if (exported > 0) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
       var title = String(ch.title == null ? '' : ch.title);
-      if (title.trim()) body += docxHeadingParagraph(title);
+      if (!single && title.trim()) body += docxHeadingParagraph(title);
       var lines = content.replace(/\r\n|\r/g, '\n').split('\n');
       for (var j = 0; j < lines.length; j += 1) body += docxBodyParagraph(lines[j]);
       exported += 1;
@@ -3426,7 +3483,7 @@
         var book = books[b];
         var stats = bookStats(book);
         var last = latestChapter(book);
-        var excerpt = last ? excerptOf(last.content) : '翻开这本书，写下第一章。';
+        var excerpt = last ? excerptOf(organizeChapterText(book, last)) : '翻开这本书，写下第一章。';
         html += '' +
           '<article class="book-row" data-action="open-book" data-book="' + esc(book.id) + '" role="button" tabindex="0">' +
             '<div class="book-main">' +
@@ -3475,11 +3532,13 @@
       for (var i = 0; i < book.chapters.length; i += 1) {
         var ch = book.chapters[i];
         var isConflict = String(ch.title || '').indexOf('手机冲突副本') >= 0;
+        // R328：目录、书架和字数都取当前可见正文（未同步草稿优先），不能只看上次同步的旧稿。
+        var currentText = organizeChapterText(book, ch);
         html += '' +
           '<div class="chapter-row' + (isConflict ? ' conflict' : '') + '" data-action="open-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(ch.id) + '" role="button" tabindex="0">' +
             '<div class="chapter-main">' +
               '<div class="chapter-title">' + (isConflict ? '<span class="conflict-chip">冲突副本</span>' : '') + esc(ch.title || '未命名章节') + '</div>' +
-              '<div class="chapter-sub">' + countWords(ch.content) + ' 字 · ' + esc(excerptOf(ch.content)) + '</div>' +
+              '<div class="chapter-sub">' + countWords(currentText) + ' 字 · ' + esc(excerptOf(currentText)) + '</div>' +
             '</div>' +
             '<span class="chapter-chevron">' + ICON.chevron + '</span>' +
           '</div>';
@@ -4644,12 +4703,19 @@
     }));
   }
 
-  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot, fontAssets) {
+  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot, fontAssets, bootThemeJs) {
     var root = document.documentElement.cloneNode(true);
     root.querySelectorAll('script, link[rel="stylesheet"], link[rel="manifest"], link[rel="icon"]').forEach(function (n) { n.remove(); });
     root.querySelectorAll('[data-nw-offline]').forEach(function (n) { n.remove(); });
     root.removeAttribute('class');
     var head = root.querySelector('head');
+    // R334: the exported page must paint the same theme as the app it carries,
+    // even before the loader has restored the large inline stylesheet and script.
+    var themeBoot = document.createElement('script');
+    themeBoot.id = 'nwOfflineTheme';
+    themeBoot.setAttribute('data-nw-offline', '1');
+    themeBoot.textContent = bootThemeJs || '';
+    head.appendChild(themeBoot);
     var style = document.createElement('style');
     style.id = 'nwOfflineStyle';
     style.setAttribute('data-nw-offline', '1');
@@ -4713,6 +4779,7 @@
       offlineAssetText('/m/app.js'),
       offlineAssetText('/m/style.css'),
       offlineAssetText('/m/offline-loader.js'),
+      offlineAssetText('/m/boot-theme.js'),
       offlineFontAssets()
     ]).then(function (parts) {
       persistNow();
@@ -4734,7 +4801,7 @@
         apiBase: apiBase,
         hostName: state.session.hostName || '',
         state: snapshotState
-      }, parts[3]);
+      }, parts[4], parts[3]);
       var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -5261,7 +5328,10 @@
     }
   });
   document.addEventListener('input', function (ev) {
-    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
+    if (ev.target && ev.target.id === 'editorArea') {
+      caretTapY = null; caretKeyAffinity = '';
+      queueEditorCaret(true);
+    }
   });
   // R287：原生键入、退格、粘贴、剪切以及输入法落字前的快照。
   document.addEventListener('beforeinput', function (ev) {
@@ -5275,6 +5345,7 @@
   document.addEventListener('compositionstart', function (ev) {
     if (!ev.target || ev.target.id !== 'editorArea') return;
     composingEditor = true;
+    caretTapY = null; caretKeyAffinity = '';
     document.documentElement.classList.add('is-composing');
     hideEditorCaret();
     captureUndoSnapshot(ev.target, state.chapterId, false);
@@ -5286,6 +5357,15 @@
     document.documentElement.classList.remove('is-composing');
     queueEditorCaret(true);
   });
+  // R329：软折行交界处，点按在哪一行就把光标放在哪一行；左移或 Home 到行首时优先下一行。
+  document.addEventListener('pointerdown', function (ev) {
+    var t = ev.target;
+    if (!t || t.id !== 'editorArea' || ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    var rect = t.getBoundingClientRect();
+    caretTapY = ev.clientY - rect.top + t.scrollTop;
+    caretKeyAffinity = '';
+  }, { passive: true });
   document.addEventListener('keyup', function (ev) {
     if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
   });
@@ -5302,6 +5382,12 @@
   }, true);
 
   document.addEventListener('keydown', function (ev) {
+    if (ev.target && ev.target.id === 'editorArea') {
+      // 左移或跳到行首时，若恰好落在两行交界，应停在下一行行首；其他按键以原生选区为准。
+      caretTapY = null;
+      if (!ev.isComposing && !ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'Home')) caretKeyAffinity = 'downstream';
+      else caretKeyAffinity = '';
+    }
     if (ev.key === 'Escape') {
       if (state.modal) { closeModal(); }
       else if (state.sheetOpen) { state.sheetOpen = false; renderOverlays(); }
@@ -5325,7 +5411,10 @@
   });
   document.addEventListener('focusout', function (ev) {
     if (ev.target && ev.target.id === 'bookTitleInput') finishBookTitleEdit(ev.target);
-    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(false);
+    if (ev.target && ev.target.id === 'editorArea') {
+      caretTapY = null; caretKeyAffinity = '';
+      queueEditorCaret(false);
+    }
   });
 
   window.addEventListener('online', function () { if (state.session) syncNow('online'); });
@@ -5462,15 +5551,24 @@
       if (syncRetryNotBefore && Date.now() < syncRetryNotBefore) return;
       syncNow('tick');
     }, 7000);
+    // R336：安卓壳第一帧先画同一张加载页；等这里真正画出书稿/书架后再撤掉原生遮罩。
+    if (window.NWAndroid && typeof window.NWAndroid.bootReady === 'function') {
+      var reportBootReady = function () {
+        try { window.NWAndroid.bootReady(); } catch (e) { /* 旧壳或测试环境 */ }
+      };
+      if (window.requestAnimationFrame) {
+        window.requestAnimationFrame(function () { window.requestAnimationFrame(reportBootReady); });
+      } else setTimeout(reportBootReady, 50);
+    }
     if (!saved && !token && !window.NWAndroid) restoreWebAutoBackupAtBoot();
   }
 
   function initTheme() {
-    applyTheme(currentTheme());
+    applyTheme(currentTheme(), !storedTheme());
     try {
       if (window.matchMedia) {
         var mq = window.matchMedia('(prefers-color-scheme: dark)');
-        var onChange = function () { if (!storedTheme()) applyTheme(systemTheme()); };
+        var onChange = function () { if (!storedTheme()) applyTheme(systemTheme(), true); };
         if (mq.addEventListener) mq.addEventListener('change', onChange);
         else if (mq.addListener) mq.addListener(onChange);
       }

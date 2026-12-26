@@ -1,11 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 启动先按白底绘制；onCreate 读取已保存主题后由 applySystemBars 同步系统栏。 -->
+    <!-- R334: AppTheme follows the system (including the cold-start window).
+         AppThemeLight/AppThemeDark let the shell honour an explicit in-app choice before the first frame. -->
+    <!-- R336: Android 12+ system splash already shows the paper/ink loading page.
+         MainActivity hands over to an identical native first frame instead of blank paper. -->
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowSplashScreenBackground">@color/paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nw_splash_loading_light</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/clay</item>
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:navigationBarColor">@color/ink</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="AppThemeLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowSplashScreenBackground">@color/paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nw_splash_loading_light</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/clay</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="AppThemeDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night_paper</item>
+        <item name="android:windowSplashScreenBackground">@color/night_paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nw_splash_loading_dark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/night_ink</item>
+        <item name="android:statusBarColor">@color/night_paper</item>
+        <item name="android:navigationBarColor">@color/night_paper</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

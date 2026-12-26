@@ -475,6 +475,7 @@ a { color: var(--ink); text-underline-offset: 3px; }
   flex: 1 1 0; min-height: 0; display: block; width: 100%;
   border: none; outline: none; resize: none; background: transparent;
   font-family: var(--editor-font-family, var(--sans)); font-size: var(--editor-font-size, 19px); line-height: 2; letter-spacing: 0.01em;
+  text-wrap: pretty;
   font-weight: 400; color: var(--editor-ink); caret-color: var(--ink);
   padding: 26px 0 40px; scroll-padding-bottom: 40px;
   -webkit-appearance: none; appearance: none; tab-size: 2;

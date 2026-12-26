@@ -3,5 +3,7 @@
     <color name="paper">#FFFFFF</color>
     <color name="ink">#0B0B0B</color>
     <color name="clay">#000000</color>
+    <color name="night_paper">#0B0B0B</color>
+    <color name="night_ink">#F3F3EF</color>
     <color name="ic_launcher_background">#FFFFFF</color>
 </resources>
