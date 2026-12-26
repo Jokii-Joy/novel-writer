@@ -97,17 +97,59 @@
     return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
   };
 
+  /** 中文大写数字（章节序号）；10–19 用「拾」起头，如 11 → 拾壹。 */
+  NW.cnUpperNumber = function cnUpperNumber(value) {
+    const digits = '零壹贰叁肆伍陆柒捌玖';
+    const units = ['', '拾', '佰', '仟'];
+    const groups = ['', '万', '亿', '万亿'];
+    const powers = [1000, 100, 10, 1];
+    const n = Math.floor(Number(value) || 0);
+    if (!isFinite(n) || n <= 0) return '';
+    if (n > 9999999999999999) return String(n);
+    const sections = [];
+    for (let rest = n; rest > 0; rest = Math.floor(rest / 10000)) sections.push(rest % 10000);
+    if (sections.length > groups.length) return String(n);
+    let out = '';
+    let pendingZero = false;
+    for (let g = sections.length - 1; g >= 0; g -= 1) {
+      const section = sections[g];
+      if (!section) {
+        if (out) pendingZero = true;
+        continue;
+      }
+      if (out && (pendingZero || section < 1000)) out += '零';
+      let part = '';
+      let pendingSectionZero = false;
+      for (let i = 0; i < 4; i += 1) {
+        const digit = Math.floor(section / powers[i]) % 10;
+        if (!digit) {
+          if (part) pendingSectionZero = true;
+        } else {
+          if (pendingSectionZero) {
+            part += '零';
+            pendingSectionZero = false;
+          }
+          part += digits.charAt(digit) + units[3 - i];
+        }
+      }
+      out += part + groups[g];
+      pendingZero = false;
+    }
+    if (out.indexOf('壹拾') === 0) out = out.slice(1);
+    return out;
+  };
+
   /**
    * 章节的统一叫法。很多章节标题本身已经写了「第一章 河灯」，再拼一次
-   * 「第1章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
+   * 「第壹章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
    */
   NW.chapterLabel = function chapterLabel(row, index) {
     const title = String((row && row.title != null ? row.title : row) || '').trim();
     const no = Number(index) || 0;
-    if (!title) return no > 0 ? '第' + no + '章' : '未命名章节';
-    if (/^第[0-9０-９一二三四五六七八九十百千零〇两]+[章回节卷]/.test(title)) return title;
+    if (!title) return no > 0 ? '第' + NW.cnUpperNumber(no) + '章' : '未命名章节';
+    if (/^第[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+[章回节卷]/.test(title)) return title;
     if (/^(序章|楔子|引子|序幕|尾声|终章|后记|番外)/.test(title)) return title;
-    return no > 0 ? '第' + no + '章 · ' + title : title;
+    return no > 0 ? '第' + NW.cnUpperNumber(no) + '章 · ' + title : title;
   };
 
   /** 面向用户的错误文案：英文底层报错要翻成人话，不能直接糊到界面上。 */

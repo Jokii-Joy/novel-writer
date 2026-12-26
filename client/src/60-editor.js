@@ -137,7 +137,7 @@ const SEL_EMIT_MS = 120;
     '无题': true,
     '内容': true,
   };
-  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9零一二三四五六七八九十百]+\s*[章节回卷幕]$/;
+  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷幕]$/;
 
   function isPlaceholderTitle(title) {
     const text = String(title == null ? '' : title).trim();

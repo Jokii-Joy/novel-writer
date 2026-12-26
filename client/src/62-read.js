@@ -49,7 +49,7 @@
   // 与 60-editor.js 的占位判定保持一致：占位标题不进书页，否则每章顶上都会
   // 出现一行「新章节」。
   const PLACEHOLDER_TITLES = { 新章节: 1, 未命名: 1, 未命名章节: 1, 正文: 1, 无题: 1, 内容: 1 };
-  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9零一二三四五六七八九十百]+\s*[章节回卷幕]$/;
+  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷幕]$/;
 
   function isPlaceholderTitle(title) {
     const raw = String(title == null ? '' : title).trim();
@@ -4451,7 +4451,7 @@
               h(
                 'div',
                 { className: 'nw-read-kicker', key: 'kicker' },
-                /第\s*[0-9零一二三四五六七八九十百千]+\s*[章节回卷篇]/.test(String(row.title))
+                /第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷篇]/.test(String(row.title))
                   ? '· · ·'
                   : '第 ' + (index + 1) + ' 章',
               ),

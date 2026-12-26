@@ -3775,6 +3775,45 @@
     syncNow('create-book');
   }
 
+  function cnUpperNumber(value) {
+    var digits = '零壹贰叁肆伍陆柒捌玖';
+    var units = ['', '拾', '佰', '仟'];
+    var groups = ['', '万', '亿', '万亿'];
+    var powers = [1000, 100, 10, 1];
+    var n = Math.floor(Number(value) || 0);
+    if (!isFinite(n) || n <= 0) return '';
+    if (n > 9999999999999999) return String(n);
+    var sections = [];
+    var rest = n;
+    while (rest > 0) { sections.push(rest % 10000); rest = Math.floor(rest / 10000); }
+    if (sections.length > groups.length) return String(n);
+    var out = '';
+    var pendingZero = false;
+    for (var g = sections.length - 1; g >= 0; g -= 1) {
+      var section = sections[g];
+      if (!section) {
+        if (out) pendingZero = true;
+        continue;
+      }
+      if (out && (pendingZero || section < 1000)) out += '零';
+      var part = '';
+      var pendingSectionZero = false;
+      for (var i = 0; i < 4; i += 1) {
+        var digit = Math.floor(section / powers[i]) % 10;
+        if (!digit) {
+          if (part) pendingSectionZero = true;
+        } else {
+          if (pendingSectionZero) { part += '零'; pendingSectionZero = false; }
+          part += digits.charAt(digit) + units[3 - i];
+        }
+      }
+      out += part + groups[g];
+      pendingZero = false;
+    }
+    if (out.indexOf('壹拾') === 0) out = out.slice(1);
+    return out;
+  }
+
   function createChapter() {
     var book = findBook(state.bookId);
     if (!book) return;
@@ -3782,7 +3821,7 @@
     var chapterId = 'mchap_' + randomHex(10);
     var order = 0;
     for (var i = 0; i < book.chapters.length; i += 1) order = Math.max(order, Number(book.chapters[i].order) || 0);
-    var chapter = { id: chapterId, title: '第' + (book.chapters.length + 1) + '章', content: '', order: order + 1 };
+    var chapter = { id: chapterId, title: '第' + cnUpperNumber(book.chapters.length + 1) + '章', content: '', order: order + 1 };
     book.chapters.push(chapter);
     book.updatedAt = now;
     state.pendingOps.push({ opId: newOpId(), type: 'createChapter', bookId: book.id, bookTitle: book.title, chapterId: chapterId, title: chapter.title, content: '' });

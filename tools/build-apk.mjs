@@ -127,8 +127,8 @@ const linkArgs = [
   '-A', rel(assetsDir),
   '--min-sdk-version', '24',
   '--target-sdk-version', '34',
-  '--version-code', '31',
-  '--version-name', '2.7.7',
+  '--version-code', '32',
+  '--version-name', '2.7.8',
   '--auto-add-overlay', '-R', rel(compiled),
 ];
 run(aapt2, linkArgs, { cwd: root });

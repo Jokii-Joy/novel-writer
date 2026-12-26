@@ -510,17 +510,59 @@ window.__ModuleLoader__.load({
     return (value / 10000).toFixed(1).replace(/\.0$/, '') + '万';
   };
 
+  /** 中文大写数字（章节序号）；10–19 用「拾」起头，如 11 → 拾壹。 */
+  NW.cnUpperNumber = function cnUpperNumber(value) {
+    const digits = '零壹贰叁肆伍陆柒捌玖';
+    const units = ['', '拾', '佰', '仟'];
+    const groups = ['', '万', '亿', '万亿'];
+    const powers = [1000, 100, 10, 1];
+    const n = Math.floor(Number(value) || 0);
+    if (!isFinite(n) || n <= 0) return '';
+    if (n > 9999999999999999) return String(n);
+    const sections = [];
+    for (let rest = n; rest > 0; rest = Math.floor(rest / 10000)) sections.push(rest % 10000);
+    if (sections.length > groups.length) return String(n);
+    let out = '';
+    let pendingZero = false;
+    for (let g = sections.length - 1; g >= 0; g -= 1) {
+      const section = sections[g];
+      if (!section) {
+        if (out) pendingZero = true;
+        continue;
+      }
+      if (out && (pendingZero || section < 1000)) out += '零';
+      let part = '';
+      let pendingSectionZero = false;
+      for (let i = 0; i < 4; i += 1) {
+        const digit = Math.floor(section / powers[i]) % 10;
+        if (!digit) {
+          if (part) pendingSectionZero = true;
+        } else {
+          if (pendingSectionZero) {
+            part += '零';
+            pendingSectionZero = false;
+          }
+          part += digits.charAt(digit) + units[3 - i];
+        }
+      }
+      out += part + groups[g];
+      pendingZero = false;
+    }
+    if (out.indexOf('壹拾') === 0) out = out.slice(1);
+    return out;
+  };
+
   /**
    * 章节的统一叫法。很多章节标题本身已经写了「第一章 河灯」，再拼一次
-   * 「第1章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
+   * 「第壹章 · 第一章 河灯」就成了叠字；这里只在标题没有序号时才补。
    */
   NW.chapterLabel = function chapterLabel(row, index) {
     const title = String((row && row.title != null ? row.title : row) || '').trim();
     const no = Number(index) || 0;
-    if (!title) return no > 0 ? '第' + no + '章' : '未命名章节';
-    if (/^第[0-9０-９一二三四五六七八九十百千零〇两]+[章回节卷]/.test(title)) return title;
+    if (!title) return no > 0 ? '第' + NW.cnUpperNumber(no) + '章' : '未命名章节';
+    if (/^第[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+[章回节卷]/.test(title)) return title;
     if (/^(序章|楔子|引子|序幕|尾声|终章|后记|番外)/.test(title)) return title;
-    return no > 0 ? '第' + no + '章 · ' + title : title;
+    return no > 0 ? '第' + NW.cnUpperNumber(no) + '章 · ' + title : title;
   };
 
   /** 面向用户的错误文案：英文底层报错要翻成人话，不能直接糊到界面上。 */
@@ -4969,7 +5011,7 @@ window.__ModuleLoader__.load({
 
   /** Chapter heading detector — identical to CONTRACT.md §3 so import and typeset agree. */
   const CHAPTER_RE =
-    /^\s*(?:第[零一二三四五六七八九十百千万两0-9]+[章节回卷篇部集]|Chapter\s+\d+|序章|楔子|尾声|后记|番外|(?:[0-9]{1,4})[、.．]\s*\S)/;
+    /^\s*(?:第[零〇一二三四五六七八九十百千万亿兆两0-9０-９壹贰叁肆伍陆柒捌玖拾佰仟萬億]+[章节回卷篇部集]|Chapter\s+\d+|序章|楔子|尾声|后记|番外|(?:[0-9]{1,4})[、.．]\s*\S)/;
 
   // R227: `1.5倍…`、`3.14 是圆周率。`、`5. 他推门进来。` 都是正文，不是章标题。
   // 旧规则只要「数字 + 分隔符 + 非空」就当标题，一键排版会把第一句改成「第五章」，
@@ -5217,7 +5259,7 @@ window.__ModuleLoader__.load({
   }
 
   const HEADING_BODY_RE =
-    /^\s*(?:第\s*([0-9零一二三四五六七八九十百千万两]+)\s*([章节回卷篇部集])\s*(.*)|(Chapter\s+([0-9]+))\s*(.*)|(序章|楔子|尾声|后记|番外)\s*(.*)|([0-9]{1,4})\s*[、.．]\s*(.*))$/;
+    /^\s*(?:第\s*([0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+)\s*([章节回卷篇部集])\s*(.*)|(Chapter\s+([0-9]+))\s*(.*)|(序章|楔子|尾声|后记|番外)\s*(.*)|([0-9]{1,4})\s*[、.．]\s*(.*))$/;
 
   /** Rewrites a heading line as `第X章 标题` (Chinese numeral, one ASCII space). */
   function normalizeHeading(line, base, edits) {
@@ -15345,7 +15387,7 @@ const SEL_EMIT_MS = 120;
     '无题': true,
     '内容': true,
   };
-  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9零一二三四五六七八九十百]+\s*[章节回卷幕]$/;
+  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷幕]$/;
 
   function isPlaceholderTitle(title) {
     const text = String(title == null ? '' : title).trim();
@@ -21784,7 +21826,7 @@ const SEL_EMIT_MS = 120;
   // 与 60-editor.js 的占位判定保持一致：占位标题不进书页，否则每章顶上都会
   // 出现一行「新章节」。
   const PLACEHOLDER_TITLES = { 新章节: 1, 未命名: 1, 未命名章节: 1, 正文: 1, 无题: 1, 内容: 1 };
-  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9零一二三四五六七八九十百]+\s*[章节回卷幕]$/;
+  const PLACEHOLDER_RE = /^(?:新章节|未命名章节?)\s*\d*$|^第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷幕]$/;
 
   function isPlaceholderTitle(title) {
     const raw = String(title == null ? '' : title).trim();
@@ -26186,7 +26228,7 @@ const SEL_EMIT_MS = 120;
               h(
                 'div',
                 { className: 'nw-read-kicker', key: 'kicker' },
-                /第\s*[0-9零一二三四五六七八九十百千]+\s*[章节回卷篇]/.test(String(row.title))
+                /第\s*[0-9０-９零〇一二三四五六七八九十百千万亿兆两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+\s*[章节回卷篇]/.test(String(row.title))
                   ? '· · ·'
                   : '第 ' + (index + 1) + ' 章',
               ),
@@ -33000,7 +33042,7 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           return;
         }
         try {
-          const created = await NW.db.createChapter(id, { title: '第1章' });
+          const created = await NW.db.createChapter(id, { title: '第壹章' });
           if (!aliveRef.current || !created) return;
           const list = await NW.db.listChapters();
           if (!aliveRef.current) return;
@@ -33764,8 +33806,8 @@ const LS_LAST_CHAPTER = 'nw.lastChapterByNovel';
           const bookRows = (Array.isArray(chapters) ? chapters : []).filter(
             (row) => row && String(row.novelId) === String(novelId),
           );
-          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号。
-          const title = '第' + (bookRows.length + 1) + '章';
+          // 新章追加到本书末尾，标题使用它此刻在全书里的章节序号（中文大写）。
+          const title = '第' + NW.cnUpperNumber(bookRows.length + 1) + '章';
           const created = await NW.db.createChapter(novelId, { parentId: parentId == null ? null : parentId, title: title });
           await refreshChapters();
           if (!aliveRef.current) return;
