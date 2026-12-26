@@ -11,8 +11,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.novelwriter.app"
-    android:versionCode="33"
-    android:versionName="2.7.9">
+    android:versionCode="34"
+    android:versionName="2.7.10">
 
     <uses-permission android:name="android.permission.INTERNET" />
 

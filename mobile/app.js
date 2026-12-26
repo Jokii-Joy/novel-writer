@@ -28,14 +28,19 @@
   var AUTO_BACKUP_DELAY = 1800;
   var AUTO_BACKUP_INTERVAL = 12000;
   var WEB_BACKUP_DB = 'nw-mobile-autobackup';
-  // R318：正文只调用设备已安装的字体，不再随网页、离线文件或 APK 内嵌字库。
-  // 字体列表保留系统字族名；设备没装的字体由后面的系统衬线/无衬线兜底。
+  // R327：仿宋、楷体、书宋随网页、离线文件与 APK 内嵌（GB2312 常用字 + ASCII
+  // + 标点）；黑体、宋体使用设备系统字族，内嵌字库缺字时也由后面的系统字体补齐。
+  var EDITOR_FONT_FILES = [
+    { family: 'NW FangSong', file: 'nw-fangsong.woff2' },
+    { family: 'NW Kai', file: 'nw-kai.woff2' },
+    { family: 'NW ShuSong', file: 'nw-shusong.woff2' }
+  ];
   var EDITOR_FONTS = [
     { id: 'hei', label: '黑体', stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "MiSans", "HarmonyOS Sans SC", "OPPO Sans", "vivo Sans", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif' },
     { id: 'song', label: '宋体', stack: '"Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "SimSun", serif' },
-    { id: 'fangsong', label: '仿宋', stack: '"FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "仿宋", "Noto Serif CJK SC", serif' },
-    { id: 'kai', label: '楷体', stack: '"Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "华文楷体", "楷体", "Noto Serif CJK SC", serif' },
-    { id: 'shusong', label: '书宋', stack: '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif' }
+    { id: 'fangsong', label: '仿宋', stack: '"NW FangSong", "FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "仿宋", "Noto Serif CJK SC", serif' },
+    { id: 'kai', label: '楷体', stack: '"NW Kai", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "华文楷体", "楷体", "Noto Serif CJK SC", serif' },
+    { id: 'shusong', label: '书宋', stack: '"NW ShuSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif' }
   ];
 
   // -------------------------------------------------------------------------
@@ -4624,7 +4629,22 @@
     });
   }
 
-  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot) {
+  function offlineAssetBuffer(path) {
+    return fetch(path, { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('asset ' + res.status);
+      return res.arrayBuffer();
+    });
+  }
+
+  function offlineFontAssets() {
+    return Promise.all(EDITOR_FONT_FILES.map(function (entry) {
+      return offlineAssetBuffer('/m/fonts/' + entry.file).then(function (buf) {
+        return { family: entry.family, data: bytesToBase64(new Uint8Array(buf)) };
+      });
+    }));
+  }
+
+  function buildOfflineHtml(appJs, appCss, loaderJs, snapshot, fontAssets) {
     var root = document.documentElement.cloneNode(true);
     root.querySelectorAll('script, link[rel="stylesheet"], link[rel="manifest"], link[rel="icon"]').forEach(function (n) { n.remove(); });
     root.querySelectorAll('[data-nw-offline]').forEach(function (n) { n.remove(); });
@@ -4661,6 +4681,7 @@
       hostName: snapshot.hostName || '',
       css: appCss,
       js: appJs,
+      fonts: Array.isArray(fontAssets) ? fontAssets : [],
       state: storedState
     };
     var seedEl = document.createElement('script');
@@ -4691,7 +4712,8 @@
     Promise.all([
       offlineAssetText('/m/app.js'),
       offlineAssetText('/m/style.css'),
-      offlineAssetText('/m/offline-loader.js')
+      offlineAssetText('/m/offline-loader.js'),
+      offlineFontAssets()
     ]).then(function (parts) {
       persistNow();
       var snapshotState = JSON.parse(JSON.stringify(state));
@@ -4712,7 +4734,7 @@
         apiBase: apiBase,
         hostName: state.session.hostName || '',
         state: snapshotState
-      });
+      }, parts[3]);
       var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -5468,6 +5490,7 @@
     syncNow: syncNow,
     downloadOfflineFile: downloadOfflineFile,
     buildOfflineHtml: buildOfflineHtml,
+    offlineFontAssets: offlineFontAssets,
     apiUrl: apiUrl,
     toggleTheme: toggleTheme,
     currentEditorFontSize: currentEditorFontSize,

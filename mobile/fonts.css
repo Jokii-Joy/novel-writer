@@ -1,0 +1,23 @@
+/* R327: 随手机端分发的三款 Fandol 开源中文字体。只保留常用字（GB2312 + 标点），
+   其余生僻字由各字体栈的最后一级系统字体补齐。 */
+@font-face {
+  font-family: "NW FangSong";
+  src: url("fonts/nw-fangsong.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "NW Kai";
+  src: url("fonts/nw-kai.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "NW ShuSong";
+  src: url("fonts/nw-shusong.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}

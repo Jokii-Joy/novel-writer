@@ -457,6 +457,26 @@
   var styleEl = document.getElementById('nwOfflineStyle');
   if (styleEl) styleEl.textContent = active.css;
 
+  // R327：随离线单文件带走仿宋、楷体、书宋三套内嵌字库，直接以 data URI
+  // 注入，不占 localStorage 配额，也不依赖手机是否安装过这些字体。
+  var seedFonts = Array.isArray(seed.fonts) ? seed.fonts : [];
+  var fontCss = '';
+  for (var fi = 0; fi < seedFonts.length; fi += 1) {
+    var font = seedFonts[fi] || {};
+    if (['NW FangSong', 'NW Kai', 'NW ShuSong'].indexOf(font.family) < 0) continue;
+    if (typeof font.data !== 'string' || font.data.length < 10000) continue;
+    fontCss += '@font-face{font-family:"' + font.family + '";src:url("data:font/woff2;base64,' + font.data + '") format("woff2");font-weight:400;font-style:normal;font-display:swap}';
+  }
+  if (fontCss) {
+    var fontEl = document.getElementById('nwOfflineFonts');
+    if (!fontEl) {
+      fontEl = document.createElement('style');
+      fontEl.id = 'nwOfflineFonts';
+      (document.head || document.documentElement).appendChild(fontEl);
+    }
+    fontEl.textContent = fontCss;
+  }
+
   var appScript = document.createElement('script');
   appScript.setAttribute('data-nw-offline-app', '1');
   appScript.textContent = active.js;
