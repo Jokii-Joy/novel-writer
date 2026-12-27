@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- R347: 「精」墨印与外围环行墨线；由启动动画等比缩入 66dp 安全区，墨线收尖于尾、圆收于锋。 -->
+    <!-- R348: 「精」字墨印与外围环行墨线固定为白底版本；无夜间替代资源，墨线收尖于尾、圆收于锋。 -->
     <path
         android:fillColor="#0B0B0B"
         android:pathData="M37.9,30.9 H70.1 A7,7 0 0 1 77.1,37.9 V70.1 A7,7 0 0 1 70.1,77.1 H37.9 A7,7 0 0 1 30.9,70.1 V37.9 A7,7 0 0 1 37.9,30.9 Z" />

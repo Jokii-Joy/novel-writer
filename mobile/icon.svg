@@ -1,14 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-label="精神空间">
-  <!-- R347: 墨印「精」与外围环行墨线，由启动动画等比缩放至图标安全区；跟随系统深浅配色。 -->
+  <!-- R348: 墨印「精」与外围环行墨线，由启动动画等比缩放至图标安全区；固定白底黑墨，不随系统深浅切换。 -->
   <style>
     .paper { fill: #ffffff; }
     .ink { fill: #0b0b0b; }
     .glyph { fill: #ffffff; }
-    @media (prefers-color-scheme: dark) {
-      .paper { fill: #0b0b0b; }
-      .ink { fill: #f3f3ef; }
-      .glyph { fill: #0b0b0b; }
-    }
   </style>
   <rect class="paper" width="80" height="80"/>
   <path class="ink" d="M22.11,14.33 H57.89 A7.78,7.78 0 0 1 65.67,22.11 V57.89 A7.78,7.78 0 0 1 57.89,65.67 H22.11 A7.78,7.78 0 0 1 14.33,57.89 V22.11 A7.78,7.78 0 0 1 22.11,14.33 Z"/>
