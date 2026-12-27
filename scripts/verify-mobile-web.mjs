@@ -685,6 +685,12 @@ ok(appJs.includes('function resetViewScroll() {') && appJs.includes("var list = 
   && appJs.split('window.scrollTo(0, 0)').length === 2,
   'R342 view navigation resets the active list to the top and same-view sync or organize rerenders preserve list scroll only for the same book; the editor path is untouched');
 
+ok(styleText.includes('.modal-overlay, .sheet-overlay {\n  top: var(--app-top, 0px); bottom: auto;\n  height: var(--app-h, 100dvh);')
+  && styleText.includes('transition: height 0.24s cubic-bezier(0.4, 0, 0.2, 1), top 0.24s cubic-bezier(0.4, 0, 0.2, 1);')
+  && styleText.includes('.sheet.menu-page, .organize-card { transition: max-height 0.24s cubic-bezier(0.4, 0, 0.2, 1); }')
+  && styleText.includes('@media (prefers-reduced-motion: reduce) {') && styleText.includes('transition-duration: 0.001ms !important'),
+  'R343 modal and sheet overlays follow the software-keyboard viewport height with a 240ms eased transition, tall input cards ease their max-height too, and reduced-motion users keep an immediate transition');
+
 // --- R318: system-only fonts, shared form typography, two-line chapter title, no explanatory copy
 ok(embeddedFontFaces.every(([family]) => appJs.includes(family)) && !appJs.includes('NW WenKai') && !appJs.includes('@font-face')
   && !styleText.includes('@font-face') && fontsCssFamilies.length === 3 && appJs.includes('"PingFang SC"') && appJs.includes('"Songti SC"') && appJs.includes('"FangSong"') && appJs.includes('"KaiTi"')

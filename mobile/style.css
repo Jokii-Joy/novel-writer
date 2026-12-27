@@ -636,6 +636,13 @@ html.is-typing .punct-bar {
   display: flex; align-items: center; justify-content: center; padding: 20px;
   animation: fadeIn 0.16s ease both;
 }
+/* R343：浮层贴合可视视口并缓动高度，输入法收放时居中的输入卡片随之上移、回落。 */
+.modal-overlay, .sheet-overlay {
+  top: var(--app-top, 0px); bottom: auto;
+  height: var(--app-h, 100dvh);
+  transition: height 0.24s cubic-bezier(0.4, 0, 0.2, 1), top 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.sheet.menu-page, .organize-card { transition: max-height 0.24s cubic-bezier(0.4, 0, 0.2, 1); }
 .modal-card {
   width: 100%; max-width: 390px; background: var(--sheet-bg);
   border-radius: 18px; padding: 24px 22px 20px; border: none;
