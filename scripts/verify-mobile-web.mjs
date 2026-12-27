@@ -669,6 +669,22 @@ ok(appJs.includes('function renderBookChapterRow(book, ch, words, currentText)')
   && appJs.includes('var stats = summaries[b];') && appJs.includes('function excerptOf('),
   'R341 shelf totals and book chapter rows reuse a single visible-text scan per chapter while preserving excerpts, draft priority and word counts');
 
+// --- R342: shelf/book headers stay put while only the list itself scrolls, with no visible scrollbar
+ok(styleText.includes('.shell.is-list { height: var(--app-h, 100dvh); min-height: 0; overflow: hidden; }')
+  && styleText.includes('.shell.is-list .main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }')
+  && styleText.includes('.shell.is-list .shelf-view,\n.shell.is-list .book-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }')
+  && styleText.includes('.shell.is-list .hero,\n.shell.is-list .book-hero,\n.shell.is-list .chapter-head { flex: none; }')
+  && styleText.includes('flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;\n  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;\n  scrollbar-width: none; -ms-overflow-style: none;')
+  && styleText.includes('.shell.is-list .book-list::-webkit-scrollbar,\n.shell.is-list .chapter-list::-webkit-scrollbar { width: 0; height: 0; display: none; }'),
+  'R342 shelf and chapter lists are the only scrollable regions in list views; headers stay fixed, overscroll is contained and WebKit/Firefox scrollbars are hidden');
+ok(appJs.includes('function resetViewScroll() {') && appJs.includes("var list = document.querySelector('.book-list, .chapter-list');")
+  && appJs.includes('if (list) list.scrollTop = 0;') && appJs.includes("var isList = state.view === 'shelf' || state.view === 'book';")
+  && appJs.includes("(isList ? ' is-list' : '')") && appJs.includes("oldListKind = oldList.classList.contains('book-list') ? 'book-list' : 'chapter-list';")
+  && appJs.includes("var oldBookTitle = app.querySelector('#bookTitleInput');") && appJs.includes('nextList.scrollTop = oldListTop;')
+  && appJs.includes("if (oldListKind === 'chapter-list') {") && appJs.includes('resetViewScroll();')
+  && appJs.split('window.scrollTo(0, 0)').length === 2,
+  'R342 view navigation resets the active list to the top and same-view sync or organize rerenders preserve list scroll only for the same book; the editor path is untouched');
+
 // --- R318: system-only fonts, shared form typography, two-line chapter title, no explanatory copy
 ok(embeddedFontFaces.every(([family]) => appJs.includes(family)) && !appJs.includes('NW WenKai') && !appJs.includes('@font-face')
   && !styleText.includes('@font-face') && fontsCssFamilies.length === 3 && appJs.includes('"PingFang SC"') && appJs.includes('"Songti SC"') && appJs.includes('"FangSong"') && appJs.includes('"KaiTi"')

@@ -1294,7 +1294,7 @@
     state.sheetOpen = false;
     state.modal = null;
     render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     persistNow();
     if (wasEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
     return true;
@@ -2326,7 +2326,7 @@
     // render() 只负责主界面，不会移除 #modalRoot。
     renderOverlays();
     render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     setTimeout(function () {
       var area = document.getElementById('editorArea');
       if (!area) return;
@@ -2756,7 +2756,7 @@
     collapseHistoryToRoot();
     renderOverlays();
     render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     persistNow();
     flushAutoBackup();
     requestSyncSoon(120);
@@ -2933,7 +2933,7 @@
     collapseHistoryToRoot();
     renderOverlays();
     render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     persistNow();
     requestSyncSoon(120);
     updateTopStatus();
@@ -3820,6 +3820,13 @@
     queueEditorCaret(true);
   }
 
+  // R342：固定页首后，返回/切换/删除等原来滚回整页顶部的动作，也把列表滚回顶部。
+  function resetViewScroll() {
+    window.scrollTo(0, 0);
+    var list = document.querySelector('.book-list, .chapter-list');
+    if (list) list.scrollTop = 0;
+  }
+
   function render() {
     var app = document.getElementById('app');
     if (!app) return;
@@ -3835,9 +3842,34 @@
     if (state.view === 'book' && !findBook(state.bookId)) { state.view = 'shelf'; state.bookId = null; state.chapterId = null; }
     repairCurrentViewHistory();
     var isEditor = state.view === 'editor';
+    var isList = state.view === 'shelf' || state.view === 'book';
     if (isEditor) document.documentElement.classList.add('is-editing');
     else document.documentElement.classList.remove('is-editing');
-    app.innerHTML = '<div class="shell' + (isEditor ? ' is-editor' : '') + '">' + (isEditor ? '' : renderTopbar()) + '<main class="main">' + renderMain() + '</main></div>';
+    // 同步或整理会重画主界面；同一本书/书架的列表位置在重画后恢复。
+    var oldList = null, oldListKind = '', oldListTop = 0, oldListBook = '';
+    if (!isEditor) {
+      oldList = app.querySelector('.book-list, .chapter-list');
+      if (oldList) {
+        oldListKind = oldList.classList.contains('book-list') ? 'book-list' : 'chapter-list';
+        oldListTop = oldList.scrollTop;
+        if (oldListKind === 'chapter-list') {
+          var oldBookTitle = app.querySelector('#bookTitleInput');
+          oldListBook = oldBookTitle ? String(oldBookTitle.getAttribute('data-book') || '') : '';
+        }
+      }
+    }
+    app.innerHTML = '<div class="shell' + (isEditor ? ' is-editor' : '') + (isList ? ' is-list' : '') + '">' + (isEditor ? '' : renderTopbar()) + '<main class="main">' + renderMain() + '</main></div>';
+    if (!isEditor && oldList && oldListTop > 0) {
+      var nextList = app.querySelector('.' + oldListKind);
+      if (nextList) {
+        var keepListScroll = true;
+        if (oldListKind === 'chapter-list') {
+          var nextBookTitle = app.querySelector('#bookTitleInput');
+          keepListScroll = !!(nextBookTitle && String(nextBookTitle.getAttribute('data-book') || '') === oldListBook);
+        }
+        if (keepListScroll) nextList.scrollTop = oldListTop;
+      }
+    }
     if (isEditor) hydrateEditor();
     updateTopStatus();
     syncViewportVars();
@@ -3980,7 +4012,7 @@
     state.modal = null;
     pushOrReplaceViewHistory();
     renderOverlays(); render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     persistNow();
     syncNow('create-book');
   }
@@ -4038,7 +4070,7 @@
     state.view = 'editor'; state.chapterId = chapterId;
     pushOrReplaceViewHistory();
     render();
-    window.scrollTo(0, 0);
+    resetViewScroll();
     persistNow();
     syncNow('create-chapter');
   }
@@ -5027,7 +5059,7 @@
     if (action === 'go-shelf') {
       var shelfFromEditor = state.view === 'editor';
       state.view = 'shelf'; state.bookId = null; state.chapterId = null;
-      render(); window.scrollTo(0, 0);
+      render(); resetViewScroll();
       collapseHistoryToRoot();
       persistNow();
       if (shelfFromEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
@@ -5059,7 +5091,7 @@
       if (!findBook(bid)) { showToast('这本书已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = bid; state.chapterId = null; state.view = 'book';
       pushOrReplaceViewHistory();
-      render(); window.scrollTo(0, 0);
+      render(); resetViewScroll();
       return;
     }
     if (action === 'open-chapter') {
@@ -5068,7 +5100,7 @@
       if (!findChapter(cb, cc)) { showToast('这一章已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = cb; state.chapterId = cc; state.view = 'editor';
       pushOrReplaceViewHistory();
-      render(); window.scrollTo(0, 0);
+      render(); resetViewScroll();
       return;
     }
     if (action === 'back-book') {
@@ -5076,7 +5108,7 @@
       state.view = state.bookId && findBook(state.bookId) ? 'book' : 'shelf';
       if (state.view === 'shelf') state.bookId = null;
       state.chapterId = null;
-      render(); window.scrollTo(0, 0);
+      render(); resetViewScroll();
       persistNow();
       if (backFromEditor) {
         if (state.view === 'shelf') {

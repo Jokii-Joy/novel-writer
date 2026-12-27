@@ -191,6 +191,24 @@ a { color: var(--ink); text-underline-offset: 3px; }
 
 .main { flex: 1; width: 100%; padding: 36px 24px calc(60px + env(safe-area-inset-bottom)); }
 
+/* R342：书架/书目页固定顶栏、标题与操作区，只有书单或章节目录内部滚动；滚动条不占位、不显示。 */
+.shell.is-list { height: var(--app-h, 100dvh); min-height: 0; overflow: hidden; }
+.shell.is-list .topbar { flex: none; }
+.shell.is-list .main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.shell.is-list .shelf-view,
+.shell.is-list .book-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.shell.is-list .hero,
+.shell.is-list .book-hero,
+.shell.is-list .chapter-head { flex: none; }
+.shell.is-list .book-list,
+.shell.is-list .chapter-list {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.shell.is-list .book-list::-webkit-scrollbar,
+.shell.is-list .chapter-list::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
 /* ---------- buttons: flat rectangles, no coloured fills ---------- */
 
 .btn {
