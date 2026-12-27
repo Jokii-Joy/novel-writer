@@ -2,9 +2,8 @@
 <resources>
     <!-- R334: AppTheme follows the system (including the cold-start window).
          AppThemeLight/AppThemeDark let the shell honour an explicit in-app choice before the first frame. -->
-    <!-- R344: the Android 12+ starting window carries only the themed paper. Its splash
-         artwork is scaled as an adaptive icon by different ROMs; the single visible loading
-         artwork is BootCoverView at its final 52dp size, then the matching web loader. -->
+    <!-- R346: the system starting window shows only theme paper; the native shell draws
+         the same animated ink seal on every supported Android version until the page is ready. -->
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/paper</item>
         <item name="android:windowSplashScreenBackground">@color/paper</item>

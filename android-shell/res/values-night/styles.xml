@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- R334: system-dark cold start uses the same ink paper as the night pages. -->
-    <!-- R344: night starting window is blank paper too; native BootCoverView draws the only loading artwork. -->
+    <!-- R346: only night paper here; the animated ink seal lives in BootCoverView. -->
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night_paper</item>
         <item name="android:windowSplashScreenBackground">@color/night_paper</item>

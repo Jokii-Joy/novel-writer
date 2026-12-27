@@ -19,6 +19,7 @@ import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -62,6 +63,8 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private View bootCover;
+    private View fadingCover;
+    private boolean bootFinished = false;
     private ExportBridge exportBridge;
     private boolean backupPickInFlight = false;
     private boolean lastSystemDark = false;
@@ -69,14 +72,28 @@ public class MainActivity extends Activity {
     private volatile boolean sessionFollowsSystem = true;
     // Only a fallback if the page never reports its first painted frame; the normal handoff is bootReady().
     private static final long BOOT_COVER_TIMEOUT_MS = 30000;
-    private final Runnable hideBootCover = new Runnable() {
+    private static final long SPLASH_FADE_MS = 180;
+    // R346: let the ink-drop intro play on the UI thread before WebView construction begins.
+    private static final long BOOT_INTRO_MS = 1100;
+    private final Runnable finishBoot = new Runnable() {
         @Override
         public void run() {
-            View cover = bootCover;
-            if (cover == null) return;
+            if (bootFinished) return;
+            bootFinished = true;
+            final View cover = bootCover;
             bootCover = null;
-            ViewGroup parent = (ViewGroup) cover.getParent();
-            if (parent != null) parent.removeView(cover);
+            if (cover == null) return;
+            fadingCover = cover;
+            cover.animate().alpha(0f).setDuration(SPLASH_FADE_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (fadingCover == cover) fadingCover = null;
+                        ViewGroup parent = (ViewGroup) cover.getParent();
+                        if (parent != null) parent.removeView(cover);
+                    }
+                }).start();
         }
     };
 
@@ -96,11 +113,10 @@ public class MainActivity extends Activity {
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
 
-        // R344: the system starting window is only paper. Android 12+ rescales splash artwork
-        // as an adaptive icon, differently across ROMs, so the first (and only) artwork is
-        // the native cover drawn at its final 52dp size. Do not construct WebView ahead of
-        // that first frame: show the lightweight cover immediately, then initialize the
-        // WebView underneath it once the cover has actually been drawn.
+        // R346: the starting window is only theme paper. Every supported Android version
+        // shows the same native-drawn animated ink seal above the not-yet-painted WebView.
+        // Draw the animated cover first, give its short intro time to play, then build the WebView
+        // behind it so construction cannot stall the opening frames; hand off with one short fade.
         final FrameLayout launchRoot = new FrameLayout(this);
         launchRoot.setBackgroundColor(launchDark ? INK : PAPER);
         bootCover = new BootCoverView(this, launchDark);
@@ -108,11 +124,10 @@ public class MainActivity extends Activity {
         setContentView(launchRoot, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         applySystemBars(launchDark);
         if (Build.VERSION.SDK_INT >= 31) {
-            // Retreat the blank starting window at once instead of animating an icon towards
-            // the launcher. The cover underneath has the same final size as the web loader.
             getSplashScreen().setOnExitAnimationListener(new SplashScreen.OnExitAnimationListener() {
                 @Override
                 public void onSplashScreenExit(SplashScreenView splashScreenView) {
+                    // Only background paper was drawn there; the animated cover is already underneath.
                     splashScreenView.remove();
                 }
             });
@@ -124,18 +139,19 @@ public class MainActivity extends Activity {
             public void onDraw() {
                 if (scheduled) return;
                 scheduled = true;
-                // A normal UI message runs after this draw pass, never inside it.
-                launchRoot.post(new Runnable() {
+                // Keep the UI thread free for the ink-drop intro; then construct the WebView
+                // behind the still-moving cover. The timeout starts only with that work.
+                launchRoot.postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         createWebView(launchRoot, launchDark);
                     }
-                });
+                }, BOOT_INTRO_MS);
             }
         });
     }
 
-    /** R344: initialize the heavy WebView only after the native loading page is on screen. */
+    /** R346: build the WebView behind the already-moving ink seal. */
     private void createWebView(FrameLayout launchRoot, boolean launchDark) {
         if (webView != null || isFinishing() || isDestroyed()) return;
         // The system may have changed while the first frame was being drawn.
@@ -189,7 +205,7 @@ public class MainActivity extends Activity {
         applySystemBars(currentDark);
         // Always load the fresh URL: a restored page from an earlier run must not bring back a manual theme.
         view.loadUrl(launchUrl(currentDark));
-        view.postDelayed(hideBootCover, BOOT_COVER_TIMEOUT_MS);
+        view.postDelayed(finishBoot, BOOT_COVER_TIMEOUT_MS);
     }
 
     /** R339: the first page always starts automatic, using the same light/dark value as the launch window. */
@@ -285,6 +301,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (fadingCover != null) {
+            fadingCover.animate().cancel();
+            fadingCover = null;
+        }
+        bootCover = null;
         if (webView != null) {
             webView.stopLoading();
             webView.setWebChromeClient(null);
@@ -372,7 +393,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void bootReady() {
-            runOnUiThread(hideBootCover);
+            runOnUiThread(finishBoot);
         }
 
         @JavascriptInterface
