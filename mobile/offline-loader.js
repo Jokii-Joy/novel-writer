@@ -25,6 +25,8 @@
 
   var SEED_ID = 'nwOfflineSeed';
   var STATE_KEY = 'nw-mobile-v1';
+  var STATE_META_KEY = 'nw-mobile-state-meta-v1';
+  var CANON_KEY = 'nw-mobile-v1-canon';
   var SEED_META_KEY = 'nw-mobile-offline-seed-v1';
   var ASSET_KEY = 'nw-mobile-offline-assets-v1';
   var API_KEY = 'nw-mobile-offline-api-v1';
@@ -382,7 +384,9 @@
     setApiBase: setApiBase,
     removeApiBase: removeApiBase,
     ensureReachableBase: ensureReachableBase,
-    probeBase: probeBase
+    probeBase: probeBase,
+    ensureFont: ensureFont,
+    ensureFonts: ensureFonts
   };
   persistApiSettings();
 
@@ -395,28 +399,47 @@
   //     the new computer's snapshot too.
   // Older snapshots never roll back a newer local state.
   try {
-    var existingState = null;
+    // R341：小元数据与原始保存的 savedAt/长度对应时，启动器无需把整部百万字书库再解析一遍。
+    // 旧版本没有元数据、数据损坏或任何字段对不上时，仍回退到完整解析，保持原有种子选择规则。
     var existingMeta = null;
-    try { existingState = JSON.parse(window.localStorage.getItem(STATE_KEY) || 'null'); } catch (e) { existingState = null; }
     try { existingMeta = JSON.parse(window.localStorage.getItem(SEED_META_KEY) || 'null'); } catch (e) { existingMeta = null; }
     var seedSession = seed.state && seed.state.session ? seed.state.session : null;
-    var hasUnsynced = false;
-    if (existingState) {
-      var pendingOps = Array.isArray(existingState.pendingOps) ? existingState.pendingOps : [];
-      var drafts = existingState.drafts && typeof existingState.drafts === 'object' ? existingState.drafts : {};
-      var draftKeys = Object.keys(drafts);
-      for (var di = 0; di < draftKeys.length; di += 1) {
-        if (drafts[draftKeys[di]] && drafts[draftKeys[di]].dirty) { hasUnsynced = true; break; }
+    var existingRaw = window.localStorage.getItem(STATE_KEY) || '';
+    var existingExists = !!existingRaw;
+    var existingDeviceId = '', existingSecret = '', hasUnsynced = false;
+    if (existingExists) {
+      var compact = null;
+      try { compact = JSON.parse(window.localStorage.getItem(STATE_META_KEY) || 'null'); } catch (eCompact) { compact = null; }
+      var rawSavedAt = 0;
+      var savedMatch = /^\{"v":1,"savedAt":(\d+),/.exec(existingRaw.slice(0, 48));
+      if (savedMatch) rawSavedAt = Number(savedMatch[1]) || 0;
+      if (compact && compact.v === 1 && compact.savedAt === rawSavedAt && compact.chars === existingRaw.length &&
+          typeof compact.deviceId === 'string' && compact.deviceId && typeof compact.secret === 'string' && compact.secret) {
+        existingDeviceId = compact.deviceId; existingSecret = compact.secret; hasUnsynced = !!compact.unsynced;
+      } else {
+        var existingState = null;
+        try { existingState = JSON.parse(existingRaw); } catch (eState) { existingState = null; }
+        if (!existingState || !existingState.session) {
+          existingExists = false;
+        } else {
+          existingDeviceId = String(existingState.session.deviceId || '');
+          existingSecret = String(existingState.session.secret || '');
+          var pendingOps = Array.isArray(existingState.pendingOps) ? existingState.pendingOps : [];
+          var drafts = existingState.drafts && typeof existingState.drafts === 'object' ? existingState.drafts : {};
+          var draftKeys = Object.keys(drafts);
+          for (var di = 0; di < draftKeys.length; di += 1) {
+            if (drafts[draftKeys[di]] && drafts[draftKeys[di]].dirty) { hasUnsynced = true; break; }
+          }
+          if (pendingOps.length) hasUnsynced = true;
+        }
       }
-      if (pendingOps.length) hasUnsynced = true;
     }
-    var sameWriter = !!(existingState && existingState.session && seedSession &&
-      existingState.session.deviceId === seedSession.deviceId &&
-      existingState.session.secret === seedSession.secret);
+    var sameWriter = !!(existingExists && seedSession &&
+      existingDeviceId === seedSession.deviceId && existingSecret === seedSession.secret);
     var existingExportAt = existingMeta && seedSession && existingMeta.deviceId === seedSession.deviceId ? Number(existingMeta.exportedAt) || 0 : 0;
     var seedExportAt = Number(seed.exportedAt) || 0;
-    var shouldSeed = !existingState || (!hasUnsynced && (!sameWriter || seedExportAt > existingExportAt));
-    var mismatchWithPending = !!(existingState && !sameWriter && hasUnsynced);
+    var shouldSeed = !existingExists || (!hasUnsynced && (!sameWriter || seedExportAt > existingExportAt));
+    var mismatchWithPending = !!(existingExists && !sameWriter && hasUnsynced);
     if (seed.state) {
       if (shouldSeed) {
         // 离线文件里只带恢复手稿需要的字段，且必须是 app 的持久化信封（v/savedAt）。
@@ -431,11 +454,25 @@
           conflicts: Array.isArray(seed.state.conflicts) ? seed.state.conflicts : [],
           lastSyncAt: Number(seed.state.lastSyncAt) || 0
         };
-        window.localStorage.setItem(STATE_KEY, JSON.stringify(seedStoredState));
+        var seedRaw = JSON.stringify(seedStoredState);
+        try { window.localStorage.removeItem(CANON_KEY); window.localStorage.removeItem(STATE_META_KEY); } catch (eMark) { /* ignore */ }
+        window.localStorage.setItem(STATE_KEY, seedRaw);
         try {
           window.localStorage.setItem(SEED_META_KEY, JSON.stringify({
             deviceId: seedSession ? seedSession.deviceId : '',
             exportedAt: seedExportAt
+          }));
+          var seedDrafts = seedStoredState.drafts && typeof seedStoredState.drafts === 'object' ? seedStoredState.drafts : {};
+          var seedDraftKeys = Object.keys(seedDrafts);
+          var seedUnsynced = Array.isArray(seedStoredState.pendingOps) && seedStoredState.pendingOps.length > 0;
+          for (var sd = 0; sd < seedDraftKeys.length; sd += 1) {
+            if (seedDrafts[seedDraftKeys[sd]] && seedDrafts[seedDraftKeys[sd]].dirty) { seedUnsynced = true; break; }
+          }
+          window.localStorage.setItem(STATE_META_KEY, JSON.stringify({
+            v: 1, savedAt: Number(seedStoredState.savedAt) || 0, chars: seedRaw.length,
+            deviceId: String(seedStoredState.session && seedStoredState.session.deviceId || ''),
+            secret: String(seedStoredState.session && seedStoredState.session.secret || ''),
+            unsynced: seedUnsynced
           }));
         } catch (eMeta) { /* non-fatal */ }
       }
@@ -457,24 +494,51 @@
   var styleEl = document.getElementById('nwOfflineStyle');
   if (styleEl) styleEl.textContent = active.css;
 
-  // R327：随离线单文件带走仿宋、楷体、书宋三套内嵌字库，直接以 data URI
-  // 注入，不占 localStorage 配额，也不依赖手机是否安装过这些字体。
+  // R340：字体仍完整随离线文件带走，但默认黑体不解析十几 MB 的 data-URI
+  // CSS。新导出将字库放在不执行的原始数据块里，选到对应字体时才注入一条
+  // @font-face；旧离线文件的 seed.fonts[].data 继续兼容。
+  var OFFLINE_FONT_FAMILIES = ['NW FangSong', 'NW Kai', 'NW ShuSong'];
   var seedFonts = Array.isArray(seed.fonts) ? seed.fonts : [];
-  var fontCss = '';
-  for (var fi = 0; fi < seedFonts.length; fi += 1) {
-    var font = seedFonts[fi] || {};
-    if (['NW FangSong', 'NW Kai', 'NW ShuSong'].indexOf(font.family) < 0) continue;
-    if (typeof font.data !== 'string' || font.data.length < 10000) continue;
-    fontCss += '@font-face{font-family:"' + font.family + '";src:url("data:font/woff2;base64,' + font.data + '") format("woff2");font-weight:400;font-style:normal;font-display:swap}';
-  }
-  if (fontCss) {
-    var fontEl = document.getElementById('nwOfflineFonts');
-    if (!fontEl) {
-      fontEl = document.createElement('style');
-      fontEl.id = 'nwOfflineFonts';
-      (document.head || document.documentElement).appendChild(fontEl);
+  var loadedFontFamilies = {};
+  function rawFontData(family) {
+    if (OFFLINE_FONT_FAMILIES.indexOf(family) < 0) return null;
+    var fi, font, data;
+    for (fi = 0; fi < seedFonts.length; fi += 1) {
+      font = seedFonts[fi] || {};
+      if (font.family !== family || typeof font.data !== 'string' || font.data.length < 10000) continue;
+      return { family: family, data: font.data, node: null };
     }
-    fontEl.textContent = fontCss;
+    var nodes = document.querySelectorAll('script[data-nw-offline-font]');
+    for (fi = 0; fi < nodes.length; fi += 1) {
+      if (nodes[fi].getAttribute('data-nw-offline-font') !== family) continue;
+      data = String(nodes[fi].textContent || '').replace(/\s+/g, '');
+      if (data.length < 10000) return null;
+      return { family: family, data: data, node: nodes[fi] };
+    }
+    return null;
+  }
+  function ensureFont(family) {
+    var wanted = String(family || '');
+    if (OFFLINE_FONT_FAMILIES.indexOf(wanted) < 0) return false;
+    if (loadedFontFamilies[wanted]) return true;
+    var font = rawFontData(wanted);
+    if (!font) return false;
+    var css = '@font-face{font-family:"' + wanted + '";src:url("data:font/woff2;base64,' + font.data + '") format("woff2");font-weight:400;font-style:normal;font-display:swap}';
+    var fontEl = document.createElement('style');
+    fontEl.className = 'nwOfflineFonts';
+    fontEl.setAttribute('data-nw-offline-font-style', wanted);
+    fontEl.textContent = css;
+    (document.head || document.documentElement).appendChild(fontEl);
+    loadedFontFamilies[wanted] = true;
+    if (font.node) font.node.textContent = '';
+    return true;
+  }
+  function ensureFonts() {
+    var count = 0;
+    for (var fi = 0; fi < OFFLINE_FONT_FAMILIES.length; fi += 1) {
+      if (ensureFont(OFFLINE_FONT_FAMILIES[fi])) count += 1;
+    }
+    return count;
   }
 
   var appScript = document.createElement('script');

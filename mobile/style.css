@@ -135,6 +135,7 @@ a { color: var(--ink); text-underline-offset: 3px; }
   color: var(--on-accent); border: none; background: var(--ink);
 }
 .boot-text { color: var(--muted); font-size: 11px; letter-spacing: 0.16em; }
+:root[data-theme="dark"] .boot-text { color: #deded8; }
 
 /* ---------- shared shell ---------- */
 
@@ -180,6 +181,7 @@ a { color: var(--ink); text-underline-offset: 3px; }
   color: var(--ink); background: transparent; border: none;
 }
 .icon-btn:active { background: var(--paper-deep); color: var(--ink); }
+.top-more-btn:active, .theme-btn:active { background: transparent; color: var(--ink); }
 .icon-btn.spinning svg { animation: spin 0.9s linear infinite; }
 .theme-btn { color: var(--ink); }
 .theme-btn svg { width: 19px; height: 19px; }
@@ -323,7 +325,7 @@ a { color: var(--ink); text-underline-offset: 3px; }
   font-variant-numeric: tabular-nums;
 }
 .icon-btn.book-more-btn { width: 44px; height: 44px; margin: 0 -10px 0 0; color: var(--ink); background: transparent; border: none; }
-.book-more-btn:active { background: var(--paper-deep); }
+.book-more-btn:active { background: transparent; }
 .book-more-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .more-dots { display: block; font-family: var(--sans); font-size: 15px; font-weight: 700; line-height: 1; letter-spacing: 0.04em; transform: translateY(-2px); }
 

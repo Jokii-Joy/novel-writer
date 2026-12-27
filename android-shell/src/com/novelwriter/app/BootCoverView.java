@@ -53,7 +53,7 @@ final class BootCoverView extends View {
         paperColor = dark ? Color.rgb(0x0B, 0x0B, 0x0B) : Color.WHITE;
         markColor = dark ? Color.rgb(0xF3, 0xF3, 0xEF) : Color.rgb(0x0B, 0x0B, 0x0B);
         onMarkColor = dark ? Color.rgb(0x0B, 0x0B, 0x0B) : Color.WHITE;
-        captionColor = dark ? Color.rgb(0x8D, 0x8D, 0x85) : Color.rgb(0x74, 0x74, 0x6E);
+        captionColor = dark ? Color.rgb(0xDE, 0xDE, 0xD8) : Color.rgb(0x74, 0x74, 0x6E);
         markTextPaint.setColor(onMarkColor);
         captionPaint.setColor(captionColor);
     }

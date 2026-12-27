@@ -16,7 +16,9 @@
 
   var SIG_DOMAIN = 'nw-lansync-request-v2';
   var STORAGE_KEY = 'nw-mobile-v1';
-  var THEME_KEY = 'nw-mobile-theme';
+  // R341：保存成功后留下一枚与 savedAt 对应的小标记，热启动可直接跳过无谓的整簿重写。
+  var STORAGE_CANON_KEY = 'nw-mobile-v1-canon';
+  var STORAGE_META_KEY = 'nw-mobile-state-meta-v1';
   var FONT_KEY = 'nw-mobile-editor-font-size';
   var EDITOR_FONT_KEY = 'nw-mobile-editor-font-family';
   var EDITOR_FONT_DEFAULT = 'hei';
@@ -38,9 +40,9 @@
   var EDITOR_FONTS = [
     { id: 'hei', label: '黑体', stack: '-apple-system, BlinkMacSystemFont, "PingFang SC", "MiSans", "HarmonyOS Sans SC", "OPPO Sans", "vivo Sans", "Heiti SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif' },
     { id: 'song', label: '宋体', stack: '"Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "SimSun", serif' },
-    { id: 'fangsong', label: '仿宋', stack: '"NW FangSong", "FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "仿宋", "Noto Serif CJK SC", serif' },
-    { id: 'kai', label: '楷体', stack: '"NW Kai", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "华文楷体", "楷体", "Noto Serif CJK SC", serif' },
-    { id: 'shusong', label: '书宋', stack: '"NW ShuSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif' }
+    { id: 'fangsong', label: '仿宋', stack: '"NW FangSong", "FangSong", "FangSong_GB2312", "STFangsong", "华文仿宋", "仿宋", "Noto Serif CJK SC", serif', family: 'NW FangSong' },
+    { id: 'kai', label: '楷体', stack: '"NW Kai", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "华文楷体", "楷体", "Noto Serif CJK SC", serif', family: 'NW Kai' },
+    { id: 'shusong', label: '书宋', stack: '"NW ShuSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif', family: 'NW ShuSong' }
   ];
 
   // -------------------------------------------------------------------------
@@ -339,33 +341,58 @@
   };
 
   // -------------------------------------------------------------------------
-  // day / night theme (remembered on this phone, otherwise follows the system)
+  // day / night theme (follows the phone on every launch; a tap overrides it only for this run)
   // -------------------------------------------------------------------------
 
-  function storedTheme() {
-    try {
-      var v = window.localStorage.getItem(THEME_KEY);
-      return v === 'dark' || v === 'light' ? v : '';
-    } catch (e) { return ''; }
+  var themeFollowsSystem = true;
+
+  function nativeThemeInfo() {
+    var info = window.__NWNativeTheme;
+    return info && typeof info === 'object' ? info : null;
   }
 
   function systemTheme() {
+    var info = nativeThemeInfo();
+    if (info && (info.system === 'dark' || info.system === 'light')) return info.system;
     try {
       return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     } catch (e) { return 'light'; }
   }
 
-  function currentTheme() { return storedTheme() || systemTheme(); }
+  function followsSystemTheme() {
+    var info = nativeThemeInfo();
+    return themeFollowsSystem && !(info && info.follows === false);
+  }
+
+  function currentTheme() {
+    return systemTheme();
+  }
 
   function setTheme(theme) {
     var next = theme === 'dark' ? 'dark' : 'light';
-    try { window.localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode: still switch for this page */ }
+    var info = nativeThemeInfo();
+    themeFollowsSystem = false;
+    if (info) { info.follows = false; info.launch = next; }
     applyTheme(next, false);
     return next;
   }
 
+  // R338: Android 的 WebView 不会随 uiMode 配置热切换 matchMedia；壳在系统深浅变化时显式通知。
+  // 只有仍跟随系统时才采用系统新主题，手动选择始终优先。
+  function applySystemTheme(theme) {
+    if (theme !== 'dark' && theme !== 'light') return false;
+    var info = nativeThemeInfo();
+    if (info) info.system = theme;
+    if (!followsSystemTheme()) return false;
+    applyTheme(theme, true);
+    return true;
+  }
+
   function applyTheme(theme, followsSystem) {
     var dark = theme === 'dark';
+    var info = nativeThemeInfo();
+    themeFollowsSystem = followsSystem !== false;
+    if (info) info.follows = followsSystem !== false;
     var root = document.documentElement;
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
     var meta = document.querySelector('meta[name="theme-color"]');
@@ -492,6 +519,19 @@
   function applyEditorFontFamily(value) {
     var face = editorFontById(value) || editorFontById(EDITOR_FONT_DEFAULT);
     var root = document.documentElement;
+    // R340: only the three bundled faces need their offline font payload; the
+    // system default must not parse any bundled font CSS at startup.
+    if (face.id !== EDITOR_FONT_DEFAULT && window.__NW_OFFLINE__ &&
+        typeof window.__NW_OFFLINE__.ensureFont === 'function') {
+      try {
+        window.__NW_OFFLINE__.ensureFont(face.family);
+        if (document.fonts && typeof document.fonts.load === 'function') {
+          document.fonts.load('19px "' + face.family + '"', '天地玄黄').then(function () {
+            queueEditorCaret(true);
+          }, function () { /* keep fallback font metrics */ });
+        }
+      } catch (e) { /* system fallback */ }
+    }
     root.style.setProperty('--editor-font-family', face.stack);
     root.setAttribute('data-editor-font', face.id);
     queueEditorCaret(true);
@@ -512,6 +552,9 @@
   // 记住最近一次点按的纵向位置和左移到行首的意图，量出另一侧的落点后再决定画在哪一行。
   var caretTapY = null;
   var caretKeyAffinity = '';
+  // R340: scroll only translates the already measured caret. Cache keeps the
+  // sheet-relative point and the result even when the caret is out of view.
+  var caretScrollCache = null;
 
   function hideEditorCaret() {
     var caret = document.getElementById('editorCaret');
@@ -521,6 +564,7 @@
   }
 
   function syncEditorCaret(resetBlink) {
+    caretScrollCache = null;
     var area = document.getElementById('editorArea');
     var caret = document.getElementById('editorCaret');
     if (!area || !caret) return;
@@ -654,6 +698,12 @@
     var y = (areaRect.top - sheetRect.top) + topBase + (glyphRect.top - mirrorRect.top) - area.scrollTop +
       ((glyphRect.height || fontPx) - caretHeight) / 2;
     m.textContent = '';
+    caretScrollCache = {
+      start: start, x: x, y: y,
+      scrollLeft: area.scrollLeft, scrollTop: area.scrollTop,
+      sheetWidth: sheetRect.width, sheetHeight: sheetRect.height,
+      caretWidth: caretWidth, caretHeight: caretHeight
+    };
     if (x < -4 || x > sheetRect.width + 4 || y + caretHeight < 0 || y > sheetRect.height) {
       hideEditorCaret();
       return;
@@ -671,6 +721,7 @@
   }
 
   function queueEditorCaret(resetBlink) {
+    caretScrollCache = null;
     if (resetBlink) caretResetPending = true;
     if (caretUpdateFrame) return;
     var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
@@ -680,6 +731,43 @@
       caretResetPending = false;
       syncEditorCaret(reset);
     });
+  }
+
+  function syncEditorCaretOnScroll() {
+    var cache = caretScrollCache;
+    var area = document.getElementById('editorArea');
+    var caret = document.getElementById('editorCaret');
+    if (!cache || !area || !caret) { queueEditorCaret(false); return; }
+    var active = false;
+    try { active = document.activeElement === area; } catch (e) { active = false; }
+    var start = null, end = null;
+    try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { start = null; }
+    if (!active || composingEditor || start == null || start !== end || start !== cache.start ||
+        document.documentElement.classList.contains('is-composing')) {
+      caretScrollCache = null;
+      queueEditorCaret(false);
+      return;
+    }
+    var dx = area.scrollLeft - cache.scrollLeft;
+    var dy = area.scrollTop - cache.scrollTop;
+    if (!dx && !dy) return;
+    cache.x -= dx;
+    cache.y -= dy;
+    cache.scrollLeft = area.scrollLeft;
+    cache.scrollTop = area.scrollTop;
+    var x = cache.x, y = cache.y;
+    if (x < -4 || x > cache.sheetWidth + 4 || y + cache.caretHeight < 0 || y > cache.sheetHeight) {
+      hideEditorCaret();
+      return;
+    }
+    caret.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+    var wasVisible = caret.classList.contains('is-visible');
+    caret.classList.add('is-visible');
+    if (!wasVisible) {
+      caret.classList.remove('is-blink');
+      void caret.offsetWidth;
+      caret.classList.add('is-blink');
+    }
   }
 
   function setEditorFontFamily(value) {
@@ -948,6 +1036,10 @@
     root.style.setProperty('--kb-inset', Math.round(kb) + 'px');
     syncKeyboardState(h, kb);
     fitEditorTitle();
+    if (caretScrollCache) {
+      caretScrollCache = null;
+      queueEditorCaret(false);
+    }
   }
 
   function queueViewportSync() {
@@ -1040,6 +1132,7 @@
   var autoBackupPendingRaw = '';
   var autoBackupFingerprint = '';
   var lastPersistedFingerprint = '';
+  var lastLoadedLocalRaw = '';
   var autoBackupLastAt = 0;
   var autoBackupRestored = false;
   var autoBackupStatus = { mode: '', ok: false, lastAt: 0, error: '' };
@@ -2295,19 +2388,37 @@
     if (fingerprint && fingerprint === lastPersistedFingerprint) return;
     var raw = '';
     var wrote = false;
+    var savedAt = Date.now();
     try {
-      raw = JSON.stringify({
-        v: 1,
-        savedAt: Date.now(),
-        session: state.session,
-        library: state.library,
-        drafts: state.drafts,
-        pendingOps: state.pendingOps,
-        conflicts: state.conflicts,
-        lastSyncAt: state.lastSyncAt
-      });
+      // R340: 复用刚才序列化出的稳定内容作为保存信封主体，实际落盘只序列化一次。
+      // lastSyncAt 由信封顶层保存（启动读取与旧格式一致），不触发仅时间戳变化的写盘。
+      if (fingerprint && fingerprint.charAt(0) === '{') {
+        raw = '{"v":1,"savedAt":' + savedAt + ',"lastSyncAt":' + (Number(state.lastSyncAt) || 0) + ',' + fingerprint.slice(1);
+      } else {
+        raw = JSON.stringify({
+          v: 1,
+          savedAt: savedAt,
+          session: state.session,
+          library: state.library,
+          drafts: state.drafts,
+          pendingOps: state.pendingOps,
+          conflicts: state.conflicts,
+          lastSyncAt: state.lastSyncAt
+        });
+      }
+      // 先撤掉旧标记再写正文：即使这次配额写入失败，下一次启动也不会把旧正文当成已规范保存。
+      try { window.localStorage.removeItem(STORAGE_CANON_KEY); window.localStorage.removeItem(STORAGE_META_KEY); } catch (eClear) { /* ignore */ }
       window.localStorage.setItem(STORAGE_KEY, raw);
       wrote = true;
+      try {
+        window.localStorage.setItem(STORAGE_CANON_KEY, 'v1:' + savedAt);
+        window.localStorage.setItem(STORAGE_META_KEY, JSON.stringify({
+          v: 1, savedAt: savedAt, chars: raw.length,
+          deviceId: String(state.session.deviceId || ''),
+          secret: String(state.session.secret || ''),
+          unsynced: pendingCount() > 0
+        }));
+      } catch (eMeta) { /* 小标记写入失败只影响下次启动的加速，原始保存仍然有效。 */ }
     } catch (e) {
       if (!state.storageWarned) {
         state.storageWarned = true;
@@ -2327,7 +2438,9 @@
   }
 
   function persistSoon() {
-    if (persistTimer) return;
+    // R340: trailing debounce. Continuous typing keeps one pending save instead
+    // of paying full-state serialization every 350 ms; pagehide/visibility flush.
+    if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(function () { persistTimer = null; persistNow(); }, 350);
   }
 
@@ -2507,6 +2620,7 @@
 
   function clearAutoBackupStorage() {
     if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
+    try { window.localStorage.removeItem(STORAGE_CANON_KEY); window.localStorage.removeItem(STORAGE_META_KEY); } catch (eClear) { /* ignore */ }
     autoBackupPendingRaw = '';
     autoBackupFingerprint = '';
     lastPersistedFingerprint = '';
@@ -2523,6 +2637,7 @@
     var local = null, localRaw = '';
     try {
       localRaw = window.localStorage.getItem(STORAGE_KEY) || '';
+      lastLoadedLocalRaw = localRaw;
       local = parseStoredState(localRaw);
     } catch (e) { /* ignore */ }
     var backupRaw = readNativeAutoBackupRaw();
@@ -2533,6 +2648,13 @@
       return backup;
     }
     return local;
+  }
+
+  function isLocallyCanonical(saved) {
+    if (!saved) return false;
+    try {
+      return window.localStorage.getItem(STORAGE_CANON_KEY) === 'v1:' + (Number(saved.savedAt) || 0);
+    } catch (e) { return false; }
   }
 
   // -------------------------------------------------------------------------
@@ -3313,7 +3435,7 @@
   // status
   // -------------------------------------------------------------------------
 
-  function computeStatus() {
+  function computeStatus(pending) {
     if (state.syncing) return { cls: 'busy', text: '同步中…' };
     if (state.syncError) {
       if (state.authLost) return { cls: 'warn', text: '需重新配对' };
@@ -3321,30 +3443,34 @@
       if (window.__NW_OFFLINE__) return { cls: 'warn', text: '离线中' };
       return { cls: 'warn', text: '未连接电脑' };
     }
-    if (hasPendingChanges()) return { cls: 'dirty', text: '待同步' };
+    if (typeof pending !== 'boolean') pending = hasPendingChanges();
+    if (pending) return { cls: 'dirty', text: '待同步' };
     if (state.lastSyncAt) return { cls: 'ok', text: '已同步' };
     return { cls: 'ok', text: '已连接' };
   }
 
   function updateTopStatus() {
     var chip = document.getElementById('statusChip');
+    // R340: scan drafts once, not again in computeStatus + the editor badge.
+    var pending = hasPendingChanges();
     if (chip) {
-      var s = computeStatus();
-      chip.className = 'status-chip ' + s.cls;
+      var s = computeStatus(pending);
+      var chipClass = 'status-chip ' + s.cls;
+      if (chip.className !== chipClass) chip.className = chipClass;
       var textEl = document.getElementById('statusText');
-      if (textEl) textEl.textContent = s.text;
+      if (textEl && textEl.textContent !== s.text) textEl.textContent = s.text;
     }
-    updateEditorIndicators();
+    updateEditorIndicators(pending);
   }
 
-  function updateEditorIndicators() {
+  function updateEditorIndicators(pending) {
     var area = document.getElementById('editorArea');
     if (!area) return;
     var wc = document.getElementById('editorWordCount');
     if (wc) scheduleEditorWordCount();
     var flag = document.getElementById('editorSaveFlag');
     if (!flag) return;
-    var pending = hasPendingChanges();
+    if (typeof pending !== 'boolean') pending = hasPendingChanges();
     var cls = 'editor-save-flag';
     var text = '已保存';
     var title = '已保存到电脑' + (state.lastSyncAt ? ' · ' + formatClock(state.lastSyncAt) : '');
@@ -3364,9 +3490,9 @@
     } else {
       cls += ' saved';
     }
-    flag.className = cls;
-    flag.textContent = text;
-    flag.title = title;
+    if (flag.className !== cls) flag.className = cls;
+    if (flag.textContent !== text) flag.textContent = text;
+    if (flag.title !== title) flag.title = title;
   }
 
   // 字数统计随每次输入都扫全文，长章节里会卡住按键回显：合并到停笔后的一个任务里算一次；
@@ -3450,9 +3576,22 @@
   function renderShelf() {
     var books = liveBooks();
     var totalChapters = 0, totalWords = 0;
+    var summaries = [];
     for (var i = 0; i < books.length; i += 1) {
-      var st = bookStats(books[i]);
-      totalChapters += st.chapters; totalWords += st.words;
+      var summaryBook = books[i];
+      var summaryWords = 0, summaryLast = null, summaryText = null;
+      for (var si = 0; si < summaryBook.chapters.length; si += 1) {
+        var summaryChapter = summaryBook.chapters[si];
+        var visibleText = organizeChapterText(summaryBook, summaryChapter);
+        summaryWords += countWords(visibleText);
+        if (String(visibleText || '').trim()) { summaryLast = summaryChapter; summaryText = visibleText; }
+      }
+      if (!summaryLast && summaryBook.chapters.length) {
+        summaryLast = summaryBook.chapters[summaryBook.chapters.length - 1];
+        summaryText = organizeChapterText(summaryBook, summaryLast);
+      }
+      summaries.push({ chapters: summaryBook.chapters.length, words: summaryWords, lastText: summaryText });
+      totalChapters += summaryBook.chapters.length; totalWords += summaryWords;
     }
     // R297 · 白描：白纸、近黑字、细线分隔。所有书名/章名/按钮用无衬线，
     // 不显示作者、用户标题以外的序号或「第 N 章」。
@@ -3481,9 +3620,8 @@
       html += '<div class="book-list">';
       for (var b = 0; b < books.length; b += 1) {
         var book = books[b];
-        var stats = bookStats(book);
-        var last = latestChapter(book);
-        var excerpt = last ? excerptOf(organizeChapterText(book, last)) : '翻开这本书，写下第一章。';
+        var stats = summaries[b];
+        var excerpt = stats.lastText == null ? '翻开这本书，写下第一章。' : excerptOf(stats.lastText);
         html += '' +
           '<article class="book-row" data-action="open-book" data-book="' + esc(book.id) + '" role="button" tabindex="0">' +
             '<div class="book-main">' +
@@ -3501,7 +3639,15 @@
   }
 
   function renderBookView(book) {
-    var stats = bookStats(book);
+    var totalWords = 0;
+    var chapterRowsHtml = '';
+    for (var ci = 0; ci < book.chapters.length; ci += 1) {
+      var countedChapter = book.chapters[ci];
+      var countedText = organizeChapterText(book, countedChapter);
+      var countedWords = countWords(countedText);
+      totalWords += countedWords;
+      chapterRowsHtml += renderBookChapterRow(book, countedChapter, countedWords, countedText);
+    }
     var html = '<section class="view book-view">';
     html += '' +
       '<header class="book-hero">' +
@@ -3509,7 +3655,7 @@
           '<input id="bookTitleInput" class="book-hero-title book-title-input" type="text" maxlength="200" value="' + esc(book.title) + '" data-book="' + esc(book.id) + '" aria-label="书名，点按修改" title="点按修改书名" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
           '<button type="button" class="icon-btn book-more-btn" data-action="open-book-menu" data-book="' + esc(book.id) + '" aria-label="更多本书操作" title="更多本书操作"><span class="more-dots" aria-hidden="true">···</span></button>' +
         '</div>' +
-        '<p class="book-hero-meta"><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
+        '<p class="book-hero-meta"><span>' + book.chapters.length + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(totalWords) + ' 字</span>' + (book.updatedAt ? '<span class="dot" aria-hidden="true">·</span><span>更新于 ' + esc(formatUpdated(book.updatedAt)) + '</span>' : '') + '</p>' +
       '</header>';
     if (!book.chapters.length) {
       html += '' +
@@ -3529,24 +3675,24 @@
           '</span>' +
         '</div>';
       html += '<div class="chapter-list">';
-      for (var i = 0; i < book.chapters.length; i += 1) {
-        var ch = book.chapters[i];
-        var isConflict = String(ch.title || '').indexOf('手机冲突副本') >= 0;
-        // R328：目录、书架和字数都取当前可见正文（未同步草稿优先），不能只看上次同步的旧稿。
-        var currentText = organizeChapterText(book, ch);
-        html += '' +
-          '<div class="chapter-row' + (isConflict ? ' conflict' : '') + '" data-action="open-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(ch.id) + '" role="button" tabindex="0">' +
-            '<div class="chapter-main">' +
-              '<div class="chapter-title">' + (isConflict ? '<span class="conflict-chip">冲突副本</span>' : '') + esc(ch.title || '未命名章节') + '</div>' +
-              '<div class="chapter-sub">' + countWords(currentText) + ' 字 · ' + esc(excerptOf(currentText)) + '</div>' +
-            '</div>' +
-            '<span class="chapter-chevron">' + ICON.chevron + '</span>' +
-          '</div>';
-      }
+      html += chapterRowsHtml;
       html += '</div>';
     }
     html += '</section>';
     return html;
+  }
+
+  // R328/R341：目录、书架和字数都取当前可见正文（未同步草稿优先），全书只扫一遍。
+  function renderBookChapterRow(book, ch, words, currentText) {
+    var isConflict = String(ch.title || '').indexOf('手机冲突副本') >= 0;
+    return '' +
+      '<div class="chapter-row' + (isConflict ? ' conflict' : '') + '" data-action="open-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(ch.id) + '" role="button" tabindex="0">' +
+        '<div class="chapter-main">' +
+          '<div class="chapter-title">' + (isConflict ? '<span class="conflict-chip">冲突副本</span>' : '') + esc(ch.title || '未命名章节') + '</div>' +
+          '<div class="chapter-sub">' + words + ' 字 · ' + esc(excerptOf(currentText)) + '</div>' +
+        '</div>' +
+        '<span class="chapter-chevron">' + ICON.chevron + '</span>' +
+      '</div>';
   }
 
   function resolveEditorContext() {
@@ -4640,7 +4786,8 @@
         syncBackoffStep += 1;
       } finally {
         state.syncing = false;
-        try { persistNow(); } catch (e) { /* ignore */ }
+        // R341：成功收包/发完操作的路径已经各自保存；失败时只改了同步状态与退避时间，
+        // 不属于书稿指纹。这里不再为一次离线失败重算整本百万字指纹。
         if (state.retargetPending) {
           state.retargetPending = false;
           render();
@@ -4747,9 +4894,28 @@
       hostName: snapshot.hostName || '',
       css: appCss,
       js: appJs,
-      fonts: Array.isArray(fontAssets) ? fontAssets : [],
+      fonts: [],
       state: storedState
     };
+    // R340: keep the font bytes in inert script blocks, not in the JSON seed.
+    // Startup then skips a ~13 MB JSON parse and the matching three CSS rules;
+    // loader.ensureFont(family) injects one face only when the writer picks it.
+    var fontMeta = [];
+    var fontNodes = [];
+    var fontList = Array.isArray(fontAssets) ? fontAssets : [];
+    for (var f = 0; f < fontList.length; f += 1) {
+      var font = fontList[f];
+      if (!font || typeof font.family !== 'string' || typeof font.data !== 'string' ||
+          font.data.length < 10000 || font.data.indexOf('<') >= 0) continue;
+      fontMeta.push({ family: font.family });
+      var fontNode = document.createElement('script');
+      fontNode.type = 'application/octet-stream';
+      fontNode.setAttribute('data-nw-offline', '1');
+      fontNode.setAttribute('data-nw-offline-font', font.family);
+      fontNode.textContent = font.data;
+      fontNodes.push(fontNode);
+    }
+    seed.fonts = fontMeta;
     var seedEl = document.createElement('script');
     seedEl.type = 'application/json';
     seedEl.id = 'nwOfflineSeed';
@@ -4762,6 +4928,7 @@
     boot.textContent = loaderJs;
     var body = root.querySelector('body');
     if (!body) body = root.appendChild(document.createElement('body'));
+    for (var fn = 0; fn < fontNodes.length; fn += 1) body.appendChild(fontNodes[fn]);
     body.appendChild(seedEl);
     body.appendChild(boot);
     return '<!doctype html>\n' + root.outerHTML;
@@ -5378,7 +5545,7 @@
     if (active && active.id === 'editorArea') queueEditorCaret(true);
   });
   document.addEventListener('scroll', function (ev) {
-    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(false);
+    if (ev.target && ev.target.id === 'editorArea') syncEditorCaretOnScroll();
   }, true);
 
   document.addEventListener('keydown', function (ev) {
@@ -5483,6 +5650,8 @@
     if (state.booted) return;
     state.booted = true;
     var saved = loadLocal();
+    // R341：只有当前版本亲自规范化并成功保存的快照才可跳过启动重写；旧版/新离线种子仍迁移一次。
+    var skipBootPersist = !!(saved && saved.session && !autoBackupRestored && isLocallyCanonical(saved));
     var historyDepthToKeep = 0;
     if (saved) {
       state.session = saved.session;
@@ -5492,7 +5661,14 @@
       state.conflicts = Array.isArray(saved.conflicts) ? saved.conflicts : [];
       state.lastSyncAt = saved.lastSyncAt || saved.session.lastSyncAt || 0;
       state.view = 'shelf'; state.bookId = null; state.chapterId = null;
+      if (skipBootPersist) {
+        // R341：当前版本保存的信封里已经包含稳定内容指纹（savedAt/lastSyncAt 之前的部分之外）；
+        // 复用这段字符串作为热启基线，首次同步只改时间或状态时不必重新序列化整本书。
+        var fpStart = lastLoadedLocalRaw.indexOf('"session":');
+        if (fpStart > 0) lastPersistedFingerprint = '{' + lastLoadedLocalRaw.slice(fpStart);
+      }
     }
+    lastLoadedLocalRaw = '';
     var token = tokenFromHash();
     var previousHistory = window.history.state;
     var dropRestoredOverlay = false;
@@ -5522,7 +5698,7 @@
     }
     render();
     if (saved && autoBackupRestored) showToast('已从本机自动备份恢复', 3000);
-    if (saved && state.session) persistNow();
+    if (saved && state.session && !skipBootPersist) persistNow();
     if (dropRestoredOverlay) {
       historyDropPending = true;
       try {
@@ -5564,11 +5740,11 @@
   }
 
   function initTheme() {
-    applyTheme(currentTheme(), !storedTheme());
+    applyTheme(currentTheme(), followsSystemTheme());
     try {
       if (window.matchMedia) {
         var mq = window.matchMedia('(prefers-color-scheme: dark)');
-        var onChange = function () { if (!storedTheme()) applyTheme(systemTheme(), true); };
+        var onChange = function () { if (followsSystemTheme()) applyTheme(systemTheme(), true); };
         if (mq.addEventListener) mq.addEventListener('change', onChange);
         else if (mq.addListener) mq.addListener(onChange);
       }
@@ -5591,6 +5767,7 @@
     offlineFontAssets: offlineFontAssets,
     apiUrl: apiUrl,
     toggleTheme: toggleTheme,
+    applySystemTheme: applySystemTheme,
     currentEditorFontSize: currentEditorFontSize,
     setEditorFontSize: setEditorFontSize,
     adjustEditorFontSize: adjustEditorFontSize,

@@ -7,7 +7,6 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -58,16 +57,17 @@ public class MainActivity extends Activity {
     private static final String START_URL = "file:///android_asset/offline.html";
     private static final int PAPER = Color.WHITE;
     private static final int INK = Color.rgb(0x0B, 0x0B, 0x0B);
-    private static final String THEME_PREFS = "nw_mobile_theme";
-    private static final String THEME_DARK = "dark";
-    private static final String THEME_FOLLOWS_SYSTEM = "followsSystem";
     private static final int REQUEST_PICK_BACKUP = 4011;
 
     private WebView webView;
     private View bootCover;
     private ExportBridge exportBridge;
     private boolean backupPickInFlight = false;
-    private int appliedApplicationNightMode = Integer.MIN_VALUE;
+    private boolean lastSystemDark = false;
+    // R339: a manual day/night choice lasts only inside this open Activity; every launch starts in follow mode.
+    private volatile boolean sessionFollowsSystem = true;
+    // Only a fallback if the page never reports its first painted frame; the normal handoff is bootReady().
+    private static final long BOOT_COVER_TIMEOUT_MS = 30000;
     private final Runnable hideBootCover = new Runnable() {
         @Override
         public void run() {
@@ -82,19 +82,18 @@ public class MainActivity extends Activity {
     @SuppressLint({"SetJavaScriptEnabled", "SetJavaScriptCanAccessClipboard"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // R334: pick the launch window and splash colours before the first frame.
-        SharedPreferences themePrefs = getSharedPreferences(THEME_PREFS, MODE_PRIVATE);
-        boolean followsSystem = themePrefs.contains(THEME_FOLLOWS_SYSTEM)
-            ? themePrefs.getBoolean(THEME_FOLLOWS_SYSTEM, true)
-            : !themePrefs.contains(THEME_DARK);
-        boolean launchDark = followsSystem ? isSystemNightMode() : themePrefs.getBoolean(THEME_DARK, false);
+        // R339: every fresh launch follows the phone again. Older versions stored an app-wide
+        // night override in UiModeManager; clear it before choosing the launch window and splash.
+        resetApplicationNightMode();
+        boolean systemDark = isSystemNightMode();
+        lastSystemDark = systemDark;
+        boolean launchDark = systemDark;
         int launchTheme = getResources().getIdentifier(
             launchDark ? "AppThemeDark" : "AppThemeLight", "style", getPackageName());
         if (launchTheme != 0) setTheme(launchTheme);
         else setTheme(launchDark ? android.R.style.Theme_Material_NoActionBar
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
-        applyApplicationNightMode(followsSystem, launchDark);
 
         webView = new WebView(this);
         webView.setBackgroundColor(launchDark ? INK : PAPER);
@@ -132,6 +131,12 @@ public class MainActivity extends Activity {
                 // 只允许加载应用私有资产；远程页面不进入带原生导出接口的 WebView。
                 return !"file".equalsIgnoreCase(scheme);
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                syncFollowedSystemTheme();
+            }
         });
 
         // R336: draw the same loading page natively on the first app frame. It stays above
@@ -155,24 +160,21 @@ public class MainActivity extends Activity {
             });
         }
 
-        if (savedInstanceState != null) {
-            if (webView.restoreState(savedInstanceState) == null) webView.loadUrl(START_URL);
-        } else {
-            webView.loadUrl(START_URL);
-        }
-        webView.postDelayed(hideBootCover, 3500);
+        // Always load the fresh URL: a restored page from an earlier run must not bring back a manual theme.
+        webView.loadUrl(launchUrl(systemDark));
+        webView.postDelayed(hideBootCover, BOOT_COVER_TIMEOUT_MS);
+    }
+
+    /** R339: the first page always starts automatic, using the same light/dark value as the launch window. */
+    private String launchUrl(boolean dark) {
+        String theme = dark ? "dark" : "light";
+        return START_URL + "?nwSystemTheme=" + theme + "&nwLaunchTheme=" + theme + "&nwFollowsSystem=1";
     }
 
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        if (webView != null) webView.saveState(outState);
-        super.onSaveInstanceState(outState);
     }
 
     // R317：自动备份的恢复按钮交给系统文件选择器，用户可挑选任意一份本应用
@@ -222,6 +224,36 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        syncFollowedSystemTheme();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean systemDark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean changed = systemDark != lastSystemDark;
+        lastSystemDark = systemDark;
+        if (!changed) return;
+        if (!sessionFollowsSystem) return;
+        applySystemBars(systemDark);
+        syncWebSystemTheme(systemDark);
+    }
+
+    /** 仍在跟随系统时，把当前系统深浅同时推给原生栏和已经切换过配置的 WebView。 */
+    private void syncFollowedSystemTheme() {
+        if (!sessionFollowsSystem) return;
+        boolean dark = isSystemNightMode();
+        lastSystemDark = dark;
+        applySystemBars(dark);
+        syncWebSystemTheme(dark);
+    }
+
+    private void syncWebSystemTheme(boolean dark) {
+        WebView view = webView;
+        if (view == null) return;
+        String script = "window.__NWM__ && typeof window.__NWM__.applySystemTheme === 'function' && window.__NWM__.applySystemTheme('"
+            + (dark ? "dark" : "light") + "');";
+        view.evaluateJavascript(script, null);
     }
 
     @Override
@@ -242,20 +274,15 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * R334: Android 12+ remembers an app-specific night mode and uses it for the
-     * system starting window too. AUTO keeps following the phone when the reader
-     * has not made an explicit choice inside the app.
+     * R339: do not store a manual theme as an app-wide night override. AUTO only clears
+     * any leftover preference written by R334-R338 so the next launch follows the phone again.
      */
-    private void applyApplicationNightMode(boolean followsSystem, boolean dark) {
+    private void resetApplicationNightMode() {
         if (Build.VERSION.SDK_INT < 31) return;
-        int mode = followsSystem ? UiModeManager.MODE_NIGHT_AUTO
-            : (dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO);
-        if (mode == appliedApplicationNightMode) return;
         try {
             UiModeManager manager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
             if (manager == null) return;
-            manager.setApplicationNightMode(mode);
-            appliedApplicationNightMode = mode;
+            manager.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO);
         } catch (Throwable ignored) {
             // Older/vendor ROMs still get the matching windowBackground and WebView colours.
         }
@@ -297,7 +324,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setStatusBarTheme(final String theme) {
             final boolean dark = "dark".equalsIgnoreCase(theme);
-            getSharedPreferences(THEME_PREFS, MODE_PRIVATE).edit().putBoolean(THEME_DARK, dark).apply();
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() { applySystemBars(dark); }
@@ -307,14 +333,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setApplicationTheme(final String theme, final boolean followsSystem) {
             final boolean dark = "dark".equalsIgnoreCase(theme);
-            getSharedPreferences(THEME_PREFS, MODE_PRIVATE).edit()
-                .putBoolean(THEME_DARK, dark)
-                .putBoolean(THEME_FOLLOWS_SYSTEM, followsSystem)
-                .apply();
+            // Remember only in this Activity instance; never carry a manual choice into a fresh launch.
+            sessionFollowsSystem = followsSystem;
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    applyApplicationNightMode(followsSystem, dark);
                     applySystemBars(dark);
                 }
             });
