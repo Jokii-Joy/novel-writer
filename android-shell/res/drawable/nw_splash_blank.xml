@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- R335: no logo in the Android 12+ launch window; keep only its themed paper. -->
+<!-- R335/R344: no logo in the Android 12+ launch window; keep only its themed paper.
+     BootCoverView paints the single visible loading artwork after the app starts. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="@android:color/transparent" />
     <size android:width="288dp" android:height="288dp" />

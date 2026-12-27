@@ -9,9 +9,10 @@ import android.os.Build;
 import android.view.View;
 
 /**
- * R336：应用第一帧就是网页里的加载页，不再等 13MB 离线单文件解析完才出现。
+ * R336：应用第一帧就是加载页，不再等约 13MB 离线单文件解析完才出现。
+ * R344：系统启动窗口不再画会被各厂商缩放的图标，这是唯一可见的启动图，固定 52dp。
  * 纯代码绘制，尺寸/颜色/字距与 mobile/style.css 的 .boot-screen 一致（白描，无动画）。
- * WebView 真正完成首屏渲染后由 bootReady 桥移除；另有超时兜底，绝不停在遮罩。
+ * WebView 在首帧之后才在其下方初始化；完成首屏渲染后由 bootReady 桥移除，另有超时兜底。
  */
 final class BootCoverView extends View {
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

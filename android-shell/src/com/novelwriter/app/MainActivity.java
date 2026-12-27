@@ -18,6 +18,7 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -95,9 +96,53 @@ public class MainActivity extends Activity {
             : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(launchDark ? INK : PAPER);
-        WebSettings settings = webView.getSettings();
+        // R344: the system starting window is only paper. Android 12+ rescales splash artwork
+        // as an adaptive icon, differently across ROMs, so the first (and only) artwork is
+        // the native cover drawn at its final 52dp size. Do not construct WebView ahead of
+        // that first frame: show the lightweight cover immediately, then initialize the
+        // WebView underneath it once the cover has actually been drawn.
+        final FrameLayout launchRoot = new FrameLayout(this);
+        launchRoot.setBackgroundColor(launchDark ? INK : PAPER);
+        bootCover = new BootCoverView(this, launchDark);
+        launchRoot.addView(bootCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(launchRoot, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applySystemBars(launchDark);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Retreat the blank starting window at once instead of animating an icon towards
+            // the launcher. The cover underneath has the same final size as the web loader.
+            getSplashScreen().setOnExitAnimationListener(new SplashScreen.OnExitAnimationListener() {
+                @Override
+                public void onSplashScreenExit(SplashScreenView splashScreenView) {
+                    splashScreenView.remove();
+                }
+            });
+        }
+        launchRoot.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener() {
+            private boolean scheduled = false;
+
+            @Override
+            public void onDraw() {
+                if (scheduled) return;
+                scheduled = true;
+                // A normal UI message runs after this draw pass, never inside it.
+                launchRoot.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        createWebView(launchRoot, launchDark);
+                    }
+                });
+            }
+        });
+    }
+
+    /** R344: initialize the heavy WebView only after the native loading page is on screen. */
+    private void createWebView(FrameLayout launchRoot, boolean launchDark) {
+        if (webView != null || isFinishing() || isDestroyed()) return;
+        // The system may have changed while the first frame was being drawn.
+        boolean currentDark = sessionFollowsSystem ? isSystemNightMode() : launchDark;
+        WebView view = new WebView(this);
+        view.setBackgroundColor(currentDark ? INK : PAPER);
+        WebSettings settings = view.getSettings();
 
         // 页面本体是随包携带的可信本地 HTML；脚本和同步逻辑全部来自它。
         settings.setJavaScriptEnabled(true);
@@ -119,12 +164,12 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        webView.setWebChromeClient(new WebChromeClient());
+        view.setWebChromeClient(new WebChromeClient());
         // R292：整本导出时把生成的 TXT/DOCX 字节交给原生层保存。只注册给这份
         // 本地可信页面；WebView 不导航到远程页面（见下方 shouldOverrideUrlLoading）。
         exportBridge = new ExportBridge();
-        webView.addJavascriptInterface(exportBridge, "NWAndroid");
-        webView.setWebViewClient(new WebViewClient() {
+        view.addJavascriptInterface(exportBridge, "NWAndroid");
+        view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = request.getUrl().getScheme();
@@ -138,31 +183,13 @@ public class MainActivity extends Activity {
                 syncFollowedSystemTheme();
             }
         });
-
-        // R336: draw the same loading page natively on the first app frame. It stays above
-        // WebView only until the page reports two painted frames, so parsing the large offline
-        // snapshot never shows an empty paper first.
-        FrameLayout launchRoot = new FrameLayout(this);
-        launchRoot.setBackgroundColor(launchDark ? INK : PAPER);
-        launchRoot.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        bootCover = new BootCoverView(this, launchDark);
-        launchRoot.addView(bootCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(launchRoot, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        applySystemBars(launchDark);
-        if (Build.VERSION.SDK_INT >= 31) {
-            // The system splash already shows this same loading artwork; hand straight over
-            // to the native page instead of animating the artwork towards the launcher icon.
-            getSplashScreen().setOnExitAnimationListener(new SplashScreen.OnExitAnimationListener() {
-                @Override
-                public void onSplashScreenExit(SplashScreenView splashScreenView) {
-                    splashScreenView.remove();
-                }
-            });
-        }
-
+        webView = view;
+        // Under the cover: no frame of empty paper or unstyled HTML is exposed while loading.
+        launchRoot.addView(view, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applySystemBars(currentDark);
         // Always load the fresh URL: a restored page from an earlier run must not bring back a manual theme.
-        webView.loadUrl(launchUrl(systemDark));
-        webView.postDelayed(hideBootCover, BOOT_COVER_TIMEOUT_MS);
+        view.loadUrl(launchUrl(currentDark));
+        view.postDelayed(hideBootCover, BOOT_COVER_TIMEOUT_MS);
     }
 
     /** R339: the first page always starts automatic, using the same light/dark value as the launch window. */
