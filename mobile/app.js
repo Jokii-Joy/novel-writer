@@ -21,6 +21,8 @@
   var STORAGE_META_KEY = 'nw-mobile-state-meta-v1';
   var FONT_KEY = 'nw-mobile-editor-font-size';
   var EDITOR_FONT_KEY = 'nw-mobile-editor-font-family';
+  var DEFAULT_AUTHOR_KEY = 'nw-mobile-default-author';
+  var MAX_AUTHOR_CHARS = 120;
   var EDITOR_FONT_DEFAULT = 'hei';
   var FONT_MIN = 15;
   var FONT_MAX = 30;
@@ -29,6 +31,7 @@
   // R314：静默自动备份（原生私有文件 + 下载目录副本；浏览器用 IndexedDB）。
   var AUTO_BACKUP_DELAY = 1800;
   var AUTO_BACKUP_INTERVAL = 12000;
+  var AUTO_BACKUP_ENABLED_KEY = 'nw-mobile-auto-backup-enabled';
   var WEB_BACKUP_DB = 'nw-mobile-autobackup';
   // R327：仿宋、楷体、书宋随网页、离线文件与 APK 内嵌（GB2312 常用字 + ASCII
   // + 标点）；黑体、宋体使用设备系统字族，内嵌字库缺字时也由后面的系统字体补齐。
@@ -331,7 +334,8 @@
     sync: iconSvg('<path d="M20 11a8 8 0 0 0-14.5-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.6L20 16"/><path d="M20 20v-4h-4"/>', 16),
     menu: iconSvg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
     chevron: iconSvg('<path d="M9 5l7 7-7 7"/>', 16),
-    arrow: iconSvg('<path d="M5 12h14M13 6l6 6-6 6"/>', 16),
+    arrow: iconSvg('<path d="M5 12h14M13 6l6 6-6 6"/>', 18),
+    check: iconSvg('<path d="M5 12.5l4.2 4.2L19 7"/>', 18),
     close: iconSvg('<path d="M6 6l12 12M18 6L6 18"/>', 18),
     back: iconSvg('<path d="M19 12H5M11 6l-6 6 6 6"/>', 18),
     book: iconSvg('<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5z"/>', 28),
@@ -396,7 +400,7 @@
     var root = document.documentElement;
     root.setAttribute('data-theme', dark ? 'dark' : 'light');
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0b0b0b' : '#ffffff');
+    if (meta) meta.setAttribute('content', dark ? '#1f1f1f' : '#ffffff');
     try {
       if (window.NWAndroid && typeof window.NWAndroid.setStatusBarTheme === 'function') window.NWAndroid.setStatusBarTheme(dark ? 'dark' : 'light');
       if (window.NWAndroid && typeof window.NWAndroid.setApplicationTheme === 'function') window.NWAndroid.setApplicationTheme(dark ? 'dark' : 'light', followsSystem !== false);
@@ -477,7 +481,7 @@
     var px = clampEditorFontSize(value);
     try { window.localStorage.setItem(FONT_KEY, String(px)); } catch (e) { /* private mode: still applies to this page */ }
     var applied = applyEditorFontSize(px);
-    queueEditorCaret(true);
+    syncEditorCaretAfterFontChange();
     return applied;
   }
 
@@ -527,14 +531,14 @@
         window.__NW_OFFLINE__.ensureFont(face.family);
         if (document.fonts && typeof document.fonts.load === 'function') {
           document.fonts.load('19px "' + face.family + '"', '天地玄黄').then(function () {
-            queueEditorCaret(true);
+            syncEditorCaretAfterFontChange();
           }, function () { /* keep fallback font metrics */ });
         }
       } catch (e) { /* system fallback */ }
     }
     root.style.setProperty('--editor-font-family', face.stack);
     root.setAttribute('data-editor-font', face.id);
-    queueEditorCaret(true);
+    syncEditorCaretAfterFontChange();
     return face.id;
   }
 
@@ -555,12 +559,149 @@
   // R340: scroll only translates the already measured caret. Cache keeps the
   // sheet-relative point and the result even when the caret is out of view.
   var caretScrollCache = null;
+  // R366：正文保持纯文本；有注释标记时，用相同字体度量的着色层显示正文，
+  // 原生 textarea 继续负责输入、选区与长按。没有标记的章节仍直接显示原生文字。
+  var editorNotePaintCache = { paint: null, text: null, sig: '', hasMarks: false };
+  // R370：光标不再按整条字体框的几何中心定位，改按当前字体的实际中文字形轮廓取中心。
+  var caretMetricCanvas = null;
+  var caretMetricCache = { key: '', fontAsc: null, fontDesc: 0, inkAsc: 0, inkDesc: 0 };
+
+  function editorNotePaintRanges(value) {
+    var parsed = parseChapterNotes(value);
+    var valid = Object.create(null);
+    var ranges = [];
+    var i;
+    for (i = 0; i < parsed.notes.length; i += 1) {
+      var def = parsed.notes[i];
+      if (def.number > 0) valid[def.number] = true;
+    }
+    var bodyLimit = parsed.hasSection ? parsed.bodyText.length : value.length;
+    var re = /\[注(\d+)\]/g;
+    var match;
+    while ((match = re.exec(value))) {
+      if (match.index >= bodyLimit) break;
+      if (!valid[Number(match[1])]) continue;
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+    }
+    for (i = 0; i < parsed.notes.length; i += 1) {
+      var note = parsed.notes[i];
+      if (note.number <= 0) continue;
+      ranges.push({ start: note.rawStart, end: note.rawStart + 3 + String(note.number).length });
+    }
+    return ranges;
+  }
+
+  function syncEditorNotePaint() {
+    var area = document.getElementById('editorArea');
+    var layer = document.getElementById('editorNoteLayer');
+    var paint = document.getElementById('editorNotePaint');
+    if (!area || !layer || !paint) return;
+    var sheet = layer.parentNode;
+    var cs;
+    try { cs = window.getComputedStyle(area); } catch (e) { return; }
+    var sheetRect = sheet.getBoundingClientRect();
+    var areaRect = area.getBoundingClientRect();
+    if (!area.clientWidth || !area.clientHeight || areaRect.width <= 0 || areaRect.height <= 0) {
+      layer.style.display = 'none';
+      sheet.classList.remove('is-note-painted');
+      return;
+    }
+    var copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing',
+      'wordSpacing', 'lineHeight', 'textTransform', 'textAlign', 'textIndent', 'direction', 'textWrapStyle',
+      'overflowWrap', 'wordBreak', 'tabSize', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'];
+    var sigParts = [area.clientWidth];
+    for (var i = 0; i < copied.length; i += 1) sigParts.push(cs[copied[i]]);
+    var sig = sigParts.join('|');
+    var text = String(area.value == null ? '' : area.value);
+    if (editorNotePaintCache.paint !== paint || editorNotePaintCache.text !== text || editorNotePaintCache.sig !== sig) {
+      paint.textContent = '';
+      var ranges = editorNotePaintRanges(text);
+      editorNotePaintCache = { paint: paint, text: text, sig: sig, hasMarks: ranges.length > 0 };
+      var at = 0;
+      for (var r = 0; r < ranges.length; r += 1) {
+        var range = ranges[r];
+        if (range.start > at) paint.appendChild(document.createTextNode(text.slice(at, range.start)));
+        var mark = document.createElement('span');
+        mark.className = 'editor-note-mark';
+        mark.setAttribute('data-note-start', String(range.start));
+        mark.setAttribute('data-note-end', String(range.end));
+        mark.textContent = text.slice(range.start, range.end);
+        paint.appendChild(mark);
+        at = range.end;
+      }
+      if (at < text.length) paint.appendChild(document.createTextNode(text.slice(at)));
+      paint.style.position = 'absolute'; paint.style.left = '0'; paint.style.top = '0';
+      paint.style.margin = '0'; paint.style.border = '0'; paint.style.boxSizing = 'border-box';
+      paint.style.whiteSpace = 'pre-wrap'; paint.style.overflow = 'visible'; paint.style.height = 'auto';
+      paint.style.color = 'var(--editor-ink)';
+      paint.style.width = area.clientWidth + 'px';
+      for (var s = 0; s < copied.length; s += 1) {
+        try { paint.style[copied[s]] = cs[copied[s]]; } catch (e2) { /* old WebView */ }
+      }
+    }
+    layer.style.left = (areaRect.left - sheetRect.left) + 'px';
+    layer.style.top = (areaRect.top - sheetRect.top) + 'px';
+    layer.style.width = area.clientWidth + 'px';
+    layer.style.height = area.clientHeight + 'px';
+    paint.style.transform = 'translate3d(' + (-area.scrollLeft) + 'px,' + (-area.scrollTop) + 'px,0)';
+    layer.style.display = editorNotePaintCache.hasMarks ? 'block' : 'none';
+    if (editorNotePaintCache.hasMarks) sheet.classList.add('is-note-painted');
+    else sheet.classList.remove('is-note-painted');
+  }
+
+  // R370：即使靠键盘方向键或选区手柄移动，折叠光标也不能停在注号内部。
+  function snapEditorNoteCaret(area) {
+    if (!area || composingEditor) return false;
+    var start = Number(area.selectionStart);
+    var end = Number(area.selectionEnd);
+    if (!isFinite(start) || !isFinite(end) || start !== end) return false;
+    var ranges = editorNotePaintRanges(String(area.value == null ? '' : area.value));
+    for (var i = 0; i < ranges.length; i += 1) {
+      var range = ranges[i];
+      if (start > range.start && (start < range.end || (start === range.end && caretKeyAffinity === 'downstream'))) {
+        var target = caretKeyAffinity === 'downstream' ? range.start : range.end;
+        try { area.setSelectionRange(target, target); } catch (e) { return false; }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function syncEditorNotePaintScroll() {
+    var area = document.getElementById('editorArea');
+    var paint = document.getElementById('editorNotePaint');
+    if (!area || !paint) return;
+    paint.style.transform = 'translate3d(' + (-area.scrollLeft) + 'px,' + (-area.scrollTop) + 'px,0)';
+  }
 
   function hideEditorCaret() {
     var caret = document.getElementById('editorCaret');
     if (!caret) return;
     caret.classList.remove('is-visible');
     caret.classList.remove('is-blink');
+  }
+
+  function editorCaretFontMetrics(cs) {
+    var key = [cs.fontStyle, cs.fontWeight, cs.fontSize, cs.fontFamily].join('|');
+    if (caretMetricCache.key === key) return caretMetricCache;
+    var next = { key: '', fontAsc: null, fontDesc: 0, inkAsc: 0, inkDesc: 0 };
+    try {
+      if (!caretMetricCanvas) caretMetricCanvas = document.createElement('canvas');
+      var ctx = caretMetricCanvas.getContext('2d');
+      ctx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      var m = ctx.measureText('国');
+      var fa = Number(m.fontBoundingBoxAscent), fd = Number(m.fontBoundingBoxDescent);
+      var ia = Number(m.actualBoundingBoxAscent), id = Number(m.actualBoundingBoxDescent);
+      if (isFinite(ia) && ia > 0 && isFinite(id) && id >= 0) {
+        next.inkAsc = ia;
+        next.inkDesc = id;
+        if (isFinite(fa) && fa > 0) next.fontAsc = fa;
+        if (isFinite(fd) && fd > 0) next.fontDesc = fd;
+        next.key = key;
+      }
+    } catch (e) { next = { key: '', fontAsc: null, fontDesc: 0, inkAsc: 0, inkDesc: 0 }; }
+    caretMetricCache = next;
+    return next;
   }
 
   function syncEditorCaret(resetBlink) {
@@ -572,7 +713,7 @@
     try { active = document.activeElement === area; } catch (e) { /* ignore */ }
     var start = 0, end = 0;
     try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { hideEditorCaret(); return; }
-    if (!active || composingEditor || start !== end || start == null ||
+    if ((!active && !editorCaretResting) || composingEditor || start !== end || start == null ||
         document.documentElement.classList.contains('is-composing')) {
       hideEditorCaret();
       return;
@@ -602,7 +743,12 @@
     var fontPx = parseFloat(cs.fontSize) || 19;
     var linePx = parseFloat(cs.lineHeight);
     if (!isFinite(linePx)) linePx = fontPx * 1.5;
-    var caretHeight = Math.max(fontPx * 1.1, linePx * 0.88, 18);
+    // R370：归纳不同字体的字面上下差异，让每个字号下的墨线都与中文字形视觉居中。
+    var caretHeight = Math.max(18, Math.round(Math.min(fontPx * 1.08, linePx * 0.6) * 10) / 10);
+    var fontMetric = editorCaretFontMetrics(cs);
+    var caretInkTop = fontMetric.fontAsc == null ? null :
+      fontMetric.fontAsc + (fontMetric.inkDesc - fontMetric.inkAsc) / 2 - caretHeight / 2;
+    var caretFallbackShift = fontPx * 0.03;
     var caretWidth = Math.max(2, Math.round(fontPx * 0.105 * 10) / 10);
     var sigParts = [area.clientWidth];
     for (var s = 0; s < copied.length; s += 1) sigParts.push(cs[copied[s]]);
@@ -659,10 +805,9 @@
       caretRange.setStart(textNode, paraOffset);
       caretRange.setEnd(textNode, paraOffset);
       glyphRect = caretRange.getBoundingClientRect();
-      // R329：软折行交界处，Range 的默认落点贴着上一行尾；再量下一个字，
-      // 若它被折到下一行，就有两侧落点。点按/左移决定取下一行首，其余取上一行尾。
-      if (paraOffset < currentPara.length && caretKeyAffinity !== 'upstream' &&
-          (caretKeyAffinity === 'downstream' || caretTapY != null)) {
+      // R381：软折行交界处始终量下一个字，和原生光标的默认下一行行首一致；
+      // 只有明确点按上一行时才留在上一行尾，避免自绘线与原生手柄各指一行。
+      if (paraOffset < currentPara.length) {
         var nextLen = 1;
         if (paraOffset + 1 < currentPara.length) {
           var firstCode = currentPara.charCodeAt(paraOffset);
@@ -683,20 +828,21 @@
       glyphRect = marker.getBoundingClientRect();
     }
     if (nextRect && glyphRect && nextRect.top - glyphRect.top > linePx * 0.5) {
-      var preferDownstream = caretKeyAffinity === 'downstream';
+      var preferDownstream = caretKeyAffinity !== 'upstream';
       if (!preferDownstream && caretTapY != null) {
-        var upAdjust = ((glyphRect.height || fontPx) - caretHeight) / 2;
-        var downAdjust = ((nextRect.height || fontPx) - caretHeight) / 2;
-        var upY = topBase + (glyphRect.top - mirrorRect.top) + upAdjust;
-        var downY = topBase + (nextRect.top - mirrorRect.top) + downAdjust;
+        var upY = topBase + (glyphRect.top - mirrorRect.top) + (caretInkTop == null ?
+          ((glyphRect.height || fontPx) - caretHeight) / 2 + caretFallbackShift : caretInkTop);
+        var downY = topBase + (nextRect.top - mirrorRect.top) + (caretInkTop == null ?
+          ((nextRect.height || fontPx) - caretHeight) / 2 + caretFallbackShift : caretInkTop);
         var boundaryY = (upY + downY) / 2 + caretHeight / 2;
         preferDownstream = caretTapY >= boundaryY;
       }
       if (preferDownstream) glyphRect = nextRect;
     }
-    var x = (areaRect.left - sheetRect.left) + (glyphRect.left - mirrorRect.left) - area.scrollLeft;
+    // R381：原生插入手柄的尖对准插入边界的中心；自绘线的中心也要落在这条竖线上。
+    var x = (areaRect.left - sheetRect.left) + (glyphRect.left - mirrorRect.left) - area.scrollLeft - caretWidth / 2;
     var y = (areaRect.top - sheetRect.top) + topBase + (glyphRect.top - mirrorRect.top) - area.scrollTop +
-      ((glyphRect.height || fontPx) - caretHeight) / 2;
+      (caretInkTop == null ? ((glyphRect.height || fontPx) - caretHeight) / 2 + caretFallbackShift : caretInkTop);
     m.textContent = '';
     caretScrollCache = {
       start: start, x: x, y: y,
@@ -720,6 +866,151 @@
     }
   }
 
+  // R393：落款跟随正文字体，但不进入 textarea。正文原样保留，落款在独立的只读层里右对齐。
+  function editorColophonChapterContent(chapterId) {
+    var id = String(chapterId);
+    var i;
+    var drafts = state.drafts && typeof state.drafts === 'object' ? state.drafts : {};
+    if (Object.prototype.hasOwnProperty.call(drafts, id) && drafts[id]) {
+      return String(drafts[id].content == null ? '' : drafts[id].content);
+    }
+    for (i in drafts) {
+      if (Object.prototype.hasOwnProperty.call(drafts, i) && drafts[i] && String(drafts[i].chapterId) === id) {
+        return String(drafts[i].content == null ? '' : drafts[i].content);
+      }
+    }
+    var chapter = findChapter(state.bookId, id);
+    return chapter ? String(chapter.content == null ? '' : chapter.content) : '';
+  }
+
+  function editorColophonInfo(book, chapter, value) {
+    var date = colophonDateOf(book);
+    if (!date || !chapter || !value || !/\S/.test(value)) return null;
+    var chapters = Array.isArray(book.chapters) ? book.chapters : [];
+    var index = findChapterIndex(book, chapter.id);
+    if (index < 0) return null;
+    for (var i = index + 1; i < chapters.length; i += 1) {
+      if (/\S/.test(editorColophonChapterContent(chapters[i].id))) return null;
+    }
+    var lines = value.split('\n');
+    var last = -1;
+    for (var n = lines.length - 1; n >= 0; n -= 1) {
+      if (/\S/.test(lines[n])) { last = n; break; }
+    }
+    if (last < 0) return null;
+    return { date: date, trailing: lines.length - 1 - last };
+  }
+
+  function syncEditorColophonScroll() {
+    var area = document.getElementById('editorArea');
+    var layer = document.getElementById('editorColophon');
+    if (!area || !layer || layer.hidden || colophonLayout.top == null) return;
+    layer.style.transform = 'translate3d(' + (-area.scrollLeft) + 'px,' + (colophonLayout.top - area.scrollTop) + 'px,0)';
+  }
+
+  // 不镜像全文：以原生滚动内容底部为基础，扣掉末尾空行的行高，再决定需要预留的落款空间。
+  function editorColophonContentBottom(area, basePad) {
+    var natural = Number(area.scrollHeight || 0);
+    var bottom = Math.max(0, natural - basePad);
+    // textarea 比正文高时，scrollHeight 会被撑到视口高度，不能当作正文底部。
+    if (natural > Number(area.clientHeight || 0)) return bottom;
+    var scrollTop = area.scrollTop;
+    var flex = area.style.flex, height = area.style.height;
+    var maxHeight = area.style.maxHeight, minHeight = area.style.minHeight;
+    try {
+      area.style.flex = 'none'; area.style.height = '1px';
+      area.style.maxHeight = '1px'; area.style.minHeight = '0';
+      bottom = Math.max(0, Number(area.scrollHeight || 0) - basePad);
+    } finally {
+      area.style.flex = flex; area.style.height = height;
+      area.style.maxHeight = maxHeight; area.style.minHeight = minHeight;
+      void area.offsetHeight;
+      area.scrollTop = scrollTop;
+    }
+    return bottom;
+  }
+
+  function syncEditorColophon() {
+    var area = document.getElementById('editorArea');
+    var layer = document.getElementById('editorColophon');
+    if (!area || !layer) { colophonLayout.top = null; colophonLayout.line = null; return; }
+    var info = null;
+    if (state.view === 'editor') {
+      var ctx = resolveEditorContext();
+      if (ctx && ctx.book && ctx.chapter) info = editorColophonInfo(ctx.book, ctx.chapter, String(area.value == null ? '' : area.value));
+    }
+    // 先撤掉上一次为落款预留的底部空间，才能读到正文自然的滚动底部。
+    if (area.style.paddingBottom) area.style.paddingBottom = '';
+    if (!info || !area.clientWidth || !area.clientHeight) {
+      layer.hidden = true;
+      layer.textContent = '';
+      colophonLayout.top = null; colophonLayout.line = null;
+      return;
+    }
+    var cs;
+    try { cs = window.getComputedStyle(area); } catch (e) { return; }
+    var fontPx = parseFloat(cs.fontSize) || 19;
+    var linePx = parseFloat(cs.lineHeight);
+    if (!isFinite(linePx) || linePx <= 0) linePx = fontPx * 2;
+    var basePad = parseFloat(cs.paddingBottom) || 0;
+    var contentBottom = editorColophonContentBottom(area, basePad);
+    var lastBottom = contentBottom - info.trailing * linePx;
+    var footerTop = Math.max(lastBottom + 2 * linePx, contentBottom);
+    var reserve = Math.ceil(Math.max(linePx, footerTop + linePx - contentBottom));
+    area.style.paddingBottom = (basePad + reserve) + 'px';
+    var sheet = layer.parentNode;
+    var sheetRect = sheet.getBoundingClientRect();
+    var areaRect = area.getBoundingClientRect();
+    layer.textContent = formatColophonDate(info.date);
+    layer.hidden = false;
+    var copied = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'letterSpacing',
+      'wordSpacing', 'textTransform', 'direction', 'fontStretch', 'fontKerning'];
+    for (var i = 0; i < copied.length; i += 1) {
+      try { layer.style[copied[i]] = cs[copied[i]]; } catch (e2) { /* old WebView */ }
+    }
+    layer.style.position = 'absolute';
+    layer.style.left = (areaRect.left - sheetRect.left) + 'px';
+    layer.style.top = (areaRect.top - sheetRect.top) + 'px';
+    layer.style.width = area.clientWidth + 'px';
+    layer.style.height = linePx + 'px';
+    layer.style.lineHeight = linePx + 'px';
+    layer.style.margin = '0'; layer.style.border = '0'; layer.style.boxSizing = 'border-box';
+    layer.style.paddingTop = '0'; layer.style.paddingBottom = '0';
+    layer.style.paddingLeft = cs.paddingLeft; layer.style.paddingRight = cs.paddingRight;
+    layer.style.textAlign = 'right'; layer.style.textIndent = '0'; layer.style.whiteSpace = 'nowrap';
+    colophonLayout.top = footerTop;
+    colophonLayout.line = linePx;
+    syncEditorColophonScroll();
+  }
+
+  // R394：只在正文已离开文首时显示；返回顶部不改正文、选区或撤销栈。
+  function syncEditorTopReturnUi() {
+    var btn = document.getElementById('editorTopBack');
+    var area = document.getElementById('editorArea');
+    if (!btn || !area) return;
+    var away = state.view === 'editor' && Number(area.scrollTop) > 0.5;
+    btn.hidden = !away;
+  }
+
+  function returnToEditorTop() {
+    if (state.view !== 'editor') return false;
+    var area = document.getElementById('editorArea');
+    if (!area) return false;
+    // R395：光标远离页首时，保持输入焦点会让内核在软键盘收起的尺寸变化中把正文滚回光标。
+    // 先退出输入并拦住建盘动画期间的自动回滚，再回到真正的文首。
+    try {
+      if (document.activeElement === area) area.blur();
+    } catch (e) { /* ignore */ }
+    editorTopSettleUntil = Date.now() + 450;
+    area.scrollTop = 0;
+    syncEditorColophonScroll();
+    syncEditorNotePaintScroll();
+    syncEditorTopReturnUi();
+    syncEditorCaretOnScroll();
+    queueEditorCaret(false);
+    return true;
+  }
+
   function queueEditorCaret(resetBlink) {
     caretScrollCache = null;
     if (resetBlink) caretResetPending = true;
@@ -729,8 +1020,33 @@
       caretUpdateFrame = 0;
       var reset = caretResetPending;
       caretResetPending = false;
+      if (Date.now() < editorTopSettleUntil && state.view === 'editor') {
+        var pinArea = document.getElementById('editorArea');
+        if (pinArea && Number(pinArea.scrollTop) > 0) pinArea.scrollTop = 0;
+      }
+      syncEditorColophon();
+      syncEditorNotePaint();
+      syncEditorTopReturnUi();
       syncEditorCaret(reset);
     });
+  }
+
+  function editorScrollTopLimit(area, value) {
+    var max = Math.max(0, Number(area.scrollHeight || 0) - Number(area.clientHeight || 0));
+    return Math.max(0, Math.min(max, Number(value) || 0));
+  }
+
+  // R369：字号或字族变化后，先按新行高把光标留在可视区域，再重画定位线。
+  function syncEditorCaretAfterFontChange() {
+    var area = document.getElementById('editorArea');
+    if (area && state.view === 'editor') {
+      var position = Number(area.selectionStart);
+      if (!isFinite(position)) position = String(area.value || '').length;
+      area.scrollTop = editorScrollTopLimit(area, editorScrollTarget(area, position));
+    }
+    syncEditorColophon();
+    syncEditorTopReturnUi();
+    queueEditorCaret(true);
   }
 
   function syncEditorCaretOnScroll() {
@@ -742,7 +1058,7 @@
     try { active = document.activeElement === area; } catch (e) { active = false; }
     var start = null, end = null;
     try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { start = null; }
-    if (!active || composingEditor || start == null || start !== end || start !== cache.start ||
+    if ((!active && !editorCaretResting) || composingEditor || start == null || start !== end || start !== cache.start ||
         document.documentElement.classList.contains('is-composing')) {
       caretScrollCache = null;
       queueEditorCaret(false);
@@ -789,7 +1105,7 @@
       var active = face.id === current;
       html += '<button type="button" class="font-picker-item' + (active ? ' is-current' : '') + '" data-action="pick-editor-font" data-font="' + esc(face.id) + '"' + (active ? ' aria-current="true"' : '') + '>' +
         '<span class="font-picker-name">' + esc(face.label) + '</span>' +
-        (active ? '<span class="font-picker-check" aria-hidden="true">✓</span>' : '') +
+        (active ? '<span class="font-picker-check" aria-hidden="true">' + ICON.check + '</span>' : '') +
         '</button>';
     }
     return html;
@@ -822,15 +1138,16 @@
   // -------------------------------------------------------------------------
 
   var PUNCT_KEYS = [
-    { key: '\u3000\u3000', label: 'Tab', name: '两个全角空格缩进', tab: true },
     { key: '，', label: '，', name: '逗号' },
     { key: '。', label: '。', name: '句号' },
+    { open: '“', close: '”', label: '“”', name: '双引号' },
     { key: '：', label: '：', name: '冒号' },
-    { open: '“', close: '”', label: '“”', name: '双引号' }
+    { key: '？', label: '？', name: '问号' },
+    { key: '！', label: '！', name: '感叹号' }
   ];
 
   // R287：每个章节各留一份轻量撤销栈（只存输入前的快照，最多 80 步 / 60 万字符）。
-  // 原生的 beforeinput 捕捉键入、删除、粘贴与输入法落字；点按标点/Tab 时由
+  // 原生的 beforeinput 捕捉键入、删除、粘贴与输入法落字；点按标点时由
   // insertPunctuation 在改字前手动留快照。没有任何网络调用，离线也可用。
   var UNDO_MAX_STEPS = 80;
   var UNDO_MAX_CHARS = 600000;
@@ -909,13 +1226,14 @@
   }
 
   function renderPunctBar() {
-    var html = '<div class="punct-bar" id="punctBar" role="toolbar" aria-label="常用标点与缩进">';
+    var html = '<div class="punct-bar" id="punctBar" role="toolbar" aria-label="常用标点">';
     for (var i = 0; i < PUNCT_KEYS.length; i += 1) {
       var k = PUNCT_KEYS[i];
       var open = k.open || k.key || '';
       var close = k.close || '';
-      html += '<button type="button" class="punct-key' + (k.tab ? ' punct-tab' : '') + '" tabindex="-1" aria-label="插入' + esc(k.name) + '" data-punct="' + esc(k.label) + '" data-open="' + esc(open) + '"' + (close ? ' data-close="' + esc(close) + '"' : '') + '>' + esc(k.label) + '</button>';
+      html += '<button type="button" class="punct-key" tabindex="-1" aria-label="插入' + esc(k.name) + '" data-punct="' + esc(k.label) + '" data-open="' + esc(open) + '"' + (close ? ' data-close="' + esc(close) + '"' : '') + '>' + esc(k.label) + '</button>';
     }
+    html += '<button type="button" class="punct-key punct-note" id="punctNote" data-note="1" tabindex="-1" aria-label="添加注释">注</button>';
     html += '<button type="button" class="punct-key punct-undo" id="punctUndo" data-undo="1" tabindex="-1" aria-label="撤销上一步输入" disabled aria-disabled="true">撤销</button>';
     html += '</div>';
     return html;
@@ -947,7 +1265,7 @@
       caret = start + insert.length;
     }
     var next = value.slice(0, start) + insert + value.slice(end);
-    // 点按标点/Tab 前先记下原文、原选区，撤销才能回到这一次点按之前。
+    // 点按标点前先记下原文、原选区，撤销才能回到这一次点按之前。
     captureUndoSnapshot(area, state.chapterId, false);
     if (document.activeElement !== area) {
       try { area.focus({ preventScroll: true }); } catch (e) { try { area.focus(); } catch (e2) { /* ignore */ } }
@@ -965,7 +1283,560 @@
   function activatePunctButton(btn) {
     if (!btn || btn.disabled) return;
     if (btn.getAttribute('data-undo') === '1') { undoTyping(); return; }
+    if (btn.getAttribute('data-note') === '1') { openEditorNote(); return; }
     insertPunctuation(btn);
+  }
+
+  // -------------------------------------------------------------------------
+  // R354：手动换行留一空行；章末注释以纯文本保存，引用和编号随正文一起同步。
+  // -------------------------------------------------------------------------
+
+  var NOTE_SECTION_LABEL = '【注释】';
+
+  function insertEditorParagraphBreak(area) {
+    if (!area || composingEditor) return false;
+    var value = String(area.value == null ? '' : area.value);
+    var start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
+    var end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
+    if (start > end) { var swap = start; start = end; end = swap; }
+    start = Math.max(0, Math.min(value.length, start));
+    end = Math.max(start, Math.min(value.length, end));
+    var lineStart = start > 0 ? value.lastIndexOf('\n', start - 1) + 1 : 0;
+    var lineEnd = value.indexOf('\n', start);
+    if (lineEnd < 0) lineEnd = value.length;
+    // 已经停在空段上再回车只新增一个空段，不继续叠空行。
+    var insert = start === end && value.slice(lineStart, lineEnd) === '' ? '\n' : '\n\n';
+    var next = value.slice(0, start) + insert + value.slice(end);
+    var caret = start + insert.length;
+    captureUndoSnapshot(area, state.chapterId, false);
+    if (typeof area.setRangeText === 'function') {
+      try { area.setRangeText(insert, start, end, 'end'); } catch (e) { area.value = next; }
+    } else {
+      area.value = next;
+    }
+    if (area.value !== next) area.value = next;
+    try { area.setSelectionRange(caret, caret); } catch (e) { /* ignore */ }
+    onContentInput(area);
+    caretTapY = null;
+    caretKeyAffinity = '';
+    queueEditorCaret(true);
+    return true;
+  }
+
+  function parseChapterNotes(text) {
+    var value = String(text == null ? '' : text).replace(/\r\n|\r/g, '\n');
+    var lines = value.split('\n');
+    var starts = [];
+    var at = 0;
+    var i;
+    for (i = 0; i < lines.length; i += 1) { starts.push(at); at += lines[i].length + 1; }
+    var sectionLine = -1;
+    for (i = 0; i < lines.length; i += 1) {
+      if (lines[i].replace(/^[ \t]+|[ \t]+$/g, '') === NOTE_SECTION_LABEL) sectionLine = i;
+    }
+    if (sectionLine < 0) return { hasSection: false, bodyText: value, notes: [] };
+    var notes = [];
+    var current = null;
+    for (i = sectionLine + 1; i < lines.length; i += 1) {
+      var line = lines[i];
+      var match = /^\[注(\d+)\][ \t]?([\s\S]*)$/.exec(line);
+      if (match) {
+        current = { number: Number(match[1]), content: match[2], rawStart: starts[i], contentStart: starts[i] + line.length - match[2].length };
+        notes.push(current);
+      } else if (current) {
+        current.content += '\n' + line;
+      }
+    }
+    return { hasSection: true, bodyText: lines.slice(0, sectionLine).join('\n'), notes: notes };
+  }
+
+  function canonicalChapterNotes(value) {
+    var parsed = parseChapterNotes(value);
+    if (!parsed.hasSection) return { text: value, pieces: [], bodyChanged: false };
+    var byNumber = Object.create(null);
+    var i;
+    for (i = 0; i < parsed.notes.length; i += 1) {
+      var def = parsed.notes[i];
+      if (def.number > 0 && !byNumber[def.number]) byNumber[def.number] = def;
+    }
+    var bodyRaw = parsed.bodyText;
+    var out = '';
+    var pieces = [];
+    function copyPiece(oldStart, oldEnd) {
+      if (oldEnd <= oldStart) return;
+      var chunk = bodyRaw.slice(oldStart, oldEnd);
+      pieces.push({ oldStart: oldStart, oldEnd: oldEnd, outStart: out.length, outEnd: out.length + chunk.length });
+      out += chunk;
+    }
+    var seen = Object.create(null);
+    var renumbered = Object.create(null);
+    var kept = [];
+    var re = /\[注(\d+)\]/g;
+    var match;
+    var last = 0;
+    while ((match = re.exec(bodyRaw))) {
+      copyPiece(last, match.index);
+      var oldNumber = Number(match[1]);
+      var replacement = '';
+      if (oldNumber > 0 && byNumber[oldNumber]) {
+        if (!seen[oldNumber]) {
+          seen[oldNumber] = true;
+          renumbered[oldNumber] = kept.length + 1;
+          kept.push(byNumber[oldNumber]);
+        }
+        replacement = '[注' + renumbered[oldNumber] + ']';
+      }
+      var replacementStart = out.length;
+      out += replacement;
+      pieces.push({ oldStart: match.index, oldEnd: last = match.index + match[0].length, outStart: replacementStart, outEnd: out.length });
+    }
+    copyPiece(last, bodyRaw.length);
+    var bodyEnd = out.replace(/\n+$/, '').length;
+    var clipped = [];
+    for (i = 0; i < pieces.length; i += 1) {
+      var piece = pieces[i];
+      if (piece.outStart >= bodyEnd) continue;
+      if (piece.outEnd > bodyEnd) {
+        var overflow = piece.outEnd - bodyEnd;
+        piece.outEnd = bodyEnd;
+        piece.oldEnd = Math.max(piece.oldStart, piece.oldEnd - overflow);
+      }
+      clipped.push(piece);
+    }
+    pieces = clipped;
+    out = out.slice(0, bodyEnd);
+    if (!kept.length) return { text: out, pieces: pieces, bodyChanged: true };
+    var headerOutStart = out.length;
+    out += '\n\n' + NOTE_SECTION_LABEL + '\n';
+    var oldDefsStart = parsed.notes.length ? parsed.notes[0].rawStart : value.length;
+    pieces.push({ oldStart: bodyRaw.length, oldEnd: oldDefsStart, outStart: headerOutStart, outEnd: out.length });
+    for (i = 0; i < kept.length; i += 1) {
+      if (i > 0) out += '\n';
+      var note = kept[i];
+      var prefix = '[注' + (i + 1) + '] ';
+      var prefixStart = out.length;
+      out += prefix;
+      pieces.push({ oldStart: note.rawStart, oldEnd: note.contentStart, outStart: prefixStart, outEnd: out.length });
+      var contentStart = out.length;
+      out += note.content;
+      if (note.content.length) pieces.push({ oldStart: note.contentStart, oldEnd: note.contentStart + note.content.length, outStart: contentStart, outEnd: out.length });
+    }
+    return { text: out, pieces: pieces, bodyChanged: true };
+  }
+
+  function mapCanonicalNotePosition(position, pieces, oldLength, newLength) {
+    var pos = Math.max(0, Math.min(oldLength, Number(position) || 0));
+    var best = null;
+    var bestPriority = -1;
+    var i;
+    for (i = 0; i < pieces.length; i += 1) {
+      var piece = pieces[i];
+      if (pos < piece.oldStart || pos > piece.oldEnd) continue;
+      var oldSize = piece.oldEnd - piece.oldStart;
+      var newSize = piece.outEnd - piece.outStart;
+      var rel = pos - piece.oldStart;
+      var priority = pos === piece.oldStart ? 2 : (pos === piece.oldEnd ? 1 : 0);
+      if (!best || priority > bestPriority) {
+        var mapped = piece.outStart + (oldSize === newSize ? rel : (oldSize > 0 ? Math.round(rel * newSize / oldSize) : 0));
+        best = piece;
+        bestPriority = priority;
+        var bestMapped = mapped;
+      }
+    }
+    if (best) return Math.max(0, Math.min(newLength, bestMapped));
+    var before = null;
+    var after = null;
+    for (i = 0; i < pieces.length; i += 1) {
+      var item = pieces[i];
+      if (item.oldEnd <= pos && (!before || item.oldEnd > before.oldEnd)) before = item;
+      if (item.oldStart >= pos && (!after || item.oldStart < after.oldStart)) after = item;
+    }
+    if (after) return after.outStart;
+    if (before) return before.outEnd;
+    return pos <= 0 ? 0 : newLength;
+  }
+
+  function reconcileEditorNotes(area, previousText) {
+    if (!area || !state.chapterId) return false;
+    var value = String(area.value == null ? '' : area.value);
+    var parsed = parseChapterNotes(value);
+    var prev = previousText == null ? null : parseChapterNotes(previousText);
+    if (!parsed.hasSection) {
+      if (!prev || !prev.hasSection || !prev.notes.length) return false;
+      // 标题行被改坏后，不留下一段没有引用的注释内容。
+      var lines = value.split('\n');
+      var firstDef = -1;
+      for (var li = 0; li < lines.length; li += 1) {
+        if (/^\[注\d+\]/.test(lines[li])) { firstDef = li; break; }
+      }
+      if (firstDef < 0) return false;
+      if (firstDef > 0) {
+        var prevLine = lines[firstDef - 1].replace(/^[ \t]+|[ \t]+$/g, '');
+        if (prevLine && NOTE_SECTION_LABEL.indexOf(prevLine) === 0) firstDef -= 1;
+      }
+      var cleaned = lines.slice(0, firstDef).join('\n').replace(/\n+$/, '');
+      var cs = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
+      var ce = typeof area.selectionEnd === 'number' ? area.selectionEnd : cs;
+      var rs = Math.min(cleaned.length, cs);
+      var re = Math.min(cleaned.length, Math.max(cs, ce));
+      area.value = cleaned;
+      try { area.setSelectionRange(rs, re); } catch (e) { /* ignore */ }
+      return true;
+    }
+    if (!parsed.notes.length && (!prev || !prev.hasSection || !prev.notes.length)) return false;
+    var built = canonicalChapterNotes(value);
+    if (built.text === value) return false;
+    var start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
+    var end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
+    if (start > end) { var swap = start; start = end; end = swap; }
+    area.value = built.text;
+    var nextStart = mapCanonicalNotePosition(start, built.pieces, value.length, built.text.length);
+    var nextEnd = mapCanonicalNotePosition(end, built.pieces, value.length, built.text.length);
+    if (nextStart > nextEnd) { var flip = nextStart; nextStart = nextEnd; nextEnd = flip; }
+    try { area.setSelectionRange(nextStart, nextEnd); } catch (e) { /* ignore */ }
+    return true;
+  }
+
+  function openEditorNote() {
+    var area = document.getElementById('editorArea');
+    if (!area || !state.chapterId) return;
+    var value = String(area.value == null ? '' : area.value);
+    if (reconcileEditorNotes(area, value)) { value = String(area.value || ''); onContentInput(area); }
+    var parsed = parseChapterNotes(value);
+    var base = (parsed.hasSection ? parsed.bodyText : value).replace(/\n+$/, '');
+    var start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
+    var end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
+    if (start > end) { var swap = start; start = end; end = swap; }
+    start = Math.max(0, Math.min(base.length, start));
+    end = Math.max(start, Math.min(base.length, end));
+    state.modal = { type: 'note', chapterId: String(state.chapterId), start: start, end: end, focusId: 'noteInput' };
+    renderOverlays();
+  }
+
+  function finishEditorNote(modal, rawContent) {
+    if (!modal || modal.type !== 'note') return;
+    var area = document.getElementById('editorArea');
+    if (!area || state.view !== 'editor' || String(state.chapterId || '') !== String(modal.chapterId || '')) {
+      state.modal = null;
+      renderOverlays();
+      return;
+    }
+    var value = String(area.value == null ? '' : area.value);
+    if (reconcileEditorNotes(area, value)) value = String(area.value || '');
+    var parsed = parseChapterNotes(value);
+    var base = (parsed.hasSection ? parsed.bodyText : value).replace(/\n+$/, '');
+    var start = Math.max(0, Math.min(base.length, Number(modal.start) || 0));
+    var end = Math.max(start, Math.min(base.length, Number(modal.end) || start));
+    var content = String(rawContent == null ? '' : rawContent).replace(/\r\n|\r/g, '\n').trim();
+    if (!content) return;
+
+    var marker = '[注' + (parsed.notes.length + 1) + ']';
+    var defs = [];
+    var i;
+    for (i = 0; i < parsed.notes.length; i += 1) defs.push('[注' + (i + 1) + '] ' + parsed.notes[i].content);
+    defs.push(marker + ' ' + content);
+    // 选中文字加注时保留原文，把引用接在选区之后。
+    var nextText = base.slice(0, end) + marker + base.slice(end) + '\n\n' + NOTE_SECTION_LABEL + '\n' + defs.join('\n');
+    captureUndoSnapshot(area, state.chapterId, false);
+    state.modal = null;
+    renderOverlays();
+    area.value = nextText;
+    var caret = end + marker.length;
+    try { area.focus({ preventScroll: true }); } catch (e) { try { area.focus(); } catch (e2) { /* ignore */ } }
+    try { area.setSelectionRange(caret, caret); } catch (e) { /* ignore */ }
+    onContentInput(area);
+    caretTapY = null;
+    caretKeyAffinity = '';
+    queueEditorCaret(true);
+  }
+
+  function editorNoteByNumber(parsed, number) {
+    for (var i = 0; i < parsed.notes.length; i += 1) {
+      if (Number(parsed.notes[i].number) === Number(number)) return parsed.notes[i];
+    }
+    return null;
+  }
+
+  function editorNoteMarkerAt(value, parsed, offset) {
+    var i;
+    for (i = 0; i < parsed.notes.length; i += 1) {
+      var def = parsed.notes[i];
+      var markerLength = 3 + String(def.number).length;
+      if (offset >= def.rawStart && offset <= def.rawStart + markerLength) {
+        return { kind: 'def', number: def.number, def: def, start: def.rawStart, end: def.rawStart + markerLength };
+      }
+    }
+    var bodyLimit = parsed.hasSection ? parsed.bodyText.length : value.length;
+    var re = /\[注(\d+)\]/g;
+    var match;
+    while ((match = re.exec(value))) {
+      if (match.index >= bodyLimit) break;
+      if (offset >= match.index && offset <= match.index + match[0].length && editorNoteByNumber(parsed, match[1])) {
+        return { kind: 'ref', number: Number(match[1]), start: match.index, end: match.index + match[0].length };
+      }
+    }
+    return null;
+  }
+
+  function editorScrollTarget(area, offset) {
+    var cs = window.getComputedStyle(area);
+    var mirror = document.createElement('div');
+    var props = ['boxSizing', 'width', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight', 'letterSpacing', 'wordSpacing', 'paddingTop', 'paddingRight', 'paddingLeft', 'paddingBottom', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'whiteSpace', 'overflowWrap', 'wordBreak', 'tabSize', 'textAlign', 'textIndent', 'textTransform', 'textWrapStyle'];
+    for (var i = 0; i < props.length; i += 1) mirror.style[props[i]] = cs[props[i]];
+    mirror.style.position = 'fixed';
+    mirror.style.left = '-10000px';
+    mirror.style.top = '0';
+    mirror.style.height = 'auto';
+    mirror.style.maxHeight = 'none';
+    mirror.style.overflow = 'visible';
+    mirror.style.visibility = 'hidden';
+    mirror.style.pointerEvents = 'none';
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.borderStyle = 'solid';
+    mirror.style.borderColor = 'transparent';
+    mirror.style.margin = '0';
+    mirror.textContent = String(area.value == null ? '' : area.value);
+    document.body.appendChild(mirror);
+    var y = NaN;
+    try {
+      if (mirror.firstChild) {
+        var range = document.createRange();
+        range.setStart(mirror.firstChild, Math.max(0, Math.min(mirror.firstChild.length, offset)));
+        range.collapse(true);
+        var rangeRect = range.getBoundingClientRect();
+        var rangeTop = rangeRect.top;
+        // R375：Chrome 在段末换行之后量不到折叠 Range；退回量最后一个字符，下一行再加一行高，避免跳到章末时滚回开头。
+        if ((!rangeRect.height && !rangeRect.width) && offset > 0 && offset >= mirror.firstChild.length) {
+          var lastIndex = mirror.firstChild.length - 1;
+          range.setStart(mirror.firstChild, lastIndex);
+          rangeRect = range.getBoundingClientRect();
+          rangeTop = rangeRect.top;
+          if (mirror.firstChild.data.charAt(lastIndex) === '\n') rangeTop += rangeRect.height;
+        }
+        if (rangeRect.height || rangeRect.width) y = rangeTop - mirror.getBoundingClientRect().top;
+      }
+    } catch (e) { y = NaN; }
+    if (mirror.parentNode) mirror.parentNode.removeChild(mirror);
+    if (!isFinite(y)) return area.scrollTop;
+    var maxTop = Math.max(0, area.scrollHeight - area.clientHeight);
+    // R367：镜像坐标从正文起点算，跳回上方引用时不能叠加旧的 scrollTop。
+    return Math.max(0, Math.min(maxTop, y - Math.max(40, area.clientHeight * 0.32)));
+  }
+
+  function editorJumpToNoteOffset(area, offset, savedScrollTop) {
+    offset = Math.max(0, Math.min(String(area.value || '').length, Number(offset) || 0));
+    var wasFocused = false;
+    try { wasFocused = document.activeElement === area; } catch (e) { wasFocused = false; }
+    // R369：已经处于输入状态就保持焦点；从静止页点注释跳转或返回时不主动唤起输入法。
+    editorCaretResting = !wasFocused;
+    try { area.setSelectionRange(offset, offset); } catch (e3) { /* ignore */ }
+    if (isFinite(savedScrollTop)) area.scrollTop = Math.max(0, Number(savedScrollTop));
+    else area.scrollTop = editorScrollTarget(area, offset);
+    caretTapY = null;
+    caretKeyAffinity = '';
+    rememberEditorCaret();
+    syncEditorColophonScroll();
+    syncEditorNotePaintScroll();
+    syncEditorTopReturnUi();
+    queueEditorCaret(true);
+  }
+
+  function editorOffsetFromPoint(area, clientX, clientY) {
+    if (!area || !isFinite(clientX) || !isFinite(clientY)) return -1;
+    try {
+      if (typeof document.caretPositionFromPoint === 'function') {
+        var pos = document.caretPositionFromPoint(clientX, clientY);
+        if (pos && pos.offsetNode === area && typeof pos.offset === 'number' && isFinite(pos.offset)) {
+          return Math.max(0, Math.min(String(area.value || '').length, pos.offset));
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return -1;
+  }
+
+  // R361：长按只删除真正落在 [注N] 字形范围内的注释。镜像排版量出这几个字的
+  // 逐行矩形，不把相邻文字、行尾空白或注释正文算进去。
+  // R369：镜像同步 text-wrap-style，点击和长按共用同一套字形命中；两侧各收 1px，
+  // 让紧贴标记前的位置能稳定放光标，而不是被当作点了标记。
+  function editorMarkerContainsPoint(area, start, end, clientX, clientY) {
+    if (!area || !isFinite(start) || !isFinite(end) || end <= start || !isFinite(clientX) || !isFinite(clientY)) return false;
+    var cs = window.getComputedStyle(area);
+    var mirror = document.createElement('div');
+    var props = ['boxSizing', 'width', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant', 'lineHeight', 'letterSpacing', 'wordSpacing', 'paddingTop', 'paddingRight', 'paddingLeft', 'paddingBottom', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'whiteSpace', 'overflowWrap', 'wordBreak', 'tabSize', 'textAlign', 'textIndent', 'textTransform', 'textWrapStyle'];
+    for (var i = 0; i < props.length; i += 1) mirror.style[props[i]] = cs[props[i]];
+    mirror.style.position = 'fixed';
+    mirror.style.left = '-10000px';
+    mirror.style.top = '0';
+    mirror.style.height = 'auto';
+    mirror.style.maxHeight = 'none';
+    mirror.style.overflow = 'visible';
+    mirror.style.visibility = 'hidden';
+    mirror.style.pointerEvents = 'none';
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.borderStyle = 'solid';
+    mirror.style.borderColor = 'transparent';
+    mirror.style.margin = '0';
+    mirror.textContent = String(area.value == null ? '' : area.value);
+    document.body.appendChild(mirror);
+    var inside = false;
+    try {
+      var textNode = mirror.firstChild;
+      if (textNode) {
+        var range = document.createRange();
+        range.setStart(textNode, Math.max(0, Math.min(textNode.length, start)));
+        range.setEnd(textNode, Math.max(0, Math.min(textNode.length, end)));
+        var mirrorBox = mirror.getBoundingClientRect();
+        var areaBox = area.getBoundingClientRect();
+        var rects = range.getClientRects();
+        for (var ri = 0; ri < rects.length; ri += 1) {
+          var rr = rects[ri];
+          if (rr.width <= 0 || rr.height <= 0) continue;
+          var left = areaBox.left + rr.left - mirrorBox.left - (area.scrollLeft || 0);
+          var top = areaBox.top + rr.top - mirrorBox.top - (area.scrollTop || 0);
+          var insetX = Math.min(1, rr.width / 6);
+          if (clientX >= left + insetX && clientX <= left + rr.width - insetX && clientY >= top && clientY <= top + rr.height) { inside = true; break; }
+        }
+      }
+    } catch (e) { inside = false; }
+    if (mirror.parentNode) mirror.parentNode.removeChild(mirror);
+    return inside;
+  }
+
+  function openDeleteEditorNoteConfirm(hit, parsed) {
+    if (!hit || !parsed || !editorNoteByNumber(parsed, hit.number)) return false;
+    editorNoteClickGuardUntil = Date.now() + 650;
+    state.modal = {
+      type: 'confirmDeleteNote',
+      number: Number(hit.number),
+      markerStart: Number(hit.start) || 0,
+      chapterId: String(state.chapterId || ''),
+      bookId: String(state.bookId || ''),
+      focusId: 'noteDeleteCancel'
+    };
+    renderOverlays();
+    return true;
+  }
+
+  function focusEditorAfterNoteDialog(area) {
+    if (!area) area = document.getElementById('editorArea');
+    if (!area || state.view !== 'editor' || state.modal || state.sheetOpen) return;
+    // R369：关闭确认窗只把定位线放回原处，仍默认保持键盘收起。
+    editorCaretResting = true;
+    queueEditorCaret(true);
+  }
+
+  function cancelDeleteEditorNote() {
+    var current = state.modal;
+    if (!current || current.type !== 'confirmDeleteNote') return;
+    state.modal = null;
+    renderOverlays();
+    focusEditorAfterNoteDialog(document.getElementById('editorArea'));
+  }
+
+  function confirmDeleteEditorNote() {
+    var current = state.modal;
+    if (!current || current.type !== 'confirmDeleteNote') return;
+    state.modal = null;
+    var area = document.getElementById('editorArea');
+    if (!area || state.view !== 'editor' ||
+        String(state.chapterId || '') !== String(current.chapterId || '') ||
+        String(state.bookId || '') !== String(current.bookId || '')) {
+      renderOverlays();
+      return;
+    }
+    var value = String(area.value == null ? '' : area.value);
+    var parsed = parseChapterNotes(value);
+    var hit = editorNoteMarkerAt(value, parsed, Number(current.markerStart) || 0);
+    if (!hit || Number(hit.number) !== Number(current.number)) {
+      var def = editorNoteByNumber(parsed, current.number);
+      if (!def) { renderOverlays(); return; }
+      hit = { kind: 'def', number: def.number, def: def, start: def.rawStart, end: def.rawStart + 3 + String(def.number).length };
+    }
+    renderOverlays();
+    focusEditorAfterNoteDialog(area);
+    deleteEditorNote(hit, parsed, area);
+  }
+
+  function deleteEditorNote(hit, parsed, area) {
+    if (!hit || !parsed || !parsed.hasSection || !area) return false;
+    var number = Number(hit.number);
+    if (!editorNoteByNumber(parsed, number)) return false;
+    var value = String(area.value == null ? '' : area.value);
+    var body = parsed.bodyText;
+    var nextBody = body.replace(new RegExp('\\[注' + number + '\\]', 'g'), '');
+    if (nextBody === body) return false;
+    var built = canonicalChapterNotes(nextBody + value.slice(body.length));
+    if (built.text === value) return false;
+    var keepTop = area.scrollTop || 0;
+    captureUndoSnapshot(area, state.chapterId, false);
+    editorNoteReturn = null;
+    area.value = built.text;
+    var caret = mapCanonicalNotePosition(hit.start, built.pieces, value.length, built.text.length);
+    caret = Math.max(0, Math.min(built.text.length, caret));
+    try { area.setSelectionRange(caret, caret); } catch (eSelect) { /* ignore */ }
+    area.scrollTop = keepTop;
+    onContentInput(area);
+    caretTapY = null;
+    caretKeyAffinity = '';
+    rememberEditorCaret();
+    queueEditorCaret(true);
+    return true;
+  }
+
+  function activateEditorNoteAt(lngPress, pointX, pointY, forcedOffset) {
+    var area = document.getElementById('editorArea');
+    if (!area || state.view !== 'editor' || state.modal || state.sheetOpen || composingEditor) return false;
+    var start = Number(area.selectionStart);
+    var end = Number(area.selectionEnd);
+    if (!isFinite(start)) return false;
+    if (!isFinite(end)) end = start;
+    if (start > end) { var swap = start; start = end; end = swap; }
+    var useForced = typeof forcedOffset === 'number' && isFinite(forcedOffset);
+    if (useForced) {
+      start = forcedOffset;
+      end = forcedOffset;
+    } else if (lngPress) {
+      // R361：长按以按住位置的实际字形为准，不再把注释正文或附近正文当作标记。
+      var pointOffset = editorOffsetFromPoint(area, Number(pointX), Number(pointY));
+      if (pointOffset < 0) return false;
+      start = pointOffset;
+      end = pointOffset;
+    } else if (isFinite(Number(pointX)) && isFinite(Number(pointY))) {
+      var clickOffset = editorOffsetFromPoint(area, Number(pointX), Number(pointY));
+      if (clickOffset >= 0) { start = clickOffset; end = clickOffset; }
+      else if (start !== end) return false;
+    } else if (start !== end) return false;
+    var value = String(area.value == null ? '' : area.value);
+    var parsed = parseChapterNotes(value);
+    var hit = editorNoteMarkerAt(value, parsed, start);
+    if (!hit) return false;
+    // R369：点击和长按都必须真的落在 [注N] 的字形里；标记前一个像素的落点留给光标。
+    if (!useForced && !editorMarkerContainsPoint(area, hit.start, hit.end, Number(pointX), Number(pointY))) return false;
+    var now = Date.now();
+    if (lngPress) {
+      return openDeleteEditorNoteConfirm(hit, parsed);
+    }
+    if (now < editorNoteClickGuardUntil) return true;
+    if (hit.kind === 'ref') {
+      var def = editorNoteByNumber(parsed, hit.number);
+      if (!def) return false;
+      // R367：跳转后停在注释正文末尾；返回时停在原引用标记之后。
+      editorNoteReturn = { number: hit.number, offset: hit.end, scrollTop: area.scrollTop, chapterId: String(state.chapterId), bookId: String(state.bookId || '') };
+      editorJumpToNoteOffset(area, def.contentStart + def.content.length, NaN);
+      return true;
+    }
+    if (hit.kind === 'def') {
+      var restorable = editorNoteReturn && String(editorNoteReturn.chapterId) === String(state.chapterId || '') && Number(editorNoteReturn.number) === Number(hit.number);
+      var body = parsed.hasSection ? parsed.bodyText : value;
+      var first = new RegExp('\\[注' + hit.number + '\\]').exec(body);
+      var backOffset = restorable ? editorNoteReturn.offset : (first ? first.index + first[0].length : -1);
+      if (backOffset < 0) return false;
+      var backScroll = restorable ? editorNoteReturn.scrollTop : NaN;
+      editorNoteReturn = null;
+      editorJumpToNoteOffset(area, backOffset, backScroll);
+      return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
@@ -1036,10 +1907,8 @@
     root.style.setProperty('--kb-inset', Math.round(kb) + 'px');
     syncKeyboardState(h, kb);
     fitEditorTitle();
-    if (caretScrollCache) {
-      caretScrollCache = null;
-      queueEditorCaret(false);
-    }
+    caretScrollCache = null;
+    queueEditorCaret(false);
   }
 
   function queueViewportSync() {
@@ -1077,8 +1946,14 @@
     } catch (e) { /* ignore */ }
     document.addEventListener('focusin', function (ev) {
       if (ev.target && ev.target.id === 'editorArea') {
+        editorTopSettleUntil = 0;
+        editorCaretResting = false;
         setTyping(true);
         setTimeout(queueViewportSync, 300);
+      } else if (editorCaretResting) {
+        // R369：切到顶部按钮或输入框时收起静止定位线，之后由真正聚焦正文恢复输入态。
+        editorCaretResting = false;
+        queueEditorCaret(false);
       }
     });
     document.addEventListener('focusout', function (ev) {
@@ -1115,6 +1990,7 @@
     authLost: false,
     blockSync: false,
     restoreBlocked: false,
+    legacyBlocked: false,
     retargetPending: false,
     lastSyncAt: 0,
     sheetOpen: false,
@@ -1137,6 +2013,9 @@
   var autoBackupRestored = false;
   var autoBackupStatus = { mode: '', ok: false, lastAt: 0, error: '' };
   var autoBackupPickInFlight = false;
+  var autoBackupEnabled = false;
+  var autoBackupWriteToken = 0;
+  try { autoBackupEnabled = window.localStorage.getItem(AUTO_BACKUP_ENABLED_KEY) === '1'; } catch (eAutoBackup) { /* default off */ }
   var syncInFlight = null;
   var forceResync = false;
   var organizeInputTimer = null;
@@ -1148,16 +2027,191 @@
   var longPress = null;
   var longPressClickGuardUntil = 0;
   var longPressClickGuardRow = null;
+  // R389：长按弹出的确认窗可能盖住原行长按位置，抬手补发的 click 会改落到遮罩或弹窗内容上。
+  // 记住触发长按的 pointer，只吞这一次手势的收尾点击；下一根手指按下即解锁。
+  var longPressClickGuardPointer = null;
+  var longPressClickGuardReleasedAt = 0;
+  // R349：连接与同步是主面板；自动备份详情与恢复只属于同一小窗内的二级面板。
+  var sheetPane = 'sync';
+  // R356：空闲同步地址超过三个时，默认只展开当前地址；每次重新打开小窗恢复折叠。
+  var addrIdleExpanded = false;
 
-  // -------------------------------------------------------------------------
-  // R283：应用内导航历史（让安卓系统返回键/WebView.goBack 逐级返回）
-  //
-  // 历史栈形如 [书架0] → [书1] → [章节2] → [浮层3]。视图由 pushState 进入；
-  // 浮层单独占一层，关闭浮层时 history.back() 只撤掉浮层。根层保持 depth 0，
-  // 此时 WebView.canGoBack() 为 false，原生壳才会退出应用。
+  // R355：只在本机记住最近创作的章节和每章光标的落点，不写进书稿，也不参与同步。
+  var EDITOR_MEMORY_KEY = 'nw-mobile-editor-memory-v1';
+  var editorMemory = { books: {}, carets: {}, openedAt: {}, lastBookId: null };
+  var editorMemoryDirty = false;
+  var editorMemoryTimer = null;
+  // R395：全站共用一位作者。只有明确保存过才覆盖各书原来的署名；旧版本没有设置时，沿用已有书上的署名。
+  var globalAuthorName = '';
+  var globalAuthorSaved = false;
+  var editorFocusOnRender = false;
+  var swipeTouch = null;
+  var swipeClickGuardUntil = 0;
+  var swipeClickGuardTarget = null;
+  var swipePreview = null;
+  var swipePreviewTimer = null;
+  var swipeSettleShell = null;
+  var swipeSettleTimer = null;
+  var swipeCommitShell = null;
+  var swipeCommitDx = 0;
+  var swipeCommitPending = false;
+  var swipeCommitTimer = null;
+  // R360/R361：注释跳转的返回位置只留在本机；长按 [注N] 精确删除该条注释。
+  var editorNoteReturn = null;
+  var colophonLayout = { top: null, line: null };
+  var editorNotePress = null;
+  var editorNoteClickGuardUntil = 0;
+  var editorTopBackPointer = null;
+  var editorTopSettleUntil = 0;
+  // R369：程序恢复光标只显示定位线，不把焦点塞给正文，避免系统主动弹出输入法。
+  var editorCaretResting = false;
+
+  function editorCaretKey(bookId, chapterId) {
+    return String(bookId || '') + ':' + String(chapterId || '');
+  }
+
+  function loadEditorMemory() {
+    var raw = null;
+    try { raw = JSON.parse(window.localStorage.getItem(EDITOR_MEMORY_KEY) || 'null'); } catch (e) { raw = null; }
+    var loaded = { books: {}, carets: {}, openedAt: {}, lastBookId: null };
+    if (!raw || typeof raw !== 'object') return loaded;
+    if (raw.books && typeof raw.books === 'object') {
+      Object.keys(raw.books).forEach(function (bookId) {
+        var rec = raw.books[bookId];
+        if (!rec || typeof rec !== 'object' || !rec.chapterId) return;
+        var at = Number(rec.at);
+        if (!isFinite(at)) at = 0;
+        loaded.books[String(bookId)] = { chapterId: String(rec.chapterId), at: at };
+      });
+    }
+    if (raw.carets && typeof raw.carets === 'object') {
+      Object.keys(raw.carets).forEach(function (key) {
+        var caret = raw.carets[key];
+        if (!caret || typeof caret !== 'object') return;
+        var position = Number(caret.position);
+        var at = Number(caret.at);
+        if (!isFinite(position) || position < 0) return;
+        loaded.carets[String(key)] = { bookId: String(caret.bookId || ''), position: Math.floor(position), at: isFinite(at) ? at : 0 };
+      });
+    }
+    if (raw.openedAt && typeof raw.openedAt === 'object') {
+      Object.keys(raw.openedAt).forEach(function (bookId) {
+        var openedAt = Number(raw.openedAt[bookId]);
+        if (isFinite(openedAt) && openedAt > 0) loaded.openedAt[String(bookId)] = openedAt;
+      });
+    }
+    loaded.lastBookId = raw.lastBookId == null ? null : String(raw.lastBookId);
+    return loaded;
+  }
+
+  function saveEditorMemoryNow() {
+    if (editorMemoryTimer) { clearTimeout(editorMemoryTimer); editorMemoryTimer = null; }
+    if (!editorMemoryDirty) return;
+    editorMemoryDirty = false;
+    try { window.localStorage.setItem(EDITOR_MEMORY_KEY, JSON.stringify(editorMemory)); }
+    catch (e) { editorMemoryDirty = true; }
+  }
+
+  function scheduleEditorMemorySave() {
+    if (editorMemoryTimer || !editorMemoryDirty) return;
+    editorMemoryTimer = setTimeout(function () {
+      editorMemoryTimer = null;
+      saveEditorMemoryNow();
+    }, 100);
+  }
+
+  // 最近打开只留在这台手机上，独立于最近编辑时间；陈旧记录不会因为书稿更新就往前挤。
+  function rememberBookOpened(bookId) {
+    var bid = String(bookId || '');
+    if (!bid) return;
+    var oldAt = Number(editorMemory.openedAt[bid]) || 0;
+    var now = Date.now();
+    editorMemory.openedAt[bid] = oldAt >= now ? oldAt + 1 : now;
+    editorMemory.lastBookId = bid;
+    editorMemoryDirty = true;
+    scheduleEditorMemorySave();
+  }
+
+  function rememberEditedChapter(bookId, chapterId) {
+    var bid = String(bookId || '');
+    var cid = String(chapterId || '');
+    if (!bid || !cid) return;
+    rememberBookOpened(bid);
+    var old = editorMemory.books[bid];
+    if (old && old.chapterId === cid) { editorMemory.lastBookId = bid; return; }
+    var now = Date.now();
+    var at = old && old.at >= now ? old.at + 1 : now;
+    editorMemory.books[bid] = { chapterId: cid, at: at };
+    editorMemory.lastBookId = bid;
+    editorMemoryDirty = true;
+    scheduleEditorMemorySave();
+  }
+
+  function rememberEditorCaret() {
+    if (state.view !== 'editor' || !state.session || !state.chapterId || !state.bookId) return;
+    var area = document.getElementById('editorArea');
+    if (!area) return;
+    var key = editorCaretKey(state.bookId, state.chapterId);
+    var value = String(area.value == null ? '' : area.value);
+    var position = Number(area.selectionStart);
+    if (area.selectionDirection === 'backward') position = Number(area.selectionEnd);
+    if (!isFinite(position)) position = value.length;
+    position = Math.max(0, Math.min(value.length, Math.floor(position)));
+    var old = editorMemory.carets[key];
+    if (old && old.bookId === String(state.bookId) && old.position === position) return;
+    editorMemory.carets[key] = { bookId: String(state.bookId), position: position, at: Date.now() };
+    editorMemoryDirty = true;
+    scheduleEditorMemorySave();
+  }
+
+  function restoreEditorFocusOnOpen(area) {
+    if (!area || state.modal || state.sheetOpen || state.view !== 'editor') return;
+    var value = String(area.value == null ? '' : area.value);
+    var caret = editorMemory.carets[editorCaretKey(state.bookId, state.chapterId)];
+    var position = value.length;
+    if (caret && caret.bookId === String(state.bookId || '')) position = Math.max(0, Math.min(value.length, Number(caret.position) || 0));
+    try { area.setSelectionRange(position, position); } catch (e3) { /* ignore */ }
+    // R372：打开即落位到光标所在行，不播放滚动；仍在静止态，点正文才聚焦输入。
+    // 默认不主动聚焦正文，避免 WebView 自行弹出输入法；定位线以静止态显示，点正文再输入。
+    area.scrollTop = editorScrollTopLimit(area, editorScrollTarget(area, position));
+    editorCaretResting = true;
+    caretTapY = null;
+    caretKeyAffinity = '';
+    rememberEditorCaret();
+    queueEditorCaret(true);
+  }
+
+  function lastAuthoredChapter(book) {
+    if (!book) return null;
+    var saved = editorMemory.books[String(book.id)];
+    var chapter = saved ? findChapterInBook(book, saved.chapterId) : null;
+    if (chapter) return chapter;
+    var latestDraftChapter = '', latestDraftAt = -1;
+    Object.keys(state.drafts || {}).forEach(function (key) {
+      var d = state.drafts[key];
+      if (!d || String(d.bookId || '') !== String(book.id)) return;
+      var at = Number(d.updatedAt) || 0;
+      if (at > latestDraftAt && findChapterInBook(book, d.chapterId || key)) {
+        latestDraftAt = at;
+        latestDraftChapter = String(d.chapterId || key);
+      }
+    });
+    if (latestDraftChapter) return findChapterInBook(book, latestDraftChapter);
+    return latestChapter(book);
+  }
+
+  editorMemory = loadEditorMemory();
+  try {
+    var savedAuthorRaw = window.localStorage.getItem(DEFAULT_AUTHOR_KEY);
+    globalAuthorSaved = savedAuthorRaw !== null;
+    globalAuthorName = savedAuthorRaw !== null ? cleanAuthorName(savedAuthorRaw) : '';
+  } catch (e) { globalAuthorName = ''; }
+
   // -------------------------------------------------------------------------
   var historyDropPending = false;
   var historyDropTimer = null;
+  var overlayStack = [];
+  var overlayViewPending = false;
 
   function historyMarked(st) {
     return !!(st && typeof st === 'object' && st.__nwm === 1 && typeof st.depth === 'number' && isFinite(st.depth));
@@ -1167,8 +2221,8 @@
     return { __nwm: 1, layer: 'view', depth: 0, view: 'shelf', bookId: null, chapterId: null };
   }
 
-  function historyEntry(layer, depth) {
-    return {
+  function historyEntry(layer, depth, overlayKey, overlayDepth) {
+    var entry = {
       __nwm: 1,
       layer: layer,
       depth: depth,
@@ -1177,6 +2231,11 @@
       chapterId: state.chapterId || null,
       kind: layer === 'overlay' ? (state.modal ? 'modal' : 'sheet') : ''
     };
+    if (layer === 'overlay') {
+      entry.overlayKey = overlayKey || '';
+      entry.overlayDepth = overlayDepth || 1;
+    }
+    return entry;
   }
 
   function currentHistoryDepth() {
@@ -1197,26 +2256,83 @@
     return { view: 'shelf', bookId: null, chapterId: null };
   }
 
-  // 打开新视图：push 一层；若当前正停在浮层记录上（如「新建书」弹窗确认后直接
-  // 进入新书），用 replaceState 把浮层记录升级成视图记录，避免残留两层浮层。
+  function cloneOverlayState(value) {
+    if (value == null) return value;
+    try { return JSON.parse(JSON.stringify(value)); } catch (e) { return value; }
+  }
+
+  function overlayModalKey(modal) {
+    if (!modal) return '';
+    var type = String(modal.type || 'modal');
+    if (type === 'organize' && modal.confirm) return 'organize-confirm';
+    if (type === 'versions') return modal.versionId ? 'versions-detail' : 'versions-list';
+    return type;
+  }
+
+  function overlayPageKey() {
+    var sheetKey = state.sheetOpen && state.session ? (sheetPane === 'backup' ? 'backup' : 'sync') : '';
+    var modalKey = overlayModalKey(state.modal);
+    if (!sheetKey && !modalKey) return '';
+    return 'sheet:' + sheetKey + '|modal:' + modalKey;
+  }
+
+  function makeOverlaySnapshot() {
+    var key = overlayPageKey();
+    if (!key) return null;
+    return {
+      key: key,
+      state: {
+        sheetOpen: !!(state.sheetOpen && state.session),
+        sheetPane: sheetPane === 'backup' ? 'backup' : 'sync',
+        modal: state.modal ? cloneOverlayState(state.modal) : null
+      }
+    };
+  }
+
+  function applyOverlaySnapshot(saved) {
+    if (!saved) return;
+    state.sheetOpen = !!saved.sheetOpen;
+    sheetPane = saved.sheetPane === 'backup' ? 'backup' : 'sync';
+    state.modal = saved.modal ? cloneOverlayState(saved.modal) : null;
+  }
+
+  // 打开新视图：push 一层；若当前正停在浮层记录上，用 replaceState 把它升级成
+  // 视图记录。若浮层有上级页，则先退到最底那层浮层再替换，避免留下旧菜单。
   function pushOrReplaceViewHistory() {
     if (!state.session) return;
+    overlayStack = [];
     var st = window.history.state;
     var marked = historyMarked(st);
+    if (marked && st.layer === 'overlay') {
+      var layerDepth = st.depth > 0 ? st.depth : 1;
+      var overlayCount = Math.max(1, Math.min(layerDepth, Number(st.overlayDepth) || 1));
+      if (overlayCount > 1) {
+        overlayViewPending = true;
+        try {
+          window.history.go(-(overlayCount - 1));
+          return;
+        } catch (e) {
+          overlayViewPending = false;
+        }
+      }
+      try { window.history.replaceState(historyEntry('view', layerDepth), ''); } catch (e2) { /* ignore */ }
+      return;
+    }
     var depth = marked ? st.depth : 0;
-    try {
-      if (marked && st.layer === 'overlay') window.history.replaceState(historyEntry('view', depth), '');
-      else window.history.pushState(historyEntry('view', depth + 1), '');
-    } catch (e) { /* 极旧 WebView 不支持 pushState 时仍保留原 SPA 行为 */ }
+    try { window.history.pushState(historyEntry('view', depth + 1), ''); } catch (e3) { /* 极旧 WebView 不支持 pushState 时仍保留原 SPA 行为 */ }
   }
 
   function replaceCurrentViewHistory() {
     if (!state.session) return;
+    overlayStack = [];
+    overlayViewPending = false;
     try { window.history.replaceState(historyEntry('view', currentHistoryDepth()), ''); } catch (e) { /* ignore */ }
   }
 
   // 回到书架/解除配对时，把历史收拢到根层；根层 depth 0，再按返回才退出应用。
   function collapseHistoryToRoot() {
+    overlayStack = [];
+    overlayViewPending = false;
     var st = window.history.state;
     if (!historyMarked(st) || st.depth <= 0) return;
     clearHistoryDropTimer();
@@ -1233,37 +2349,72 @@
     }, 1200);
   }
 
-  // 让浏览器历史与当前浮层状态保持一致：
-  // - 浮层打开且当前记录不是浮层 → push 一层；从浮层切到另一浮层 → replace 同层
-  // - 浮层关闭而当前仍停在浮层记录 → history.back() 撤掉这层（用 pending 防止重复后退）
+  // R355：浮层可以有多个页面。浏览器每层各占一条历史记录，overlayStack 与之一一
+  // 对应；同层字段更新只替换快照，不新增历史，系统返回才能逐页退。
   function syncOverlayHistory() {
-    if (!state.booted) return;
+    if (!state.booted || overlayViewPending) return;
     var st = window.history.state;
     var marked = historyMarked(st);
     var overlayEntry = marked && st.layer === 'overlay';
-    var open = !!(state.modal || (state.sheetOpen && state.session));
-    if (open) {
-      var depth = marked ? st.depth + (overlayEntry ? 0 : 1) : 1;
-      var entry = historyEntry('overlay', depth);
-      try {
-        if (overlayEntry) window.history.replaceState(entry, '');
-        else window.history.pushState(entry, '');
-      } catch (e) { /* ignore */ }
+    var snap = makeOverlaySnapshot();
+    var i;
+    if (snap) {
+      var existing = -1;
+      for (i = overlayStack.length - 1; i >= 0; i -= 1) {
+        if (overlayStack[i].key === snap.key) { existing = i; break; }
+      }
+      var target = [];
+      if (existing >= 0) target = overlayStack.slice(0, existing + 1);
+      else target = overlayStack.slice();
+      if (existing >= 0) target[existing] = snap;
+      else target.push(snap);
+      var oldLength = overlayStack.length;
+      var delta = target.length - oldLength;
+      overlayStack = target;
+      if (delta < 0) {
+        if (historyDropPending) return;
+        historyDropPending = true;
+        try { window.history.go(delta); } catch (e) { historyDropPending = false; }
+        clearHistoryDropTimer();
+        historyDropTimer = setTimeout(function () { historyDropPending = false; historyDropTimer = null; }, 1200);
+        return;
+      }
+      if (delta > 0) {
+        var browserDepth = marked ? st.depth : 0;
+        var startIndex = overlayEntry ? oldLength : 0;
+        for (i = startIndex; i < overlayStack.length; i += 1) {
+          browserDepth += 1;
+          try { window.history.pushState(historyEntry('overlay', browserDepth, overlayStack[i].key, i + 1), ''); } catch (e) { /* ignore */ }
+        }
+        return;
+      }
+      if (!overlayEntry) {
+        var pushDepth = marked ? st.depth : 0;
+        for (i = 0; i < overlayStack.length; i += 1) {
+          pushDepth += 1;
+          try { window.history.pushState(historyEntry('overlay', pushDepth, overlayStack[i].key, i + 1), ''); } catch (e) { /* ignore */ }
+        }
+      } else if (st.overlayKey !== snap.key || Number(st.overlayDepth) !== overlayStack.length) {
+        try { window.history.replaceState(historyEntry('overlay', st.depth, snap.key, overlayStack.length), ''); } catch (e) { /* ignore */ }
+      }
+      return;
+    }
+    if (overlayStack.length) {
+      var dropCount = overlayStack.length;
+      overlayStack = [];
+      if (overlayEntry && !historyDropPending) {
+        historyDropPending = true;
+        try { window.history.go(-dropCount); } catch (e) { historyDropPending = false; }
+        clearHistoryDropTimer();
+        historyDropTimer = setTimeout(function () { historyDropPending = false; historyDropTimer = null; }, 1200);
+      }
       return;
     }
     if (overlayEntry && !historyDropPending) {
       historyDropPending = true;
-      try {
-        window.history.back();
-      } catch (e) {
-        historyDropPending = false;
-        return;
-      }
+      try { window.history.back(); } catch (e) { historyDropPending = false; }
       clearHistoryDropTimer();
-      historyDropTimer = setTimeout(function () {
-        historyDropPending = false;
-        historyDropTimer = null;
-      }, 1200);
+      historyDropTimer = setTimeout(function () { historyDropPending = false; historyDropTimer = null; }, 1200);
     }
   }
 
@@ -1292,9 +2443,15 @@
     state.bookId = target.bookId;
     state.chapterId = target.chapterId;
     state.sheetOpen = false;
+    sheetPane = 'sync';
     state.modal = null;
+    overlayStack = [];
+    overlayViewPending = false;
+    if ((target.view === 'book' || target.view === 'editor') && target.bookId) rememberBookOpened(target.bookId);
+    if (target.view === 'editor') editorFocusOnRender = true;
     render();
     resetViewScroll();
+    if (swipeCommitPending && swipeCommitDx > 0) finishSwipeCommitVisuals();
     persistNow();
     if (wasEditor && state.session && hasPendingChanges()) syncNow('leave-editor');
     return true;
@@ -1303,22 +2460,110 @@
   function onHistoryPop(ev) {
     historyDropPending = false;
     clearHistoryDropTimer();
-    // 系统返回键从浮层记录退回下层的视图记录：先关浮层，正文编辑状态原样保留。
-    if (state.sheetOpen || state.modal) {
-      if (state.modal && state.modal.type === 'organize' && state.modal.confirm) {
-        state.modal.confirm = null;
-        state.modal.focusId = 'bookFindInput';
-        renderOverlays();
-        return;
-      }
-      state.sheetOpen = false;
-      state.modal = null;
-      renderOverlays();
+    if (overlayViewPending) {
+      overlayViewPending = false;
+      var pendingState = window.history.state;
+      var pendingDepth = historyMarked(pendingState) ? pendingState.depth : 0;
+      try { window.history.replaceState(historyEntry('view', pendingDepth), ''); } catch (e) { /* ignore */ }
+      return;
     }
     var st = ev && ev.state !== undefined ? ev.state : window.history.state;
-    if (!state.session) return;
-    // 若浏览器“前进”回到旧的浮层记录，只恢复它下面的视图，不重新弹窗。
-    if (historyMarked(st)) applyHistoryView(st);
+    if (!state.session) { overlayStack = []; return; }
+    var noteConfirmPopped = !!(state.modal && state.modal.type === 'confirmDeleteNote');
+    if (historyMarked(st) && st.layer === 'overlay') {
+      var targetDepth = Math.max(1, Number(st.overlayDepth) || 1);
+      var targetKey = String(st.overlayKey || '');
+      var saved = overlayStack[targetDepth - 1];
+      if (saved && saved.key === targetKey) {
+        overlayStack = overlayStack.slice(0, targetDepth);
+        if (overlayPageKey() !== saved.key) {
+          applyOverlaySnapshot(saved.state);
+          renderOverlays();
+        } else {
+          overlayStack[targetDepth - 1] = makeOverlaySnapshot() || saved;
+        }
+        if (noteConfirmPopped && state.view === 'editor' && !state.modal && !state.sheetOpen) focusEditorAfterNoteDialog(document.getElementById('editorArea'));
+        return;
+      }
+      // 前进到旧浮层或恢复异常：不重新弹窗，只落回它下面的视图并清除旧记录。
+      overlayStack = [];
+      state.modal = null;
+      state.sheetOpen = false;
+      sheetPane = 'sync';
+      var staleRoot = document.getElementById('modalRoot');
+      if (staleRoot) staleRoot.innerHTML = '';
+      applyHistoryView(st);
+      try { window.history.replaceState(historyEntry('view', st.depth), ''); } catch (e2) { /* ignore */ }
+      return;
+    }
+    if (historyMarked(st) && st.layer === 'view') {
+      overlayStack = [];
+      var hadOverlay = !!(state.modal || state.sheetOpen);
+      state.modal = null;
+      state.sheetOpen = false;
+      sheetPane = 'sync';
+      if (hadOverlay) {
+        var root = document.getElementById('modalRoot');
+        if (root) root.innerHTML = '';
+      }
+      applyHistoryView(st);
+      if (noteConfirmPopped && state.view === 'editor' && !state.modal && !state.sheetOpen) focusEditorAfterNoteDialog(document.getElementById('editorArea'));
+    }
+  }
+
+
+  // R393：作者默认名只记住明确保存过的非空署名，旧书不会自动套用。
+  function cleanAuthorName(value) {
+    var text = String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    var chars = text.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]/g) || [];
+    return chars.slice(0, MAX_AUTHOR_CHARS).join('');
+  }
+
+  // R393：文末落款只存 ISO 年月日，显示时才转成中文日期；旧书缺省即未记。
+  function cleanColophonDate(value) {
+    var text = String(value == null ? '' : value).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return '';
+    var year = Number(text.slice(0, 4));
+    var month = Number(text.slice(5, 7));
+    var day = Number(text.slice(8, 10));
+    if (year < 1000 || month < 1 || month > 12 || day < 1) return '';
+    var probe = new Date(Date.UTC(year, month - 1, day));
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return '';
+    return text;
+  }
+
+  function colophonDateOf(book) {
+    return book && book.colophon && typeof book.colophon === 'object' ? cleanColophonDate(book.colophon.date) : '';
+  }
+
+  function todayColophonDate() {
+    var d = new Date();
+    var month = d.getMonth() + 1;
+    var day = d.getDate();
+    return d.getFullYear() + '-' + (month < 10 ? '0' : '') + month + '-' + (day < 10 ? '0' : '') + day;
+  }
+
+  function formatColophonDate(value) {
+    var text = cleanColophonDate(value);
+    if (!text) return '';
+    var digits = '〇一二三四五六七八九';
+    function yearText(year) {
+      var out = '';
+      for (var yi = 0; yi < year.length; yi += 1) out += digits.charAt(Number(year.charAt(yi)));
+      return out;
+    }
+    function dayText(day) {
+      var tens = Math.floor(day / 10);
+      var ones = day % 10;
+      var prefix = tens === 1 ? '十' : tens ? digits.charAt(tens) + '十' : '';
+      return prefix + (ones ? digits.charAt(ones) : '');
+    }
+    return yearText(text.slice(0, 4)) + '年' + dayText(Number(text.slice(5, 7))) + '月' + dayText(Number(text.slice(8, 10))) + '日';
+  }
+
+  function effectiveBookAuthor(book) {
+    if (globalAuthorSaved || globalAuthorName) return globalAuthorName;
+    return cleanAuthorName(book && book.author);
   }
 
   // -------------------------------------------------------------------------
@@ -1347,14 +2592,17 @@
         });
       }
       chapters.sort(function (x, y) { return (Number(x.order) || 0) - (Number(y.order) || 0) || String(x.id).localeCompare(String(y.id)); });
-      books.push({
+      var normalizedBook = {
         id: String(b.id),
         title: String(b.title == null ? '未命名小说' : b.title),
         author: String(b.author == null ? '' : b.author),
         updatedAt: Number(b.updatedAt) || 0,
         deleted: !!b.deleted,
         chapters: chapters
-      });
+      };
+      var colophonDate = cleanColophonDate(b.colophon && typeof b.colophon === 'object' ? b.colophon.date : '');
+      if (colophonDate) normalizedBook.colophon = { date: colophonDate };
+      books.push(normalizedBook);
     }
     books.sort(function (x, y) {
       if (x.deleted !== y.deleted) return x.deleted ? 1 : -1;
@@ -1386,11 +2634,32 @@
       versions.push(row);
     }
     versions.sort(function (x, y) { return (y.createdAt || 0) - (x.createdAt || 0) || String(x.id).localeCompare(String(y.id)); });
+    if (!globalAuthorSaved && !globalAuthorName) {
+      for (var ga = 0; ga < books.length; ga += 1) {
+        if (books[ga].deleted) continue;
+        var oldAuthor = cleanAuthorName(books[ga].author);
+        if (oldAuthor) { globalAuthorName = oldAuthor; break; }
+      }
+    }
     return { version: src.version == null ? 1 : src.version, updatedAt: Number(src.updatedAt) || 0, books: books, versions: versions };
   }
 
   function liveBooks() {
-    return state.library.books.filter(function (b) { return !b.deleted; });
+    var books = state.library.books.filter(function (b) { return !b.deleted; });
+    // R395：书架按最近打开倒序；没有打开记录的旧书沿用最近编辑时间，避免升级后乱序。
+    var latest = {};
+    Object.keys(state.drafts || {}).forEach(function (key) {
+      var d = state.drafts[key];
+      if (!d || !d.bookId) return;
+      var at = Number(d.updatedAt) || 0;
+      if (at > (latest[d.bookId] || 0)) latest[d.bookId] = at;
+    });
+    function recentAt(b) {
+      var openedAt = Number(editorMemory.openedAt[b.id]) || 0;
+      return openedAt > 0 ? openedAt : Math.max(Number(b.updatedAt) || 0, latest[b.id] || 0);
+    }
+    books.sort(function (x, y) { return recentAt(y) - recentAt(x) || String(x.id).localeCompare(String(y.id)); });
+    return books;
   }
 
   function findBook(id) {
@@ -1554,14 +2823,17 @@
     }
     extra.sort(function (a, b) { return a.order - b.order || a.id.localeCompare(b.id); });
     for (var k = 0; k < extra.length; k += 1) chapters.push(extra[k]);
-    return {
+    var exportedSnapshot = {
       id: String(book.id),
       title: String(book.title == null || !String(book.title).trim() ? '未命名小说' : book.title),
-      author: String(book.author == null ? '' : book.author).trim(),
+      author: effectiveBookAuthor(book),
       updatedAt: Number(book.updatedAt) || 0,
       printChapters: printChapters,
       chapters: chapters
     };
+    var snapshotColophon = colophonDateOf(book);
+    if (snapshotColophon) exportedSnapshot.colophon = { date: snapshotColophon };
+    return exportedSnapshot;
   }
 
   function exportFileBase(title) {
@@ -1573,10 +2845,40 @@
     return base || 'novel';
   }
 
+  // R354：导出的每个正文/注释段落都至少有两个全角空格；已有的缩进原样保留。
+  function exportIndentParagraph(line) {
+    var text = String(line == null ? '' : line);
+    if (!/\S/.test(text)) return text;
+    if (/^[\s\uFEFF]/.test(text)) return text;
+    return '\u3000\u3000' + text;
+  }
+
+  function exportIndentLines(text) {
+    var lines = String(text == null ? '' : text).split('\n');
+    for (var i = 0; i < lines.length; i += 1) lines[i] = exportIndentParagraph(lines[i]);
+    return lines.join('\n');
+  }
+
+  function exportNoteLines(notes) {
+    var blocks = [];
+    for (var i = 0; i < notes.length; i += 1) blocks.push(exportIndentLines('[注' + (i + 1) + '] ' + notes[i].content));
+    return blocks.join('\n');
+  }
+
+  function formatExportChapterTxt(content) {
+    var normalized = String(content == null ? '' : content).replace(/\r\n|\r/g, '\n');
+    var parsed = parseChapterNotes(normalized);
+    if (!parsed.hasSection || !parsed.notes.length) return exportIndentLines(normalized);
+    var body = parsed.bodyText.replace(/\n+$/, '');
+    return exportIndentLines(body) + '\n\n' + NOTE_SECTION_LABEL + '\n' + exportNoteLines(parsed.notes);
+  }
+
   function buildTxtText(snapshot) {
     var parts = [snapshot.title];
     if (snapshot.author) parts.push('作者：' + snapshot.author);
     parts.push('');
+    var txtColophon = cleanColophonDate(snapshot.colophon && snapshot.colophon.date ? snapshot.colophon.date : '');
+    var txtHasBody = false;
     // R328：只有一章就是一篇连续的正文，不再把章节名当作小标题写进去。
     var single = snapshot.chapters.length === 1;
     for (var i = 0; i < snapshot.chapters.length; i += 1) {
@@ -1585,10 +2887,12 @@
         parts.push(String(ch.title));
         parts.push('');
       }
-      parts.push(String(ch.content == null ? '' : ch.content));
+      if (String(ch.content == null ? '' : ch.content).trim()) txtHasBody = true;
+      parts.push(formatExportChapterTxt(ch.content));
       parts.push('');
       parts.push('');
     }
+    if (txtHasBody && txtColophon) parts.push(formatColophonDate(txtColophon));
     // 与电脑端 buildTxt（lib/routes.js）保持同一版式：空行最多连续三行。
     return parts.join('\n').replace(/\n{4,}/g, '\n\n\n');
   }
@@ -1597,10 +2901,13 @@
   var DOCX_NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   var DOCX_NS_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
   var DOCX_XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  var DOCX_RPR_BODY = '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/>';
-  var DOCX_RPR_TITLE = '<w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="56"/><w:szCs w:val="56"/>';
-  var DOCX_RPR_SUBTITLE = '<w:rFonts w:ascii="楷体" w:hAnsi="楷体" w:eastAsia="楷体" w:cs="楷体"/><w:sz w:val="32"/><w:szCs w:val="32"/>';
-  var DOCX_RPR_HEADING = '<w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/>';
+  // R354：书名、作者、章节名、正文、注释全部宋体；22pt 粗体书名 / 16pt 粗体章名 / 12pt 正文 / 10.5pt 注释。
+  var DOCX_SONG = '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/>';
+  var DOCX_RPR_BODY = DOCX_SONG + '<w:sz w:val="24"/><w:szCs w:val="24"/>';
+  var DOCX_RPR_TITLE = DOCX_SONG + '<w:b/><w:bCs/><w:sz w:val="44"/><w:szCs w:val="44"/>';
+  var DOCX_RPR_SUBTITLE = DOCX_SONG + '<w:sz w:val="28"/><w:szCs w:val="28"/>';
+  var DOCX_RPR_HEADING = DOCX_SONG + '<w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/>';
+  var DOCX_RPR_NOTE = DOCX_SONG + '<w:sz w:val="21"/><w:szCs w:val="21"/>';
 
   function docxEscape(value) {
     return String(value == null ? '' : value)
@@ -1639,33 +2946,50 @@
   }
 
   function docxBodyParagraph(line) {
-    // Word 已为正文加 2 字符首行缩进；编辑器的 Tab 会写入两个全角空格，
-    // 先移除行首缩进，避免在 Word 里叠加成 4 个字符。
-    var text = String(line == null ? '' : line).replace(/^[\s\uFEFF]+/, '');
-    var indent = /\S/.test(text) ? '<w:ind w:firstLine="560" w:firstLineChars="200"/>' : '';
-    return '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:line="360" w:lineRule="auto"/>' + indent + '<w:jc w:val="both"/></w:pPr>' +
+    // 两个全角空格直接写进文本，导出后每段都有真实缩进；已有任意缩进的段落不再叠加。
+    var text = exportIndentParagraph(line);
+    return '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>' +
       docxRuns(text, DOCX_RPR_BODY) + '</w:p>';
+  }
+
+  // R393：落款与正文同为宋体 12pt 常规字重，独立右对齐、首行不缩进；段前 720 twips 即两行留白。
+  function docxColophonParagraph(text) {
+    return '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:before="720" w:after="0" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_BODY) + '</w:p>';
+  }
+
+  function docxNoteHeadingParagraph(text) {
+    return '<w:p><w:pPr><w:pStyle w:val="Note"/><w:keepNext/><w:spacing w:before="240" w:after="80" w:line="300" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>' +
+      docxRuns(text, DOCX_RPR_NOTE) + '</w:p>';
+  }
+
+  function docxNoteParagraph(line) {
+    return '<w:p><w:pPr><w:pStyle w:val="Note"/><w:spacing w:line="300" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>' +
+      docxRuns(exportIndentParagraph(line), DOCX_RPR_NOTE) + '</w:p>';
   }
 
   function docxStylesXml() {
     var heading = '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>' +
       '<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/></w:pPr>' +
-      '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>';
+      '<w:rPr>' + DOCX_RPR_HEADING + '</w:rPr></w:style>';
+    var note = '<w:style w:type="paragraph" w:styleId="Note"><w:name w:val="Note"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
+      '<w:pPr><w:spacing w:line="300" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>' +
+      '<w:rPr>' + DOCX_RPR_NOTE + '</w:rPr></w:style>';
     return DOCX_XML_DECL + '<w:styles xmlns:w="' + DOCX_NS_W + '">' +
       '<w:docDefaults><w:rPrDefault><w:rPr>' +
-      '<w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/>' +
+      DOCX_RPR_BODY +
       '<w:lang w:val="en-US" w:eastAsia="zh-CN" w:bidi="ar-SA"/>' +
       '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
       '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>' +
       '<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>' +
-      '<w:rPr><w:rFonts w:ascii="宋体" w:hAnsi="宋体" w:eastAsia="宋体" w:cs="宋体"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>' +
+      '<w:rPr>' + DOCX_RPR_BODY + '</w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
       '<w:pPr><w:spacing w:before="240" w:after="360" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr>' +
-      '<w:rPr><w:rFonts w:ascii="黑体" w:hAnsi="黑体" w:eastAsia="黑体" w:cs="黑体"/><w:b/><w:bCs/><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr></w:style>' +
+      '<w:rPr>' + DOCX_RPR_TITLE + '</w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>' +
       '<w:pPr><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr>' +
-      '<w:rPr><w:rFonts w:ascii="楷体" w:hAnsi="楷体" w:eastAsia="楷体" w:cs="楷体"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>' +
-      heading + '</w:styles>';
+      '<w:rPr>' + DOCX_RPR_SUBTITLE + '</w:rPr></w:style>' +
+      heading + note + '</w:styles>';
   }
 
   function docxSettingsXml() {
@@ -1730,6 +3054,7 @@
   function buildDocxDocumentXml(snapshot) {
     var body = docxTitleParagraph(snapshot.title);
     if (snapshot.author) body += docxSubtitleParagraph(snapshot.author);
+    var docxColophon = cleanColophonDate(snapshot.colophon && snapshot.colophon.date ? snapshot.colophon.date : '');
     var exported = 0;
     // R328：单章导出只留书名和正文，不再把章节名排成一级标题。
     var single = snapshot.chapters.length === 1;
@@ -1741,10 +3066,23 @@
       if (exported > 0) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
       var title = String(ch.title == null ? '' : ch.title);
       if (!single && title.trim()) body += docxHeadingParagraph(title);
-      var lines = content.replace(/\r\n|\r/g, '\n').split('\n');
+      var normalized = content.replace(/\r\n|\r/g, '\n');
+      var parsedNotes = parseChapterNotes(normalized);
+      var hasNotes = parsedNotes.hasSection && parsedNotes.notes.length > 0;
+      var bodyText = hasNotes ? parsedNotes.bodyText.replace(/\n+$/, '') : normalized;
+      var lines = bodyText.split('\n');
       for (var j = 0; j < lines.length; j += 1) body += docxBodyParagraph(lines[j]);
+      if (hasNotes) {
+        // 注释集中在章末：与正文同一宋体，更小一号、常规字重。
+        body += docxNoteHeadingParagraph(NOTE_SECTION_LABEL);
+        for (var ni = 0; ni < parsedNotes.notes.length; ni += 1) {
+          var noteLines = ('[注' + (ni + 1) + '] ' + parsedNotes.notes[ni].content).split('\n');
+          for (var nj = 0; nj < noteLines.length; nj += 1) body += docxNoteParagraph(noteLines[nj]);
+        }
+      }
       exported += 1;
     }
+    if (exported > 0 && docxColophon) body += docxColophonParagraph(formatColophonDate(docxColophon));
     var sectPr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
       '<w:pgMar w:top="1440" w:right="1247" w:bottom="1440" w:left="1247" w:header="720" w:footer="720" w:gutter="0"/>' +
       '<w:cols w:space="425"/><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>';
@@ -2023,14 +3361,28 @@
     return null;
   }
 
+  // R391: 长原句只摘录开头，完整内容仍保留在查找框和替换确认里。
+  // 按码点截取，避免把 emoji 等代理对从中间切开。
+  function organizeClipText(value, limit) {
+    var text = String(value == null ? '' : value);
+    var end = 0, count = 0;
+    while (end < text.length && count < limit) {
+      var code = text.charCodeAt(end);
+      end += code >= 55296 && code <= 56319 && end + 1 < text.length ? 2 : 1;
+      count += 1;
+    }
+    var clipped = end < text.length;
+    return { text: clipped ? text.slice(0, end) + '…' : text, clipped: clipped };
+  }
+
   function organizeSnippetHtml(text, offset, query) {
     var beforeStart = Math.max(0, offset - 18);
-    var afterEnd = Math.min(text.length, offset + query.length + 32);
+    var hit = organizeClipText(text.slice(offset, offset + query.length).replace(/\s+/g, ' '), 24);
+    var afterEnd = Math.min(text.length, offset + query.length + (hit.clipped ? 24 : 32));
     var before = text.slice(beforeStart, offset).replace(/\s+/g, ' ');
-    var hit = text.slice(offset, offset + query.length).replace(/\s+/g, ' ');
     var after = text.slice(offset + query.length, afterEnd).replace(/\s+/g, ' ');
     return (beforeStart > 0 ? '…' : '') + esc(before) +
-      '<mark class="organize-hit-mark">' + esc(hit) + '</mark>' + esc(after) +
+      '<mark class="organize-hit-mark">' + esc(hit.text) + '</mark>' + esc(after) +
       (afterEnd < text.length ? '…' : '');
   }
 
@@ -2042,7 +3394,8 @@
     }
     var found = findBookMatches(book, query);
     if (!found.total) {
-      return { total: 0, html: '<p class="organize-empty">没有找到「' + esc(query) + '」。</p>' };
+      var emptyQuery = organizeClipText(query.replace(/\s+/g, ' '), 24).text;
+      return { total: 0, html: '<p class="organize-empty">没有找到「' + esc(emptyQuery) + '」。</p>' };
     }
     var openGroup = organizeExpandedGroup(book, modal, found);
     var openId = openGroup ? String(openGroup.chapterId) : '';
@@ -2065,7 +3418,7 @@
           var offset = group.offsets[h];
           html += '<button type="button" class="organize-hit" data-action="organize-open-hit" data-book="' +
             esc(book.id) + '" data-chapter="' + esc(group.chapterId) + '" data-offset="' + offset + '">' +
-            organizeSnippetHtml(text, offset, query) + '</button>';
+            '<span class="organize-hit-snippet">' + organizeSnippetHtml(text, offset, query) + '</span></button>';
         }
         html += '</div>';
       }
@@ -2158,6 +3511,9 @@
     if (!m || m.type !== 'organize' || m.confirm) return;
     var plan = organizeReplacePlan();
     if (!plan) return;
+    // 输入框只就地更新状态，不重画浮层；进入确认页前把已填的内容记回当前一层，返回时才能还原。
+    var currentOverlay = makeOverlaySnapshot();
+    if (currentOverlay && overlayStack.length && overlayStack[overlayStack.length - 1].key === currentOverlay.key) overlayStack[overlayStack.length - 1] = currentOverlay;
     m.confirm = plan;
     m.focusId = 'organizeConfirmBtn';
     m.selectAll = false;
@@ -2204,6 +3560,7 @@
     if (query === replacement) { showToast('查找和替换的内容相同', 2600); return; }
     var changedChapters = 0;
     var replaced = 0;
+    var lastChangedChapterId = '';
     var now = Date.now();
     for (var i = 0; i < book.chapters.length; i += 1) {
       var chapter = book.chapters[i];
@@ -2237,8 +3594,11 @@
       }
       changedChapters += 1;
       replaced += count;
+      lastChangedChapterId = String(chapter.id);
     }
     if (!replaced) { showToast('没有可替换的内容', 2600); updateOrganizeResults(true); return; }
+    book.updatedAt = now;
+    if (lastChangedChapterId) rememberEditedChapter(book.id, lastChangedChapterId);
     state.blockSync = false;
     if (state.syncError && !state.authLost) state.syncError = '';
     persistNow();
@@ -2249,68 +3609,6 @@
     showToast('已替换 ' + replaced + ' 处', 3000);
   }
 
-  // 替换后的新顺序需要作为一条可重试、可去重的操作同步到电脑，
-  // 否则下一次整库拉取会把本地顺序覆盖回去。
-  function queueReorderChapters(book) {
-    var ids = [];
-    for (var c = 0; c < book.chapters.length; c += 1) ids.push(String(book.chapters[c].id));
-    for (var i = 0; i < state.pendingOps.length; i += 1) {
-      var op = state.pendingOps[i];
-      if (op && op.type === 'reorderChapters' && String(op.bookId) === String(book.id)) {
-        // 在途请求持有的可能是这个旧对象：换成新对象，旧响应回来时才不会
-        // 误把继续调整后的新顺序当成已确认的操作删掉。
-        state.pendingOps[i] = { opId: newOpId(), type: 'reorderChapters', bookId: book.id, chapterIds: ids };
-        return;
-      }
-    }
-    state.pendingOps.push({ opId: newOpId(), type: 'reorderChapters', bookId: book.id, chapterIds: ids });
-  }
-
-  function moveChapterInOrder(bookId, chapterId, direction) {
-    var book = findBook(bookId);
-    if (!book) { showToast('这本书已经不在书架上了', 2600); return; }
-    var index = findChapterIndex(book, chapterId);
-    var next = index + (direction < 0 ? -1 : 1);
-    if (index < 0 || next < 0 || next >= book.chapters.length) return;
-    var moved = book.chapters[index];
-    book.chapters[index] = book.chapters[next];
-    book.chapters[next] = moved;
-    for (var i = 0; i < book.chapters.length; i += 1) book.chapters[i].order = i;
-    book.updatedAt = Date.now();
-    queueReorderChapters(book);
-    state.blockSync = false;
-    if (state.syncError && !state.authLost) state.syncError = '';
-    persistNow();
-    requestSyncSoon(120);
-    updateTopStatus();
-    var orderModal = state.modal && state.modal.type === 'organize' ? state.modal : null;
-    var orderList = orderModal && orderModal.tab === 'order' ? document.querySelector('#organizePane .organize-order-list') : null;
-    if (!orderModal || orderModal.tab !== 'order' || !orderList) {
-      render();
-      renderOverlays();
-      return;
-    }
-    // 只重画排序列表本身；不重建整页和浮层，滚动位置与无障碍焦点不被冲掉。
-    orderList.innerHTML = renderChapterOrderRows(book);
-    var wantedDir = direction < 0 ? '-1' : '1';
-    var otherDir = direction < 0 ? '1' : '-1';
-    var buttons = orderList.querySelectorAll('.organize-move-btn');
-    var focusTarget = null, focusOther = null;
-    for (var b = 0; b < buttons.length; b += 1) {
-      var btnEl = buttons[b];
-      if (String(btnEl.getAttribute('data-chapter')) !== String(chapterId)) continue;
-      var btnDir = String(btnEl.getAttribute('data-dir'));
-      if (btnDir === wantedDir) focusTarget = btnEl;
-      else if (btnDir === otherDir) focusOther = btnEl;
-    }
-    // 同一方向移到头/尾后按钮会失效，就把焦点交给同一章的反方向按钮，焦点不丢。
-    if (focusTarget && !focusTarget.disabled) {
-      try { focusTarget.focus(); } catch (e) { /* ignore */ }
-    } else if (focusOther && !focusOther.disabled) {
-      try { focusOther.focus(); } catch (e2) { /* ignore */ }
-    }
-  }
-
   function openOrganizeHit(bookId, chapterId, offset) {
     var book = findBook(bookId);
     var chapter = book ? findChapterInBook(book, chapterId) : null;
@@ -2318,6 +3616,7 @@
     var query = state.modal && state.modal.type === 'organize' ? String(state.modal.query || '') : '';
     state.modal = null;
     state.sheetOpen = false;
+    editorFocusOnRender = true;
     state.view = 'editor';
     state.bookId = book.id;
     state.chapterId = String(chapter.id);
@@ -2380,6 +3679,22 @@
     } catch (e) { return ''; }
   }
 
+  function buildPersistRaw(fingerprint, savedAt) {
+    if (fingerprint && fingerprint.charAt(0) === '{') {
+      return '{"v":1,"savedAt":' + savedAt + ',"lastSyncAt":' + (Number(state.lastSyncAt) || 0) + ',' + fingerprint.slice(1);
+    }
+    return JSON.stringify({
+      v: 1,
+      savedAt: savedAt,
+      session: state.session,
+      library: state.library,
+      drafts: state.drafts,
+      pendingOps: state.pendingOps,
+      conflicts: state.conflicts,
+      lastSyncAt: state.lastSyncAt
+    });
+  }
+
   function persistNow() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     if (!state.session) return;
@@ -2392,20 +3707,7 @@
     try {
       // R340: 复用刚才序列化出的稳定内容作为保存信封主体，实际落盘只序列化一次。
       // lastSyncAt 由信封顶层保存（启动读取与旧格式一致），不触发仅时间戳变化的写盘。
-      if (fingerprint && fingerprint.charAt(0) === '{') {
-        raw = '{"v":1,"savedAt":' + savedAt + ',"lastSyncAt":' + (Number(state.lastSyncAt) || 0) + ',' + fingerprint.slice(1);
-      } else {
-        raw = JSON.stringify({
-          v: 1,
-          savedAt: savedAt,
-          session: state.session,
-          library: state.library,
-          drafts: state.drafts,
-          pendingOps: state.pendingOps,
-          conflicts: state.conflicts,
-          lastSyncAt: state.lastSyncAt
-        });
-      }
+      raw = buildPersistRaw(fingerprint, savedAt);
       // 先撤掉旧标记再写正文：即使这次配额写入失败，下一次启动也不会把旧正文当成已规范保存。
       try { window.localStorage.removeItem(STORAGE_CANON_KEY); window.localStorage.removeItem(STORAGE_META_KEY); } catch (eClear) { /* ignore */ }
       window.localStorage.setItem(STORAGE_KEY, raw);
@@ -2430,10 +3732,12 @@
     if (fingerprint && wrote) lastPersistedFingerprint = fingerprint;
     // 自动备份与界面无关：只有书稿/草稿/队列真的变了才排一次写入，同步时间戳
     // 的变化不触发；即使 localStorage 满了，原生备份仍能保住最新正文。
-    if (autoBackupTimer) autoBackupPendingRaw = raw;
-    if (fingerprint && fingerprint !== autoBackupFingerprint) {
-      autoBackupFingerprint = fingerprint;
-      scheduleAutoBackup(raw);
+    if (autoBackupEnabled) {
+      if (autoBackupTimer) autoBackupPendingRaw = raw;
+      if (fingerprint && fingerprint !== autoBackupFingerprint) {
+        autoBackupFingerprint = fingerprint;
+        scheduleAutoBackup(raw);
+      }
     }
   }
 
@@ -2493,6 +3797,13 @@
     return '本机浏览器存储（IndexedDB）';
   }
 
+  function autoBackupAddressParts() {
+    var raw = autoBackupAddressText();
+    var slash = raw.lastIndexOf('/');
+    if (slash > 0) return { name: raw.slice(slash + 1), location: '位于 ' + raw.slice(0, slash + 1) };
+    return { name: raw, location: '' };
+  }
+
   function webAutoBackupAvailable() {
     return !!(window.indexedDB && typeof window.Promise === 'function');
   }
@@ -2513,8 +3824,13 @@
   }
 
   function writeWebAutoBackup(raw) {
-    if (!webAutoBackupAvailable()) return false;
+    if (!autoBackupEnabled || !webAutoBackupAvailable()) return false;
+    var writeToken = autoBackupWriteToken;
     openWebBackupDb().then(function (db) {
+      if (!autoBackupEnabled || writeToken !== autoBackupWriteToken) {
+        try { db.close(); } catch (eClosed) { /* ignore */ }
+        return false;
+      }
       return new Promise(function (resolve, reject) {
         var tx;
         try {
@@ -2526,9 +3842,11 @@
         } catch (e) { reject(e); }
       }).then(function () { try { db.close(); } catch (e2) { /* ignore */ } },
         function (err) { try { db.close(); } catch (e3) { /* ignore */ } throw err; });
-    }).then(function () {
+    }).then(function (written) {
+      if (written === false || !autoBackupEnabled || writeToken !== autoBackupWriteToken) return;
       autoBackupStatus.ok = true; autoBackupStatus.error = ''; autoBackupStatus.lastAt = Date.now(); autoBackupLastAt = autoBackupStatus.lastAt;
     }).catch(function (e) {
+      if (!autoBackupEnabled || writeToken !== autoBackupWriteToken) return;
       autoBackupStatus.ok = false; autoBackupStatus.error = String(e && e.message ? e.message : e);
     });
     return true;
@@ -2566,7 +3884,7 @@
   }
 
   function writeAutoBackupNow(raw) {
-    if (!raw || !state.session) return false;
+    if (!autoBackupEnabled || !raw || !state.session) return false;
     var bridge = window.NWAndroid;
     if (bridge && typeof bridge.saveAutoBackup === 'function') {
       try {
@@ -2590,6 +3908,7 @@
 
   function flushAutoBackup() {
     if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
+    if (!autoBackupEnabled) { autoBackupPendingRaw = ''; return false; }
     var raw = autoBackupPendingRaw;
     autoBackupPendingRaw = '';
     if (!raw) return false;
@@ -2608,6 +3927,7 @@
   }
 
   function scheduleAutoBackup(raw) {
+    if (!autoBackupEnabled) return;
     autoBackupPendingRaw = raw;
     if (autoBackupTimer) return;
     var elapsed = autoBackupLastAt ? Date.now() - autoBackupLastAt : AUTO_BACKUP_INTERVAL;
@@ -2616,6 +3936,33 @@
       autoBackupTimer = null;
       flushAutoBackup();
     }, delay);
+  }
+
+  function syncAutoBackupToggleUi() {
+    var toggle = document.getElementById('autoBackupToggle');
+    if (!toggle) return;
+    toggle.setAttribute('aria-checked', autoBackupEnabled ? 'true' : 'false');
+    toggle.textContent = autoBackupEnabled ? '已开启' : '已关闭';
+  }
+
+  function toggleAutoBackup() {
+    autoBackupEnabled = !autoBackupEnabled;
+    autoBackupWriteToken += 1;
+    try { window.localStorage.setItem(AUTO_BACKUP_ENABLED_KEY, autoBackupEnabled ? '1' : '0'); }
+    catch (eSave) { showToast('自动备份设置未能保存，下次打开可能恢复原状', 3600); }
+    if (!autoBackupEnabled) {
+      if (autoBackupTimer) { clearTimeout(autoBackupTimer); autoBackupTimer = null; }
+      autoBackupPendingRaw = '';
+      autoBackupFingerprint = '';
+    } else if (state.session) {
+      var fingerprint = contentFingerprint();
+      if (fingerprint) {
+        autoBackupLastAt = 0;
+        autoBackupFingerprint = fingerprint;
+        scheduleAutoBackup(buildPersistRaw(fingerprint, Date.now()));
+      }
+    }
+    syncAutoBackupToggleUi();
   }
 
   function clearAutoBackupStorage() {
@@ -2745,6 +4092,7 @@
     state.bookId = null;
     state.chapterId = null;
     state.sheetOpen = false;
+    sheetPane = 'sync';
     state.modal = null;
     state.syncError = '';
     state.authLost = false;
@@ -2823,8 +4171,10 @@
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, duration || 2600);
   }
 
-  function closeSheet() { state.sheetOpen = false; renderOverlays(); }
+  function closeSheet() { addrIdleExpanded = false; state.sheetOpen = false; sheetPane = 'sync'; renderOverlays(); }
   function closeModal() {
+    cancelEditorNotePress();
+    if (state.modal && state.modal.type === 'confirmDeleteNote') { cancelDeleteEditorNote(); return; }
     if (organizeInputTimer) { clearTimeout(organizeInputTimer); organizeInputTimer = null; }
     if (state.modal && state.modal.type === 'organize' && state.modal.confirm) {
       state.modal.confirm = null;
@@ -3021,6 +4371,8 @@
     else if (current.targetKind === 'version') performDeleteVersion(current);
   }
 
+
+
   function renderOverlays() {
     var root = document.getElementById('modalRoot');
     if (!root) return;
@@ -3033,6 +4385,11 @@
     if (state.sheetOpen && state.session) html += renderSheetHTML();
     if (state.modal) html += renderModalHTML();
     root.innerHTML = html;
+    fitNoteInput(document.getElementById('noteInput'));
+    if (state.modal && state.modal.type === 'confirmDeleteNote') {
+      var pointerCancel = document.getElementById('noteDeleteCancel');
+      if (pointerCancel) pointerCancel.classList.add('is-pointer-focus');
+    }
     if (hadOverlay) {
       var overlays = root.querySelectorAll('.sheet-overlay, .modal-overlay');
       for (var oi = 0; oi < overlays.length; oi += 1) overlays[oi].classList.add('is-settled');
@@ -3042,12 +4399,57 @@
       var select = !!state.modal.selectAll;
       setTimeout(function () {
         var el = document.getElementById(focusId);
-        if (el) { try { el.focus(); if (select && el.select) el.select(); } catch (e) { /* ignore */ } }
+        if (el) {
+          try { el.focus(); if (select && el.select) el.select(); } catch (e) { /* ignore */ }
+          if (el.id === 'noteInput') fitNoteInput(el);
+        }
       }, 80);
     }
   }
 
+  // R369：注释输入先保持一行，随内容向下长高；到卡片高度上限后再在输入框内滚动。
+  function fitNoteInput(input) {
+    if (!input || input.id !== 'noteInput') return;
+    input.style.height = 'auto';
+    var cs = window.getComputedStyle(input);
+    var maxHeight = parseFloat(cs.maxHeight);
+    if (!isFinite(maxHeight) || maxHeight <= 0) maxHeight = Math.max(44, (window.innerHeight || 0) * 0.4);
+    var minHeight = Math.max(44, parseFloat(cs.minHeight) || 0);
+    var needed = Math.max(minHeight, input.scrollHeight || 0);
+    input.style.height = Math.min(needed, maxHeight) + 'px';
+  }
+
   function renderSheetHTML() {
+    if (sheetPane === 'backup') {
+      var backupAddress = autoBackupAddressParts();
+      return '' +
+        '<div class="sheet-overlay backup-overlay" data-overlay="sheet">' +
+          '<div class="sheet menu-page backup-page" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">' +
+            '<div class="menu-page-head sheet-head">' +
+              '<div class="menu-page-head-text">' +
+                '<h2 class="menu-page-title sheet-title" id="sheetTitle">备份与恢复</h2>' +
+              '</div>' +
+              '<button type="button" class="menu-close sheet-close" data-action="close-sheet" aria-label="关闭备份与恢复菜单">' + ICON.close + '</button>' +
+            '</div>' +
+            '<div class="sheet-backup-detail" id="autoBackupAddress">' +
+              '<div class="sheet-backup-head">' +
+                '<span class="sheet-backup-label">本机自动备份</span>' +
+                '<button type="button" class="sheet-backup-state" id="autoBackupToggle" data-action="toggle-auto-backup" role="switch" aria-checked="' + (autoBackupEnabled ? 'true' : 'false') + '" aria-label="本机自动备份">' + (autoBackupEnabled ? '已开启' : '已关闭') + '</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="sheet-backup-file">' +
+              '<div class="sheet-backup-file-row">' +
+                '<span class="sheet-backup-label">备份文件</span>' +
+                '<span class="sheet-backup-name">' + esc(backupAddress.name) + '</span>' +
+              '</div>' +
+              (backupAddress.location ? '<p class="sheet-backup-location">' + esc(backupAddress.location) + '</p>' : '') +
+            '</div>' +
+            '<div class="sheet-backup-restore">' +
+              '<button type="button" class="menu-action sheet-restore-btn" data-action="import-auto-backup"><span>从备份文件恢复</span><span class="sheet-restore-arrow" aria-hidden="true">' + ICON.chevron + '</span></button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
     var s = state.session;
     var status = computeStatus();
     var pending = pendingCount();
@@ -3060,8 +4462,16 @@
     } else if (currentBase) {
       savedApis = [currentBase];
     }
+    var addrHasCurrent = false;
+    var addrIdleCount = 0;
+    for (var ai = 0; ai < savedApis.length; ai += 1) {
+      if (savedApis[ai] === currentBase) addrHasCurrent = true;
+      else addrIdleCount += 1;
+    }
+    var addrCollapsed = addrHasCurrent && addrIdleCount > 3 && !addrIdleExpanded;
     var addrItems = savedApis.map(function (base) {
       var isActive = base === currentBase;
+      if (addrCollapsed && !isActive) return '';
       var label = String(base).replace(/^https?:\/\//, '');
       return '<div class="addr-item' + (isActive ? ' is-active' : '') + '">' +
         '<button type="button" class="addr-pick" data-action="offline-use-addr" data-addr="' + esc(base) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">' +
@@ -3069,29 +4479,37 @@
           '<span class="addr-text">' + esc(label) + '</span>' +
         '</button>' +
         (savedApis.length > 1
-          ? '<button type="button" class="addr-del" data-action="offline-remove-addr" data-addr="' + esc(base) + '" aria-label="删除地址 ' + esc(label) + '">×</button>'
+          ? '<button type="button" class="addr-del" data-action="offline-remove-addr" data-addr="' + esc(base) + '" aria-label="删除地址 ' + esc(label) + '">' + ICON.close + '</button>'
           : '') +
       '</div>';
     }).join('');
+    var addrToggle = addrHasCurrent && addrIdleCount > 3
+      ? '<button type="button" class="addr-toggle" id="offlineAddrToggle" data-action="offline-toggle-addrs" aria-expanded="' + (addrIdleExpanded ? 'true' : 'false') + '" aria-controls="offlineAddrList">' + (addrIdleExpanded ? '收起' : '展开') + '</button>'
+      : '';
     var addrForm = canEditAddr
       ? '<form class="offline-addr" id="offlineAddrForm" autocomplete="off" novalidate>' +
           '<div class="addr-list" id="offlineAddrList" role="group" aria-label="已保存的同步地址">' + addrItems + '</div>' +
+          addrToggle +
           '<label class="sheet-field-label" for="offlineAddrInput">电脑地址</label>' +
-          '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="电脑同步地址">' +
-          '<div class="sheet-action-row"><button type="submit" class="menu-action sheet-addr-submit">连接</button></div>' +
+          '<div class="sheet-action-row sheet-addr-row">' +
+            '<input class="input" id="offlineAddrInput" name="addr" type="text" inputmode="url" autocapitalize="off" spellcheck="false" aria-label="电脑同步地址">' +
+            '<button type="submit" class="menu-action sheet-addr-submit" aria-label="连接">' + ICON.arrow + '</button>' +
+          '</div>' +
         '</form>'
       : '';
-    var downloadBtn = offline ? '' : '<div class="sheet-action-row"><button type="button" class="menu-action offline-download-btn" data-action="offline-download">' + (state.exporting ? '正在准备…' : '下载离线版') + '</button></div>';
+    var downloadBtn = offline ? '' : '<button type="button" class="sheet-secondary-link offline-download-btn" data-action="offline-download">' + (state.exporting ? '正在准备…' : '下载离线版') + '</button>';
     var statusLine = esc(status.text) +
       (s.hostName ? '<span class="sheet-status-sep" aria-hidden="true"> · </span>' + esc(s.hostName) : '');
-    var sheetActions = downloadBtn ? '<div class="sheet-actions">' + downloadBtn + '</div>' : '';
-    var backupInfo =
-      '<div class="sheet-backup-group">' +
-        '<div class="sheet-action-row"><button type="button" class="menu-action sheet-restore-btn" data-action="import-auto-backup">恢复书籍</button></div>' +
-        '<div class="sheet-backup" id="autoBackupAddress">' +
-          '<span class="sheet-backup-label">自动备份</span>' +
-          '<span class="sheet-backup-path">' + esc(autoBackupAddressText()) + '</span>' +
-        '</div>' +
+    var sheetAuthor = effectiveBookAuthor(null) || cleanAuthorName(globalAuthorName);
+    var sheetSecondary =
+      '<div class="sheet-secondary-links">' +
+        '<button type="button" class="sheet-secondary-link sheet-author-link" data-action="open-author-settings">' +
+          '<span>作者</span><span class="sheet-author-value">' + esc(sheetAuthor || '未填写') + '</span><span class="sheet-secondary-arrow" aria-hidden="true">' + ICON.chevron + '</span>' +
+        '</button>' +
+        downloadBtn +
+        '<button type="button" class="sheet-secondary-link sheet-backup-link" data-action="open-sheet-backup">' +
+          '<span>备份与恢复</span><span class="sheet-secondary-arrow" aria-hidden="true">' + ICON.chevron + '</span>' +
+        '</button>' +
       '</div>';
     return '' +
       '<div class="sheet-overlay" data-overlay="sheet">' +
@@ -3104,30 +4522,9 @@
           '</div>' +
           '<p class="sheet-status ' + status.cls + '">' + statusLine + '</p>' +
           addrForm +
-          backupInfo +
-          sheetActions +
+          sheetSecondary +
         '</div>' +
       '</div>';
-  }
-
-  // 章节排序列表单独成函数：首次打开、以及每挪一步后的局部刷新共用同一份标记，
-  // 挪动时只重画这一个列表，不再整页重建浮层/书架，手指和读屏焦点都能留在原处。
-  function renderChapterOrderRows(book) {
-    var rows = '';
-    var chapters = book && Array.isArray(book.chapters) ? book.chapters : [];
-    for (var oi = 0; oi < chapters.length; oi += 1) {
-      var orderChapter = chapters[oi];
-      var orderTitle = orderChapter.title || '未命名章节';
-      rows += '' +
-        '<div class="organize-order-row">' +
-          '<span class="organize-order-title">' + esc(orderTitle) + '</span>' +
-          '<span class="organize-order-tools">' +
-            '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="-1" aria-label="上移《' + esc(orderTitle) + '》" title="上移"' + (oi === 0 ? ' disabled' : '') + '>↑</button>' +
-            '<button type="button" class="organize-move-btn" data-action="move-chapter" data-book="' + esc(book.id) + '" data-chapter="' + esc(orderChapter.id) + '" data-dir="1" aria-label="下移《' + esc(orderTitle) + '》" title="下移"' + (oi === chapters.length - 1 ? ' disabled' : '') + '>↓</button>' +
-          '</span>' +
-        '</div>';
-    }
-    return rows;
   }
 
   function renderModalHTML() {
@@ -3145,10 +4542,47 @@
           '</div>' +
         '</div>';
     }
+    if (modal.type === 'bookAuthor') {
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<form class="modal-card book-menu-card flat-dialog-card" id="bookAuthorForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="bookAuthorTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="bookAuthorTitle">作者</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭作者">' + ICON.close + '</button>' +
+            '</div>' +
+            '<label class="flat-field-label" for="bookAuthorInput">作者名</label>' +
+            '<input class="flat-input" id="bookAuthorInput" name="author" maxlength="120" value="' + esc(globalAuthorName) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
+              '<button type="submit" class="flat-text-btn is-primary">保存</button>' +
+            '</div>' +
+          '</form>' +
+        '</div>';
+    }
+    if (modal.type === 'confirmColophonClear') {
+      var clearColophonBook = findBook(modal.bookId);
+      if (!clearColophonBook) return '';
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay confirm-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card delete-dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="colophonClearTitle" aria-describedby="colophonClearDesc">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="colophonClearTitle">清除文末日期？</h2>' +
+              '<button type="button" class="book-menu-close" data-action="cancel-colophon-clear" aria-label="取消清除文末日期">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc is-long delete-dialog-desc" id="colophonClearDesc">只清除文末的日期，不会改动正文。</p>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="cancel-colophon-clear">取消</button>' +
+              '<button type="button" class="flat-text-btn is-danger" data-action="confirm-clear-colophon">清除</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
     if (modal.type === 'bookMenu') {
       var menuBook = findBook(modal.bookId);
       if (!menuBook) return '';
       var menuFinalCount = versionsForBook(menuBook).length;
+      var menuColophon = colophonDateOf(menuBook);
+      var menuColophonText = menuColophon ? esc(formatColophonDate(menuColophon)) : '未记';
       return '' +
         '<div class="modal-overlay book-menu-overlay" data-overlay="modal">' +
           '<div class="modal-card book-menu-card" role="dialog" aria-modal="true" aria-labelledby="bookMenuTitle">' +
@@ -3157,10 +4591,13 @@
               '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭本书操作">' + ICON.close + '</button>' +
             '</div>' +
             '<div class="book-menu-list">' +
+              '<div class="book-colophon-row">' +
+                '<button type="button" class="book-menu-item book-colophon-main" data-action="set-colophon-date" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">文末日期</span><span class="book-menu-note book-menu-meta">' + menuColophonText + '</span></button>' +
+                (menuColophon ? '<button type="button" class="book-colophon-clear" data-action="ask-clear-colophon" data-book="' + esc(menuBook.id) + '" aria-label="清除文末日期">清除</button>' : '') +
+              '</div>' +
               '<button type="button" class="book-menu-item" data-action="open-export" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">导出整本</span><span class="book-menu-note">Word · TXT</span></button>' +
               '<button type="button" class="book-menu-item" data-action="open-versions" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">完稿</span><span class="book-menu-note">' + menuFinalCount + ' 篇</span></button>' +
               '<button type="button" class="book-menu-item" data-action="open-find-replace" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">查找替换</span></button>' +
-              '<button type="button" class="book-menu-item" data-action="open-chapter-order" data-book="' + esc(menuBook.id) + '"><span class="book-menu-label">章节排序</span></button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -3259,7 +4696,7 @@
         return '';
       }
       return '' +
-        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay confirm-dialog-overlay" data-overlay="modal">' +
           '<div class="modal-card book-menu-card flat-dialog-card delete-dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="deleteDialogTitle" aria-describedby="deleteDialogDesc">' +
             '<div class="flat-dialog-head">' +
               '<h2 class="flat-dialog-title" id="deleteDialogTitle">' + esc(deleteTitle) + '</h2>' +
@@ -3271,6 +4708,41 @@
               '<button type="button" class="flat-text-btn is-danger delete-confirm-btn" data-action="confirm-delete">' + esc(deleteButtonLabel) + '</button>' +
             '</div>' +
           '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'confirmDeleteNote') {
+      var deletingNoteLabel = '[注' + (Number(modal.number) || 0) + ']';
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay confirm-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card delete-dialog-card note-delete-card" role="alertdialog" aria-modal="true" aria-labelledby="noteDeleteTitle" aria-describedby="noteDeleteDesc">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="noteDeleteTitle">删除注释？</h2>' +
+              '<button type="button" class="book-menu-close" data-action="cancel-note-delete" aria-label="关闭删除注释确认">' + ICON.close + '</button>' +
+            '</div>' +
+            '<p class="flat-dialog-desc is-long delete-dialog-desc" id="noteDeleteDesc">' + esc(deletingNoteLabel) + ' 和正文中的对应引用会一起删除，其余注释将重新编号。</p>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" id="noteDeleteCancel" data-action="cancel-note-delete">取消</button>' +
+              '<button type="button" class="flat-text-btn is-danger delete-confirm-btn" data-action="confirm-note-delete">删除</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    if (modal.type === 'note') {
+
+      return '' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
+          '<form class="modal-card book-menu-card flat-dialog-card note-card" id="noteForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="noteTitle">' +
+            '<div class="flat-dialog-head">' +
+              '<h2 class="flat-dialog-title" id="noteTitle">注释</h2>' +
+              '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="关闭注释">' + ICON.close + '</button>' +
+            '</div>' +
+            '<label class="flat-field-label" for="noteInput">内容</label>' +
+            '<textarea class="flat-input note-input" id="noteInput" name="note" rows="1" maxlength="2000" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>' +
+            '<div class="flat-dialog-actions">' +
+              '<button type="button" class="flat-text-btn" data-action="modal-close">取消</button>' +
+              '<button type="submit" class="flat-text-btn is-primary">添加</button>' +
+            '</div>' +
+          '</form>' +
         '</div>';
     }
     if (modal.type === 'exportBook') {
@@ -3313,22 +4785,23 @@
       var confirmPlan = modal.confirm;
       var confirmQuery = String(confirmPlan.query || '');
       var confirmReplacement = String(confirmPlan.replacement == null ? '' : confirmPlan.replacement);
-      if (confirmQuery.length > 40) confirmQuery = confirmQuery.slice(0, 40) + '…';
-      if (confirmReplacement.length > 40) confirmReplacement = confirmReplacement.slice(0, 40) + '…';
       var confirmScopeText = confirmPlan.scope === 'chapter'
         ? '<strong>《' + esc(confirmPlan.chapterTitle) + '》</strong><span>' + confirmPlan.count + ' 处</span>'
         : '<strong>全书</strong><span>' + confirmPlan.chapters + ' 章 · ' + confirmPlan.count + ' 处</span>';
       var confirmActionText = confirmPlan.scope === 'chapter' ? '替换本章' : '全部替换';
       return '' +
-        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
-          '<div class="modal-card book-menu-card flat-dialog-card organize-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="organizeConfirmTitle" aria-describedby="organizeConfirmDesc">' +
+        '<div class="modal-overlay book-menu-overlay flat-dialog-overlay confirm-dialog-overlay" data-overlay="modal">' +
+          '<div class="modal-card book-menu-card flat-dialog-card organize-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="organizeConfirmTitle" aria-describedby="organizeConfirmDesc organizeConfirmPair">' +
             '<div class="flat-dialog-head">' +
               '<h2 class="flat-dialog-title" id="organizeConfirmTitle">' + confirmActionText + '</h2>' +
               '<button type="button" class="book-menu-close" data-action="modal-close" aria-label="取消替换">' + ICON.close + '</button>' +
             '</div>' +
             '<p class="organize-confirm-meta" id="organizeConfirmDesc">' + confirmScopeText + '</p>' +
-            '<p class="organize-confirm-pair">「' + esc(confirmQuery) + '」<span aria-hidden="true"> → </span>' +
-              (confirmReplacement ? '「' + esc(confirmReplacement) + '」' : '空（删除）') + '</p>' +
+            '<p class="organize-confirm-pair" id="organizeConfirmPair">' +
+              '<span class="organize-confirm-row"><span class="organize-confirm-label">原句</span><span class="organize-confirm-clamp">「' + esc(confirmQuery) + '」</span></span>' +
+              '<span class="organize-confirm-row"><span class="organize-confirm-label">替换</span><span class="organize-confirm-clamp">' +
+                (confirmReplacement ? '「' + esc(confirmReplacement) + '」' : '空（删除）') + '</span></span>' +
+            '</p>' +
             '<div class="flat-dialog-actions">' +
               '<button type="button" class="flat-text-btn" data-action="organize-confirm-cancel">取消</button>' +
               '<button type="button" class="flat-text-btn is-primary" id="organizeConfirmBtn" data-action="organize-confirm-replace">' + confirmActionText + '</button>' +
@@ -3339,16 +4812,13 @@
     if (modal.type === 'organize') {
       var organizeBook = findBook(modal.bookId);
       if (!organizeBook) return '';
-      var organizeTab = modal.tab === 'order' ? 'order' : 'find';
-      var organizeTitleText = organizeTab === 'order' ? '章节排序' : '查找替换';
+      var organizeTitleText = '查找替换';
       var organizeQuery = String(modal.query || '');
       var organizeReplace = String(modal.replace == null ? '' : modal.replace);
-      var organizeBody = '';
-      if (organizeTab === 'find') {
-        var organizeView = organizeResultsView(organizeBook);
-        var canReplace = organizeView.total > 0 && organizeQuery !== organizeReplace;
-        var organizeReplaceText = organizeView.expandedGroup ? '替换本章' : '全部替换';
-        organizeBody = '' +
+      var organizeView = organizeResultsView(organizeBook);
+      var canReplace = organizeView.total > 0 && organizeQuery !== organizeReplace;
+      var organizeReplaceText = organizeView.expandedGroup ? '替换本章' : '全部替换';
+      var organizeBody = '' +
           '<div class="organize-fields">' +
             '<label class="organize-field"><span class="organize-field-label">查找</span>' +
               '<input class="organize-input" id="bookFindInput" type="search" value="' + esc(organizeQuery) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
@@ -3362,14 +4832,6 @@
             '<button type="button" class="flat-text-btn" data-action="modal-close">关闭</button>' +
             '<button type="button" class="flat-text-btn organize-replace-btn" id="organizeReplaceBtn" data-action="organize-replace-all"' + (canReplace ? '' : ' disabled') + '>' + organizeReplaceText + '</button>' +
           '</div>';
-      } else {
-        var orderRows = renderChapterOrderRows(organizeBook);
-        organizeBody = '' +
-          '<div class="organize-order-list" role="list">' + orderRows + '</div>' +
-          '<div class="flat-dialog-actions organize-actions">' +
-            '<button type="button" class="flat-text-btn" data-action="modal-close">完成</button>' +
-          '</div>';
-      }
       return '' +
         '<div class="modal-overlay book-menu-overlay flat-dialog-overlay" data-overlay="modal">' +
           '<div class="modal-card book-menu-card flat-dialog-card organize-card" role="dialog" aria-modal="true" aria-labelledby="organizeTitle">' +
@@ -3573,8 +5035,9 @@
     return '<div class="pair-wrap"><section class="pair-card">' + card + '</section></div>';
   }
 
-  function renderShelf() {
+  function renderShelf(previewLimit) {
     var books = liveBooks();
+    var maxBookRows = previewLimit > 0 ? Math.min(books.length, previewLimit) : books.length;
     var totalChapters = 0, totalWords = 0;
     var summaries = [];
     for (var i = 0; i < books.length; i += 1) {
@@ -3618,7 +5081,7 @@
         '</div>';
     } else {
       html += '<div class="book-list">';
-      for (var b = 0; b < books.length; b += 1) {
+      for (var b = 0; b < maxBookRows; b += 1) {
         var book = books[b];
         var stats = summaries[b];
         var excerpt = stats.lastText == null ? '翻开这本书，写下第一章。' : excerptOf(stats.lastText);
@@ -3629,7 +5092,7 @@
               '<div class="book-meta"><span>' + stats.chapters + ' 章</span><span class="dot" aria-hidden="true">·</span><span>' + formatCount(stats.words) + ' 字</span><span class="dot" aria-hidden="true">·</span><span>' + esc(formatUpdated(book.updatedAt)) + '</span></div>' +
               '<p class="book-excerpt">' + esc(excerpt) + '</p>' +
             '</div>' +
-            '<span class="book-arrow" aria-hidden="true">' + ICON.arrow + '</span>' +
+            '<span class="row-chevron" aria-hidden="true">' + ICON.chevron + '</span>' +
           '</article>';
       }
       html += '</div>';
@@ -3638,15 +5101,16 @@
     return html;
   }
 
-  function renderBookView(book) {
+  function renderBookView(book, previewLimit) {
     var totalWords = 0;
     var chapterRowsHtml = '';
+    var maxChapterRows = previewLimit > 0 ? previewLimit : book.chapters.length;
     for (var ci = 0; ci < book.chapters.length; ci += 1) {
       var countedChapter = book.chapters[ci];
       var countedText = organizeChapterText(book, countedChapter);
       var countedWords = countWords(countedText);
       totalWords += countedWords;
-      chapterRowsHtml += renderBookChapterRow(book, countedChapter, countedWords, countedText);
+      if (ci < maxChapterRows) chapterRowsHtml += renderBookChapterRow(book, countedChapter, countedWords, countedText);
     }
     var html = '<section class="view book-view">';
     html += '' +
@@ -3691,7 +5155,7 @@
           '<div class="chapter-title">' + (isConflict ? '<span class="conflict-chip">冲突副本</span>' : '') + esc(ch.title || '未命名章节') + '</div>' +
           '<div class="chapter-sub">' + words + ' 字 · ' + esc(excerptOf(currentText)) + '</div>' +
         '</div>' +
-        '<span class="chapter-chevron">' + ICON.chevron + '</span>' +
+        '<span class="row-chevron" aria-hidden="true">' + ICON.chevron + '</span>' +
       '</div>';
   }
 
@@ -3729,10 +5193,12 @@
       '</div>' +
       '<div class="editor-head">' +
         '<span class="editor-save-flag" id="editorSaveFlag"></span>' +
-        '<div class="editor-meta">' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '<span id="editorWordCount">0 字</span></div>' +
+        '<div class="editor-meta">' + (isConflict ? '<span class="conflict-chip">手机冲突副本</span>' : '') + '<button type="button" class="editor-top-back" id="editorTopBack" data-action="return-editor-top" aria-label="返回正文开头" hidden>返回顶部</button>' + '<span id="editorWordCount">0 字</span></div>' +
       '</div>' +
       '<div class="editor-sheet">' +
         '<textarea id="editorArea" class="editor-area" aria-label="正文" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
+        '<div id="editorNoteLayer" class="editor-note-layer" aria-hidden="true"><div id="editorNotePaint" class="editor-note-paint"></div></div>' +
+        '<div id="editorColophon" class="editor-colophon" hidden></div>' +
         '<span id="editorCaret" class="editor-caret" aria-hidden="true"></span>' +
       '</div>' +
       renderPunctBar() +
@@ -3817,6 +5283,13 @@
     updateEditorIndicators();
     updateEditorWordCount();
     updateUndoUi();
+    syncEditorColophon();
+    syncEditorTopReturnUi();
+    editorTopSettleUntil = 0;
+    if (editorFocusOnRender) {
+      editorFocusOnRender = false;
+      restoreEditorFocusOnOpen(area);
+    }
     queueEditorCaret(true);
   }
 
@@ -3840,8 +5313,10 @@
     }
     if (state.view === 'editor' && !resolveEditorContext().chapter) { state.view = 'shelf'; state.bookId = null; state.chapterId = null; }
     if (state.view === 'book' && !findBook(state.bookId)) { state.view = 'shelf'; state.bookId = null; state.chapterId = null; }
+    if (editorNoteReturn && (state.view !== 'editor' || String(editorNoteReturn.chapterId) !== String(state.chapterId || '') || String(editorNoteReturn.bookId || '') !== String(state.bookId || ''))) editorNoteReturn = null;
     repairCurrentViewHistory();
     var isEditor = state.view === 'editor';
+    if (!isEditor) editorCaretResting = false;
     var isList = state.view === 'shelf' || state.view === 'book';
     if (isEditor) document.documentElement.classList.add('is-editing');
     else document.documentElement.classList.remove('is-editing');
@@ -3885,8 +5360,18 @@
     var ctx = resolveEditorContext();
     var book = ctx.book, chapter = ctx.chapter;
     if (!book || !chapter) return;
-    var text = String(area.value == null ? '' : area.value);
+    rememberEditedChapter(book.id, chapter.id);
+    var rawText = String(area.value == null ? '' : area.value);
+    if (!composingEditor) {
+      var undoForChapter = undoStackFor(chapterId);
+      var previousSnapshot = undoForChapter.length ? undoForChapter[undoForChapter.length - 1] : null;
+      var previousText = previousSnapshot ? String(previousSnapshot.value == null ? '' : previousSnapshot.value) : rawText;
+      if (reconcileEditorNotes(area, previousText)) rawText = String(area.value == null ? '' : area.value);
+    }
+    var text = rawText;
     undoBase[String(chapterId)] = text;
+    var editedAt = Date.now();
+    book.updatedAt = editedAt;
     var draft = state.drafts[chapterId];
     if (!draft) {
       draft = {
@@ -3898,13 +5383,13 @@
         baseHash: hashText(chapter.content || ''),
         content: text,
         dirty: true,
-        updatedAt: Date.now()
+        updatedAt: editedAt
       };
       state.drafts[chapterId] = draft;
     } else {
       draft.content = text;
       draft.dirty = true;
-      draft.updatedAt = Date.now();
+      draft.updatedAt = editedAt;
       if (!draft.opId) draft.opId = newOpId();
     }
     state.blockSync = false;
@@ -3912,6 +5397,7 @@
     updateTopStatus();
     persistSoon();
     // 停笔 3 秒再同步正文，连续打字时不反复发请求；离开页面/隐藏时仍会立即落盘并同步。
+    rememberEditorCaret();
     requestSyncSoon(3000);
   }
 
@@ -3927,6 +5413,7 @@
     if (chapter.title === value) return;
     chapter.title = value;
     book.updatedAt = Date.now();
+    rememberEditedChapter(book.id, chapter.id);
     queueRenameChapter(book, chapter, value);
     // Keep any dirty draft's display title in step with the rename.
     Object.keys(state.drafts).forEach(function (key) {
@@ -3955,6 +5442,76 @@
       if (op && op.type === 'renameBook' && op.bookId === book.id) { op.title = title; return; }
     }
     state.pendingOps.push({ opId: newOpId(), type: 'renameBook', bookId: book.id, title: title });
+  }
+
+  function queueSetBookAuthor(book, author) {
+    for (var i = 0; i < state.pendingOps.length; i += 1) {
+      var op = state.pendingOps[i];
+      if (op && op.type === 'setBookAuthor' && op.bookId === book.id) { op.author = author; return; }
+    }
+    state.pendingOps.push({ opId: newOpId(), type: 'setBookAuthor', bookId: book.id, author: author });
+  }
+
+  function queueSetBookColophon(book, date) {
+    for (var i = 0; i < state.pendingOps.length; i += 1) {
+      var op = state.pendingOps[i];
+      if (op && op.type === 'setBookColophon' && op.bookId === book.id) { op.date = date; return; }
+    }
+    state.pendingOps.push({ opId: newOpId(), type: 'setBookColophon', bookId: book.id, date: date });
+  }
+
+  function bumpBookMetadata(book) {
+    book.updatedAt = Math.max(Date.now(), (Number(book.updatedAt) || 0) + 1);
+  }
+
+  // R395：署名是全局设置。保存后写本机默认，并把仍在书架上的书统一成同一位作者。
+  function saveGlobalAuthor(rawAuthor) {
+    var author = cleanAuthorName(rawAuthor);
+    globalAuthorName = author;
+    globalAuthorSaved = true;
+    try { window.localStorage.setItem(DEFAULT_AUTHOR_KEY, author); } catch (e) { /* still this session */ }
+    var changed = false;
+    var books = state.library && Array.isArray(state.library.books) ? state.library.books : [];
+    for (var i = 0; i < books.length; i += 1) {
+      var book = books[i];
+      if (!book || book.deleted) continue;
+      if (cleanAuthorName(book.author) === author) continue;
+      book.author = author;
+      bumpBookMetadata(book);
+      queueSetBookAuthor(book, author);
+      changed = true;
+    }
+    if (changed) {
+      persistNow();
+      requestSyncSoon(120);
+    }
+    return changed;
+  }
+
+  function setBookColophonToday(bookId) {
+    var book = findBook(bookId);
+    if (!book) return null;
+    var today = todayColophonDate();
+    if (colophonDateOf(book) === today) return { changed: false, date: today };
+    book.colophon = { date: today };
+    bumpBookMetadata(book);
+    queueSetBookColophon(book, today);
+    persistNow();
+    requestSyncSoon(120);
+    if (state.view === 'editor' && String(state.bookId) === String(book.id)) queueEditorCaret(false);
+    return { changed: true, date: today };
+  }
+
+  function clearBookColophon(bookId) {
+    var book = findBook(bookId);
+    if (!book || !book.colophon) return false;
+    delete book.colophon;
+    bumpBookMetadata(book);
+    queueSetBookColophon(book, '');
+    persistNow();
+    requestSyncSoon(120);
+    if (state.view === 'editor' && String(state.bookId) === String(book.id)) queueEditorCaret(false);
+    return true;
   }
 
   // R313：书名直接就是输入框。逐字写入草稿和待同步队列，失焦时统一去掉首尾空白。
@@ -4002,12 +5559,14 @@
     requestSyncSoon(120);
   }
 
-  function createBook(title, author) {
+  function createBook(title) {
     var now = Date.now();
     var bookId = 'mbook_' + randomHex(10);
-    var book = { id: bookId, title: title, author: author || '', updatedAt: now, deleted: false, chapters: [] };
+    var author = cleanAuthorName(globalAuthorName);
+    var book = { id: bookId, title: title, author: author, updatedAt: now, deleted: false, chapters: [] };
     state.library.books.unshift(book);
-    state.pendingOps.push({ opId: newOpId(), type: 'createBook', bookId: bookId, title: title, author: author || '' });
+    state.pendingOps.push({ opId: newOpId(), type: 'createBook', bookId: bookId, title: title, author: author });
+    rememberBookOpened(bookId);
     state.view = 'book'; state.bookId = bookId; state.chapterId = null;
     state.modal = null;
     pushOrReplaceViewHistory();
@@ -4068,6 +5627,8 @@
     book.updatedAt = now;
     state.pendingOps.push({ opId: newOpId(), type: 'createChapter', bookId: book.id, bookTitle: book.title, chapterId: chapterId, title: chapter.title, content: '' });
     state.view = 'editor'; state.chapterId = chapterId;
+    editorFocusOnRender = true;
+    rememberEditedChapter(book.id, chapterId);
     pushOrReplaceViewHistory();
     render();
     resetViewScroll();
@@ -4617,6 +6178,16 @@
       return;
     }
 
+    if ((op.type === 'setBookAuthor' || op.type === 'setBookColophon') && res.status === 'error' && res.code === 'bad-op') {
+      // R397：旧电脑端不认识的署名/落款不能丢掉，也不能让旧书库把本地改动盖回去。
+      state.legacyBlocked = true;
+      state.blockSync = true;
+      state.syncAgain = false;
+      state.syncError = '手机上的改动已保存；电脑端还是旧版本，重启电脑端后再同步';
+      showToast(state.syncError, 5200);
+      return;
+    }
+
     if (res.status === 'error') {
       showToast(res.message || '同步操作失败', 3400);
       if (res.code === 'bad-op' || res.code === 'bad-id' || res.code === 'book-missing' || res.code === 'chapter-missing') {
@@ -4717,6 +6288,7 @@
     if (!state.session) return Promise.resolve();
     if (reason === 'manual') {
       state.blockSync = false;
+      state.legacyBlocked = false;
       if (state.authLost) state.syncError = '';
     }
     if (state.blockSync && reason !== 'manual') return Promise.resolve();
@@ -4759,11 +6331,12 @@
               var sendsRestore = ops.some(function (op) { return op && op.type === 'restoreBackup'; });
               if (sendsRestore) state.restoreBlocked = true;
               var resp = await apiSigned('/nw/v1/mobile/sync', { lastRev: state.session.rev || '', ops: ops });
+              state.legacyBlocked = false;
               handleBatchResults(ops, resp.results || []);
               if (resp.rev) state.session.rev = resp.rev;
               // If the desktop rejected a whole-library restore, do not let its
               // old snapshot overwrite the backup the writer just chose.
-              if (resp.library && !state.restoreBlocked) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
+              if (resp.library && !state.restoreBlocked && !state.legacyBlocked) { adoptedAny = true; adoptLibrary(resp.library); changedDuring = true; }
               var needPullAfterBatch = false;
               if (state.needFreshPull) {
                 state.needFreshPull = false;
@@ -4772,7 +6345,7 @@
                 needPullAfterBatch = true;
               }
               lastBatchSynced = !!resp.rev && !needPullAfterBatch;
-              if (!state.restoreBlocked) {
+              if (!state.restoreBlocked && !state.legacyBlocked) {
                 state.lastSyncAt = Date.now();
                 state.session.lastSyncAt = state.lastSyncAt;
                 state.authLost = false;
@@ -4795,6 +6368,8 @@
             }
             syncBackoffStep = 0;
             syncRetryNotBefore = 0;
+            // 旧电脑端拒收后的受阻离开路径不能在这里被一并清掉，保留到用户手动重试。
+            if (!state.blockSync) state.legacyBlocked = false;
             break;
           } catch (error) {
             // 当前地址在请求途中失效（例如 Wi-Fi 悄悄切走）：立刻探测其他已保存地址；
@@ -5055,7 +6630,12 @@
     if (action === 'font-reset') { resetEditorFontSize(); return; }
     if (action === 'toggle-theme') { toggleTheme(); return; }
     if (action === 'sync') { syncNow('manual'); return; }
+    if (action === 'toggle-auto-backup') { toggleAutoBackup(); return; }
     if (action === 'import-auto-backup') { openAutoBackupPicker(); return; }
+    if (action === 'return-editor-top') {
+      returnToEditorTop();
+      return;
+    }
     if (action === 'go-shelf') {
       var shelfFromEditor = state.view === 'editor';
       state.view = 'shelf'; state.bookId = null; state.chapterId = null;
@@ -5090,6 +6670,7 @@
       var bid = el.getAttribute('data-book');
       if (!findBook(bid)) { showToast('这本书已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = bid; state.chapterId = null; state.view = 'book';
+      rememberBookOpened(bid);
       pushOrReplaceViewHistory();
       render(); resetViewScroll();
       return;
@@ -5099,6 +6680,8 @@
       var cc = el.getAttribute('data-chapter');
       if (!findChapter(cb, cc)) { showToast('这一章已经不在书架上了'); syncNow('manual'); return; }
       state.bookId = cb; state.chapterId = cc; state.view = 'editor';
+      rememberBookOpened(cb);
+      editorFocusOnRender = true;
       pushOrReplaceViewHistory();
       render(); resetViewScroll();
       return;
@@ -5143,6 +6726,49 @@
       renderOverlays();
       return;
     }
+    if (action === 'open-author-settings') {
+      state.sheetOpen = false;
+      state.modal = { type: 'bookAuthor' };
+      renderOverlays();
+      return;
+    }
+    if (action === 'set-colophon-date') {
+      var colophonBookId = el.getAttribute('data-book') || state.bookId;
+      var colophonResult = setBookColophonToday(colophonBookId);
+      if (colophonResult) {
+        state.modal = { type: 'bookMenu', bookId: colophonBookId };
+        renderOverlays();
+      }
+      return;
+    }
+    if (action === 'ask-clear-colophon') {
+      var clearColophonId = el.getAttribute('data-book') || state.bookId;
+      var clearColophonBook = findBook(clearColophonId);
+      if (!clearColophonBook || !clearColophonBook.colophon) return;
+      state.modal = { type: 'confirmColophonClear', bookId: clearColophonId };
+      renderOverlays();
+      return;
+    }
+    if (action === 'cancel-colophon-clear') {
+      var cancelColophonModal = state.modal;
+      var cancelColophonId = cancelColophonModal && cancelColophonModal.type === 'confirmColophonClear' ? cancelColophonModal.bookId : '';
+      if (cancelColophonId && findBook(cancelColophonId)) {
+        state.modal = { type: 'bookMenu', bookId: cancelColophonId };
+        renderOverlays();
+      } else {
+        closeModal();
+      }
+      return;
+    }
+    if (action === 'confirm-clear-colophon') {
+      var confirmColophonModal = state.modal;
+      if (!confirmColophonModal || confirmColophonModal.type !== 'confirmColophonClear') return;
+      var confirmColophonId = confirmColophonModal.bookId;
+      clearBookColophon(confirmColophonId);
+      state.modal = findBook(confirmColophonId) ? { type: 'bookMenu', bookId: confirmColophonId } : null;
+      renderOverlays();
+      return;
+    }
     if (action === 'open-export') {
       var exportId = el.getAttribute('data-book') || state.bookId;
       if (!findBook(exportId)) { showToast('这本书已经不在书架上了'); return; }
@@ -5155,22 +6781,21 @@
       exportBookFromUi(el.getAttribute('data-book') || state.bookId, el.getAttribute('data-format') || 'txt');
       return;
     }
-    if (action === 'open-find-replace' || action === 'open-chapter-order') {
+    if (action === 'open-find-replace') {
       var organizeId = el.getAttribute('data-book') || state.bookId;
       var organizeBook = findBook(organizeId);
       if (!organizeBook) { showToast('这本书已经不在书架上了', 2800); syncNow('manual'); return; }
       if (!Array.isArray(organizeBook.chapters) || !organizeBook.chapters.length) {
-        showToast(action === 'open-chapter-order' ? '还没有章节可以排序' : '还没有章节可以查找', 2600);
+        showToast('还没有章节可以查找', 2600);
         return;
       }
       state.sheetOpen = false;
       state.modal = {
         type: 'organize',
         bookId: organizeId,
-        tab: action === 'open-chapter-order' ? 'order' : 'find',
         query: '',
         replace: '',
-        focusId: action === 'open-find-replace' ? 'bookFindInput' : null
+        focusId: 'bookFindInput'
       };
       renderOverlays();
       return;
@@ -5195,7 +6820,7 @@
     }
     if (action === 'organize-toggle-chapter') {
       var toggleModal = state.modal;
-      if (!toggleModal || toggleModal.type !== 'organize' || toggleModal.tab === 'order' || toggleModal.confirm) return;
+      if (!toggleModal || toggleModal.type !== 'organize' || toggleModal.confirm) return;
       var toggleId = String(el.getAttribute('data-chapter') || '');
       if (!toggleId) return;
       toggleModal.expandedChapterId = String(toggleModal.expandedChapterId || '') === toggleId ? '' : toggleId;
@@ -5206,13 +6831,6 @@
       var hitModal = state.modal;
       if (!hitModal || hitModal.type !== 'organize') return;
       openOrganizeHit(el.getAttribute('data-book') || hitModal.bookId, el.getAttribute('data-chapter'), Number(el.getAttribute('data-offset')) || 0);
-      return;
-    }
-    if (action === 'move-chapter') {
-      var moveModal = state.modal;
-      if (!moveModal || moveModal.type !== 'organize' || moveModal.tab !== 'order') return;
-      var moveDir = Number(el.getAttribute('data-dir')) === -1 ? -1 : 1;
-      moveChapterInOrder(el.getAttribute('data-book') || moveModal.bookId, el.getAttribute('data-chapter'), moveDir);
       return;
     }
     if (action === 'save-final') {
@@ -5258,11 +6876,20 @@
     }
     if (action === 'new-chapter') { createChapter(); return; }
     if (action === 'open-menu') {
+      sheetPane = 'sync';
+      addrIdleExpanded = false;
       state.sheetOpen = true;
       renderOverlays();
       return;
     }
+    if (action === 'open-sheet-backup') {
+      if (!state.sheetOpen || !state.session) return;
+      sheetPane = 'backup';
+      renderOverlays();
+      return;
+    }
     if (action === 'offline-use-addr') {
+      addrIdleExpanded = false;
       var useOffline = window.__NW_OFFLINE__;
       var useBase = el.getAttribute('data-addr') || '';
       if (!useOffline || typeof useOffline.setApiBase !== 'function') return;
@@ -5276,6 +6903,13 @@
       renderOverlays();
       showToast('已切换到 ' + selectedBase.replace(/^https?:\/\//, '') + '，正在连接电脑…', 3000);
       syncNow('manual');
+      return;
+    }
+    if (action === 'offline-toggle-addrs') {
+      addrIdleExpanded = !addrIdleExpanded;
+      renderOverlays();
+      var addrToggleEl = document.getElementById('offlineAddrToggle');
+      if (addrToggleEl) addrToggleEl.focus();
       return;
     }
     if (action === 'offline-remove-addr') {
@@ -5325,6 +6959,8 @@
       renderOverlays();
       return;
     }
+    if (action === 'confirm-note-delete') { confirmDeleteEditorNote(); return; }
+    if (action === 'cancel-note-delete') { cancelDeleteEditorNote(); return; }
     if (action === 'modal-close') { closeModal(); return; }
     if (action === 'close-sheet') { closeSheet(); return; }
     if (action === 'confirm-unpair') { doUnpair(); return; }
@@ -5359,6 +6995,13 @@
     var btn = target.closest('.punct-key');
     if (!btn) { lastPunctPointer.btn = null; return; }
     if (btn.disabled) { lastPunctPointer.btn = null; return; }
+    // R359：打开注释会马上盖出遮罩，不能像插入标点那样在 pointerdown 先执行；
+    // 否则手指抬起时的同一次 click 会落到遮罩上把窗关掉。放到 click 里再打开。
+    if (btn.getAttribute('data-note') === '1') {
+      lastPunctPointer.btn = null;
+      lastPunctPointer.at = 0;
+      return;
+    }
     lastPunctPointer.btn = btn;
     lastPunctPointer.at = Date.now();
     activatePunctButton(btn);
@@ -5366,18 +7009,56 @@
 
   document.addEventListener('mousedown', function (ev) {
     var target = ev.target;
-    if (target && target.closest && target.closest('.punct-bar, .punct-key, .font-ctl')) ev.preventDefault();
+    if (target && target.closest && target.closest('.punct-bar, .punct-key, .font-ctl, .editor-note-mark, #editorTopBack')) ev.preventDefault();
   }, false);
 
   document.addEventListener('click', function (ev) {
     var target = ev.target;
+    if (Date.now() < editorNoteClickGuardUntil && ev.detail !== 0) {
+      var noteGuarded = target && target.closest ? target.closest('#editorArea, .modal-overlay, .editor-note-mark') : null;
+      if (noteGuarded) {
+        editorNoteClickGuardUntil = 0;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+    }
+    if (target && target.closest && target.closest('#editorArea')) {
+      if (activateEditorNoteAt(false, ev.clientX, ev.clientY)) { ev.preventDefault(); return; }
+    }
+    var tappedNoteMark = target && target.closest ? target.closest('.editor-note-mark') : null;
+    if (tappedNoteMark) {
+      activateEditorNoteAt(false, ev.clientX, ev.clientY, Number(tappedNoteMark.getAttribute('data-note-start')));
+      ev.preventDefault();
+      return;
+    }
     if (Date.now() < longPressClickGuardUntil) {
       var guardedRow = longPressClickGuardRow;
+      var guardedPointer = longPressClickGuardPointer;
+      var guardedReleasedAt = longPressClickGuardReleasedAt;
       longPressClickGuardUntil = 0;
       longPressClickGuardRow = null;
+      longPressClickGuardPointer = null;
+      longPressClickGuardReleasedAt = 0;
       // 长按后浏览器补发的 click 只吞在原来那一行上；弹窗里的
       // 取消/删除按钮仍是用户的下一次点击，不能被误吞。
-      if (guardedRow && target && target.closest && target.closest('.chapter-row, .book-row') === guardedRow) {
+      // R389：弹窗覆盖原行后，补发 click 的 target 已变成遮罩或弹窗内部，
+      // 因此同时按原 pointer 识别；不支持 PointerEvent click 的旧 WebView
+      // 则在原手指抬起后的极短窗口内吞掉这第一下补发点击。
+      var sameGuardedPointer = guardedPointer != null && ev.pointerId != null && ev.pointerId === guardedPointer;
+      var legacyGuardedClick = ev.pointerId == null && guardedReleasedAt && Date.now() - guardedReleasedAt < 450;
+      var onGuardedRow = guardedRow && target && target.closest && target.closest('.chapter-row, .book-row') === guardedRow;
+      if (ev.detail !== 0 && (sameGuardedPointer || legacyGuardedClick || onGuardedRow)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+    }
+    if (Date.now() < swipeClickGuardUntil && swipeClickGuardTarget) {
+      var swipeGuarded = target && target.closest ? target.closest('.book-row, .chapter-row, #editorArea') : null;
+      if (swipeGuarded && swipeGuarded === swipeClickGuardTarget) {
+        swipeClickGuardUntil = 0;
+        swipeClickGuardTarget = null;
         ev.preventDefault();
         ev.stopPropagation();
         return;
@@ -5403,11 +7084,11 @@
       return;
     }
     if (target && target.classList && target.classList.contains('sheet-overlay')) {
-      state.sheetOpen = false; renderOverlays();
+      closeSheet();
       return;
     }
     if (target && target.classList && target.classList.contains('modal-overlay')) {
-      state.modal = null; renderOverlays();
+      closeModal();
     }
   });
 
@@ -5445,6 +7126,8 @@
       press.fired = true;
       longPressClickGuardUntil = Date.now() + 1400;
       longPressClickGuardRow = row;
+      longPressClickGuardPointer = press.pointerId;
+      longPressClickGuardReleasedAt = 0;
       row.classList.remove('is-pressing');
       var kind = row.classList.contains('chapter-row') ? 'chapter' : 'book';
       openDeleteDialog(kind, row.getAttribute('data-book') || state.bookId, row.getAttribute('data-chapter') || '', '');
@@ -5457,14 +7140,505 @@
     if (Math.abs(ev.clientX - longPress.x) > 10 || Math.abs(ev.clientY - longPress.y) > 10) cancelRowLongPress();
   }, { passive: true });
   document.addEventListener('pointerup', function (ev) {
-    if (longPress && (ev.pointerId == null || ev.pointerId === longPress.pointerId)) cancelRowLongPress();
+    if (longPress && (ev.pointerId == null || ev.pointerId === longPress.pointerId)) {
+      if (longPress.fired) longPressClickGuardReleasedAt = Date.now();
+      cancelRowLongPress();
+    }
   }, { passive: true });
   document.addEventListener('pointercancel', cancelRowLongPress, { passive: true });
   window.addEventListener('blur', cancelRowLongPress);
   document.addEventListener('contextmenu', function (ev) {
     var target = ev.target;
     if (target && target.closest && target.closest('.book-row, .chapter-row')) ev.preventDefault();
+    if (target && target.id === 'editorArea' && (editorNotePress || Date.now() < editorNoteClickGuardUntil)) ev.preventDefault();
   });
+
+  // R362：长按确认窗刚出现时只吞原手指补发的点击；下一根手指按下即解锁，键盘激活（detail 为 0）不拦。
+  document.addEventListener('pointerdown', function () {
+    longPressClickGuardUntil = 0;
+    longPressClickGuardRow = null;
+    longPressClickGuardPointer = null;
+    longPressClickGuardReleasedAt = 0;
+    if (state.modal && state.modal.type === 'confirmDeleteNote') editorNoteClickGuardUntil = 0;
+  }, { passive: true, capture: true });
+
+  // R361：触屏长按只删除 [注N] 标记范围内的注释；位移超过 10px、取消或抬手则取消。
+  // R362：确认窗随长按出现后，抬手仍把焦点留在取消按钮，避免原 textarea 失焦带走键盘焦点。
+  function restoreDeleteNoteDialogFocus() {
+    setTimeout(function () {
+      if (editorNotePress || !state.modal || state.modal.type !== 'confirmDeleteNote') return;
+      var cancelButton = document.getElementById('noteDeleteCancel');
+      if (!cancelButton) return;
+      // 抬手后的兜底聚焦仍是触摸操作，不显示键盘导航用的下划线。
+      cancelButton.classList.add('is-pointer-focus');
+      cancelButton.addEventListener('blur', function () { cancelButton.classList.remove('is-pointer-focus'); }, { once: true });
+      if (document.activeElement === cancelButton) return;
+      try { cancelButton.focus({ preventScroll: true }); } catch (err) { cancelButton.focus(); }
+    }, 60);
+  }
+
+  function cancelEditorNotePress() {
+    if (!editorNotePress) return;
+    if (editorNotePress.timer) { clearTimeout(editorNotePress.timer); editorNotePress.timer = null; }
+    if (editorNotePress.area && editorNotePress.area.classList) editorNotePress.area.classList.remove('is-note-pressing');
+    editorNotePress = null;
+  }
+  // R394：返回顶部同样在同一次触摸抬手里完成，避免输入法收起改变视口后丢失点击。
+  document.addEventListener('pointerdown', function (ev) {
+    if (state.view !== 'editor' || state.modal || state.sheetOpen) return;
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    var target = ev.target;
+    var button = target && target.closest ? target.closest('#editorTopBack') : null;
+    if (!button || button.hidden) return;
+    editorTopBackPointer = null;
+    if (ev.cancelable) ev.preventDefault();
+    editorTopBackPointer = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, button: button };
+  }, { passive: false });
+  document.addEventListener('pointermove', function (ev) {
+    if (!editorTopBackPointer || ev.pointerId !== editorTopBackPointer.pointerId) return;
+    if (Math.abs(ev.clientX - editorTopBackPointer.x) > 10 || Math.abs(ev.clientY - editorTopBackPointer.y) > 10) editorTopBackPointer = null;
+  }, { passive: true });
+  document.addEventListener('pointerup', function (ev) {
+    if (!editorTopBackPointer || ev.pointerId !== editorTopBackPointer.pointerId) return;
+    var button = editorTopBackPointer.button;
+    editorTopBackPointer = null;
+    if (!button || button.hidden || button.id !== 'editorTopBack') return;
+    returnToEditorTop();
+  }, { passive: true });
+  document.addEventListener('pointercancel', function (ev) {
+    if (editorTopBackPointer && ev.pointerId === editorTopBackPointer.pointerId) editorTopBackPointer = null;
+  }, { passive: true });
+  function editorNoteAreaAtTouch(target, x, y) {
+    if (state.view !== 'editor' || state.modal || state.sheetOpen || composingEditor) return null;
+    if (!target || !target.closest) return null;
+    var area = document.getElementById('editorArea');
+    if (!area) return null;
+    if (target.closest('.editor-note-mark')) return area;
+    if (target !== area || !isFinite(Number(x)) || !isFinite(Number(y))) return null;
+    var value = String(area.value == null ? '' : area.value);
+    var offset = editorOffsetFromPoint(area, Number(x), Number(y));
+    if (offset < 0) return null;
+    var hit = editorNoteMarkerAt(value, parseChapterNotes(value), offset);
+    return hit && editorMarkerContainsPoint(area, hit.start, hit.end, Number(x), Number(y)) ? area : null;
+  }
+  // R372：触摸从按下起就取消浏览器在标记上的默认动作，避免文字选区、系统菜单和输入法抢先出现。
+  document.addEventListener('touchstart', function (ev) {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    var touch = ev.touches[0];
+    if (editorNoteAreaAtTouch(ev.target, touch.clientX, touch.clientY) && ev.cancelable) ev.preventDefault();
+  }, { passive: false, capture: true });
+  document.addEventListener('pointerdown', function (ev) {
+    if (state.view !== 'editor' || state.modal || state.sheetOpen || composingEditor) return;
+    if (ev.isPrimary === false) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    var target = ev.target;
+    var noteMarkTarget = target && target.closest ? target.closest('.editor-note-mark') : null;
+    if (noteMarkTarget) {
+      target = document.getElementById('editorArea');
+      if (!target) return;
+    } else if (!target || target.id !== 'editorArea') return;
+    cancelEditorNotePress();
+    // R362：按下就命中注释字形时才挂上防选字保护，避免原生长按把标记选走或中断手势。
+    var pressedValue = String(target.value == null ? '' : target.value);
+    var pressedParsed = parseChapterNotes(pressedValue);
+    var markedStart = noteMarkTarget ? Number(noteMarkTarget.getAttribute('data-note-start')) : NaN;
+    var pressedOffset = isFinite(markedStart) ? markedStart : editorOffsetFromPoint(target, ev.clientX, ev.clientY);
+    var pressedHit = pressedOffset < 0 ? null : editorNoteMarkerAt(pressedValue, pressedParsed, pressedOffset);
+    if (!noteMarkTarget && (!pressedHit || !editorMarkerContainsPoint(target, pressedHit.start, pressedHit.end, ev.clientX, ev.clientY))) return;
+    target.classList.add('is-note-pressing');
+    // R369：命中标记时先拦下原生按下动作，避免长按先聚焦输入法、选字或弹出键盘再闪一下。
+    if (ev.cancelable) ev.preventDefault();
+    var press = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, area: target, start: isFinite(markedStart) ? markedStart : null, fired: false, timer: null };
+    press.timer = setTimeout(function () {
+      press.timer = null;
+      if (editorNotePress !== press || state.modal || state.sheetOpen) return;
+      if (activateEditorNoteAt(true, press.x, press.y, press.start == null ? undefined : press.start)) press.fired = true;
+    }, 520);
+    editorNotePress = press;
+  }, { passive: false });
+  document.addEventListener('selectstart', function (ev) {
+    if (editorNotePress && ev.target && (ev.target.id === 'editorArea' || (ev.target.closest && ev.target.closest('.editor-note-mark')))) ev.preventDefault();
+  });
+  document.addEventListener('contextmenu', function (ev) {
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    if (target.closest('.editor-note-mark') || (editorNotePress && target.id === 'editorArea')) ev.preventDefault();
+  }, false);
+  document.addEventListener('pointermove', function (ev) {
+    if (!editorNotePress || editorNotePress.fired || ev.pointerId !== editorNotePress.pointerId) return;
+    if (Math.abs(ev.clientX - editorNotePress.x) > 10 || Math.abs(ev.clientY - editorNotePress.y) > 10) cancelEditorNotePress();
+  }, { passive: true });
+  document.addEventListener('pointerup', function (ev) {
+    if (!editorNotePress || (ev.pointerId != null && ev.pointerId !== editorNotePress.pointerId)) return;
+    var fired = editorNotePress.fired;
+    var tapStart = editorNotePress.start;
+    var touchTap = ev.pointerType !== 'mouse';
+    cancelEditorNotePress();
+    if (fired) restoreDeleteNoteDialogFocus();
+    else if (touchTap) {
+      // 触摸短按在抬手时直接完成；之后可能补发的 click 不再执行第二次。
+      if (activateEditorNoteAt(false, ev.clientX, ev.clientY, tapStart == null ? undefined : tapStart)) editorNoteClickGuardUntil = Date.now() + 650;
+    }
+  }, { passive: true });
+  document.addEventListener('pointercancel', function (ev) {
+    if (!editorNotePress || (ev.pointerId != null && ev.pointerId !== editorNotePress.pointerId)) return;
+    var fired = editorNotePress.fired;
+    cancelEditorNotePress();
+    if (fired) restoreDeleteNoteDialogFocus();
+  }, { passive: true });
+  window.addEventListener('blur', cancelEditorNotePress);
+
+  // R355/R358：主界面左右滑动。小窗、输入框、工具条不参与；正文仅在未选字、未组合输入时响应。
+  // 跟手拖动只改合成层位移；取消时回弹，完成时用一张静态影子滑出，真正页面在下面直接揭示。
+  function armSwipeClickGuard(startTarget) {
+    swipeClickGuardUntil = Date.now() + 500;
+    swipeClickGuardTarget = startTarget && startTarget.closest ? startTarget.closest('.book-row, .chapter-row, #editorArea') : null;
+  }
+
+  function openSwipeChapter(book, chapter) {
+    if (!book || !chapter) return;
+    var opener = document.createElement('button');
+    opener.setAttribute('data-book', String(book.id));
+    opener.setAttribute('data-chapter', String(chapter.id));
+    handleAction('open-chapter', opener);
+  }
+
+  function swipePrefersReducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return false; }
+  }
+
+  function swipeBaseTop(shell) {
+    if (!shell || !shell.classList || !shell.classList.contains('is-editor')) return '0px';
+    try {
+      var top = window.getComputedStyle(shell).getPropertyValue('--app-top');
+      top = String(top || '').replace(/^\s+|\s+$/g, '');
+      return top || '0px';
+    } catch (e) { return '0px'; }
+  }
+
+  function swipeTransform(x, top) {
+    return 'translate3d(' + Math.round(x) + 'px, ' + (top || '0px') + ', 0)';
+  }
+
+  function stopSwipePreview() {
+    if (swipePreviewTimer) { clearTimeout(swipePreviewTimer); swipePreviewTimer = null; }
+    if (swipePreview && swipePreview.parentNode) swipePreview.parentNode.removeChild(swipePreview);
+    swipePreview = null;
+  }
+
+  function startSwipePreview(shell, offset, direction) {
+    stopSwipePreview();
+    if (!shell) return null;
+    var editorTarget = direction < 0 && state.view === 'book';
+    var mainHtml = '';
+    var targetBook = null;
+    var targetChapter = null;
+    if (direction > 0) {
+      if (state.view === 'editor') {
+        var backBook = findBook(state.bookId);
+        if (!backBook) return null;
+        mainHtml = renderBookView(backBook, 12);
+      } else if (state.view === 'book') {
+        mainHtml = renderShelf(18);
+      } else return null;
+    } else {
+      if (state.view === 'shelf') {
+        var books = liveBooks();
+        if (!books.length) return null;
+        mainHtml = renderBookView(books[0], 12);
+      } else if (editorTarget) {
+        targetBook = findBook(state.bookId);
+        if (!targetBook) return null;
+        targetChapter = lastAuthoredChapter(targetBook);
+        if (!targetChapter) return null;
+        mainHtml = renderEditorView(targetBook, targetChapter);
+      } else return null;
+    }
+    var preview = document.createElement('div');
+    preview.className = direction < 0 ? 'swipe-preview is-forward' : 'swipe-preview';
+    preview.setAttribute('aria-hidden', 'true');
+    preview.innerHTML = '<div class="shell' + (editorTarget ? ' is-editor' : ' is-list') + '">' + (editorTarget ? '' : renderTopbar()) + '<main class="main">' + mainHtml + '</main></div>';
+    if (editorTarget) {
+      var previewDraft = state.drafts[targetChapter.id] || null;
+      var previewText = previewDraft ? String(previewDraft.content == null ? '' : previewDraft.content) : String(targetChapter.content || '');
+      var previewArea = preview.querySelector('#editorArea');
+      var previewTitle = preview.querySelector('#editorTitle');
+      var previewWords = preview.querySelector('#editorWordCount');
+      // 静态预览只排版屏幕附近的一小段正文，避免长章在跟手拖动时反复排整篇文字；字数仍取全章。
+      if (previewArea) previewArea.value = previewText.length > 6000 ? previewText.slice(0, 6000) : previewText;
+      if (previewTitle) previewTitle.value = targetChapter.title || '';
+      if (previewWords) previewWords.textContent = countWords(previewText).toLocaleString('zh-CN') + ' 字';
+    }
+    var width = window.innerWidth || 390;
+    // 移动端页面右移时布局视口可能被撑宽；预览层锁定到实际屏幕宽度，露出的目标页才和真正打开时一致。
+    preview.style.width = width + 'px';
+    preview.style.transform = direction > 0 ? 'translate3d(0, 0, 0)' : 'translate3d(' + Math.round(width + offset) + 'px, 0, 0)';
+    document.body.appendChild(preview);
+    swipePreview = preview;
+    return preview;
+  }
+
+  function resetSwipeShell(shell) {
+    if (!shell || !shell.style) return;
+    shell.style.transition = '';
+    shell.style.transform = '';
+    shell.style.willChange = '';
+    shell.style.pointerEvents = '';
+    if (shell.classList) shell.classList.remove('is-swiping');
+  }
+
+  function stopSwipeSettle() {
+    if (swipeSettleTimer) { clearTimeout(swipeSettleTimer); swipeSettleTimer = null; }
+    if (swipeSettleShell) { resetSwipeShell(swipeSettleShell); swipeSettleShell = null; }
+  }
+
+  // R361：取消时让当前页与目标页一起回到松手前的位置，不在半途突然撤掉下层页面。
+  function settleSwipeShell(shell, baseTop, duration, direction) {
+    if (!shell) { stopSwipePreview(); return; }
+    if (swipeSettleTimer) { clearTimeout(swipeSettleTimer); swipeSettleTimer = null; }
+    if (swipeSettleShell && swipeSettleShell !== shell) resetSwipeShell(swipeSettleShell);
+    var ease = 'cubic-bezier(0.22, 0.72, 0.22, 1)';
+    var transition = 'transform ' + duration + 'ms ' + ease;
+    // R364：前进时只让上层目标页从右侧滑入，当前页保持不动；与右滑返回的单层运动手感一致。
+    if (direction > 0) {
+      shell.style.transition = transition;
+      shell.style.transform = swipeTransform(0, baseTop || swipeBaseTop(shell));
+      shell.style.willChange = 'transform';
+    }
+    if (swipePreview && direction < 0) {
+      swipePreview.style.transition = transition;
+      swipePreview.style.transform = 'translate3d(' + Math.round(window.innerWidth || 390) + 'px, 0, 0)';
+    }
+    swipeSettleShell = shell;
+    swipeSettleTimer = setTimeout(function () {
+      if (swipeSettleShell === shell) { stopSwipeSettle(); stopSwipePreview(); }
+    }, duration + 60);
+  }
+
+  function swipeCanMove(start, dx) {
+    if (!start || state.view !== start.view || state.modal || state.sheetOpen || !state.session) return false;
+    if (dx > 0) return state.view === 'editor' || state.view === 'book';
+    if (state.view === 'shelf') return liveBooks().length > 0;
+    if (state.view === 'book') {
+      var book = findBook(state.bookId);
+      return !!(book && lastAuthoredChapter(book));
+    }
+    return false;
+  }
+
+  // R361：提交时不再克隆整页做影子。当前页和已经露出的目标页共用同一段位移，
+  // 动画完整结束后才重画；重画期间目标页预览继续遮住切换，不出现两层半透明叠影。
+  function finishSwipeCommitVisuals() {
+    if (swipeCommitTimer) { clearTimeout(swipeCommitTimer); swipeCommitTimer = null; }
+    swipeCommitPending = false;
+    var shell = swipeCommitShell;
+    swipeCommitDx = 0;
+    swipeCommitShell = null;
+    if (swipeSettleTimer) { clearTimeout(swipeSettleTimer); swipeSettleTimer = null; }
+    if (swipeSettleShell && swipeSettleShell !== shell) resetSwipeShell(swipeSettleShell);
+    swipeSettleShell = null;
+    if (shell) resetSwipeShell(shell);
+    stopSwipePreview();
+  }
+
+  function completeSwipeCommit() {
+    if (!swipeCommitPending) return;
+    if (swipeCommitTimer) { clearTimeout(swipeCommitTimer); swipeCommitTimer = null; }
+    var direction = swipeCommitDx;
+    var waitForHistory = performSwipeNavigation(direction);
+    if (waitForHistory) {
+      // 右滑的真实 popstate 通常是下一轮事件循环；目标页重画完成后由 applyHistoryView 收尾。
+      swipeCommitTimer = setTimeout(function () {
+        swipeCommitTimer = null;
+        if (swipeCommitPending && swipeCommitDx > 0) finishSwipeCommitVisuals();
+      }, 600);
+      return;
+    }
+    finishSwipeCommitVisuals();
+  }
+
+  function beginSwipeCommit(shell, offset, baseTop, direction) {
+    var reduced = swipePrefersReducedMotion();
+    var width = window.innerWidth || 390;
+    var duration = reduced ? 0 : 180;
+    var ease = 'cubic-bezier(0.22, 0.72, 0.22, 1)';
+    if (swipeSettleTimer) { clearTimeout(swipeSettleTimer); swipeSettleTimer = null; }
+    if (swipeSettleShell && swipeSettleShell !== shell) resetSwipeShell(swipeSettleShell);
+    swipeSettleShell = null;
+    swipeCommitShell = shell || null;
+    swipeCommitDx = direction;
+    swipeCommitPending = true;
+    if (shell) {
+      shell.style.pointerEvents = 'none';
+      if (direction > 0) {
+        shell.style.transition = reduced ? 'none' : 'transform ' + duration + 'ms ' + ease;
+        shell.style.transform = swipeTransform(width, baseTop);
+        shell.style.willChange = 'transform';
+      }
+    }
+    if (swipePreview && direction < 0) {
+      swipePreview.style.transition = reduced ? 'none' : 'transform ' + duration + 'ms ' + ease;
+      swipePreview.style.transform = 'translate3d(0, 0, 0)';
+    }
+    if (reduced) { completeSwipeCommit(); return; }
+    swipeCommitTimer = setTimeout(function () {
+      swipeCommitTimer = null;
+      completeSwipeCommit();
+    }, duration + 10);
+  }
+
+  function performSwipeNavigation(dx) {
+    if (dx > 0) {
+      // R358：右滑返回只退一条真实历史，由 popstate 自己恢复上一页，绝不先改页面再手调 back。
+      var backHist = window.history.state;
+      if (historyMarked(backHist) && backHist.layer === 'view' && backHist.depth > 0) {
+        try { window.history.back(); return true; } catch (eBack) { /* fall through to in-memory recovery */ }
+      }
+      if (state.view === 'editor') handleAction('back-book', document.body);
+      else if (state.view === 'book') handleAction('go-shelf', document.body);
+      return false;
+    }
+    if (state.view === 'shelf') {
+      var books = liveBooks();
+      if (!books.length) return false;
+      var opener = document.createElement('button');
+      opener.setAttribute('data-book', String(books[0].id));
+      handleAction('open-book', opener);
+      return false;
+    }
+    if (state.view === 'book') {
+      var book = findBook(state.bookId);
+      var chapter = lastAuthoredChapter(book);
+      if (!chapter) return false;
+      openSwipeChapter(book, chapter);
+    }
+    return false;
+  }
+
+  function finishSwipeGesture(start, endX, endY) {
+    if (!start || state.modal || state.sheetOpen || !state.session || state.view !== start.view) return;
+    var dx = endX - start.startX;
+    var dy = endY - start.startY;
+    var horizontal = !!start.horizontal;
+    var absDx = Math.abs(dx);
+    if (!horizontal && absDx < 8 && Math.abs(dy) < 8) return;
+    if (horizontal) armSwipeClickGuard(start.target);
+    if (absDx < 64 || (!horizontal && absDx <= Math.abs(dy) * 1.5)) {
+      if (horizontal && start.shell) settleSwipeShell(start.shell, start.top, 180, start.direction);
+      return;
+    }
+    if (horizontal && start.direction && (dx > 0 ? 1 : -1) !== start.direction) {
+      if (start.shell) settleSwipeShell(start.shell, start.top, 180, start.direction);
+      return;
+    }
+    if (!swipeCanMove(start, dx)) {
+      if (horizontal && start.shell) settleSwipeShell(start.shell, start.top, 180, start.direction);
+      return;
+    }
+    if (!horizontal) armSwipeClickGuard(start.target);
+    var shell = start.shell || document.querySelector('#app .shell');
+    var baseTop = start.top || swipeBaseTop(shell);
+    beginSwipeCommit(shell, dx, baseTop, dx > 0 ? 1 : -1);
+  }
+  document.addEventListener('touchstart', function (ev) {
+    if (swipeCommitPending) return;
+    if (swipeTouch && swipeTouch.horizontal && swipeTouch.shell) settleSwipeShell(swipeTouch.shell, swipeTouch.top, 160, swipeTouch.direction);
+    else if (swipeSettleShell) stopSwipeSettle();
+    swipeTouch = null;
+    stopSwipePreview();
+    if (!state.booted || !state.session || state.modal || state.sheetOpen) return;
+    if (!ev.touches || ev.touches.length !== 1) return;
+    var t = ev.touches[0];
+    var target = ev.target && ev.target.nodeType === 1 ? ev.target : (ev.target && ev.target.parentElement);
+    if (!target || !target.closest) return;
+    if (target.closest('.sheet-overlay, .modal-overlay, .punct-bar, .editor-topline')) return;
+    var row = target.closest('.book-row, .chapter-row');
+    if (target.id === 'editorArea') {
+      if (composingEditor) return;
+      if (typeof target.selectionStart === 'number' && target.selectionStart !== target.selectionEnd) return;
+    } else if (!row && target.closest('button, input, textarea, select, a, label')) {
+      return;
+    }
+    swipeTouch = { id: t.identifier, startX: t.clientX, startY: t.clientY, x: t.clientX, y: t.clientY, view: state.view, target: target, time: Date.now(), noteScroll: !!editorNoteAreaAtTouch(target, t.clientX, t.clientY) };
+  }, { passive: true });
+
+  document.addEventListener('touchmove', function (ev) {
+    var start = swipeTouch;
+    if (!start) return;
+    if (!ev.touches || ev.touches.length !== 1) {
+      if (start.horizontal && start.shell) settleSwipeShell(start.shell, start.top, 160, start.direction);
+      swipeTouch = null;
+      return;
+    }
+    var t = ev.touches[0];
+    if (t.identifier !== start.id) return;
+    var totalDx = t.clientX - start.startX;
+    var totalDy = t.clientY - start.startY;
+    if (!start.horizontal) {
+      var absX = Math.abs(totalDx), absY = Math.abs(totalDy);
+      if (absX < 8 && absY < 8) return;
+      if (absY >= absX) {
+        // 注标记上的触摸已取消原生默认动作；纵向拖动由正文接管滚屏，仍然可以顺畅翻看。
+        if (start.noteScroll) {
+          var scrollArea = document.getElementById('editorArea');
+          if (scrollArea) {
+            cancelEditorNotePress();
+            scrollArea.scrollTop = Math.max(0, Number(scrollArea.scrollTop || 0) + start.y - t.clientY);
+            start.x = t.clientX; start.y = t.clientY; start.verticalScroll = true;
+            if (ev.cancelable) ev.preventDefault();
+            return;
+          }
+        }
+        swipeTouch = null; return;
+      }
+      if (!swipeCanMove(start, totalDx)) { swipeTouch = null; return; }
+      var shell = document.querySelector('#app .shell');
+      if (!shell) { swipeTouch = null; return; }
+      stopSwipeSettle();
+      stopSwipePreview();
+      start.horizontal = true;
+      start.shell = shell;
+      start.top = swipeBaseTop(shell);
+      start.direction = totalDx > 0 ? 1 : -1;
+      shell.classList.add('is-swiping');
+      shell.style.transition = 'none';
+      shell.style.willChange = 'transform';
+      try { startSwipePreview(shell, totalDx, start.direction); } catch (ePreview) { stopSwipePreview(); }
+    }
+    ev.preventDefault();
+    start.x = t.clientX;
+    start.y = t.clientY;
+    var offset = totalDx;
+    if (start.direction > 0) offset = Math.max(0, offset);
+    else offset = Math.min(0, offset);
+    var width = window.innerWidth || 390;
+    if (offset > width) offset = width;
+    if (offset < -width) offset = -width;
+    // R364：左滑前进让目标页盖着静止的当前页滑入，仅移动一层；右滑返回仍由当前页滑出。
+    if (start.direction > 0) start.shell.style.transform = swipeTransform(offset, start.top);
+    else if (swipePreview) swipePreview.style.transform = 'translate3d(' + Math.round(width + offset) + 'px, 0, 0)';
+  }, { passive: false });
+
+  document.addEventListener('touchend', function (ev) {
+    var start = swipeTouch;
+    if (!start) return;
+    swipeTouch = null;
+    var changed = ev.changedTouches || [];
+    for (var i = 0; i < changed.length; i += 1) {
+      if (changed[i].identifier === start.id) {
+        finishSwipeGesture(start, changed[i].clientX, changed[i].clientY);
+        return;
+      }
+    }
+    if (start.horizontal && start.shell) settleSwipeShell(start.shell, start.top, 160, start.direction);
+  }, { passive: true });
+  document.addEventListener('touchcancel', function () {
+    var start = swipeTouch;
+    swipeTouch = null;
+    if (start && start.horizontal && start.shell) settleSwipeShell(start.shell, start.top, 160, start.direction);
+  }, { passive: true });
 
   document.addEventListener('submit', function (ev) {
     var form = ev.target;
@@ -5494,12 +7668,31 @@
       syncNow('manual');
       return;
     }
+    if (form.id === 'noteForm') {
+      ev.preventDefault();
+      var noteModal = state.modal;
+      var noteInput = document.getElementById('noteInput');
+      var noteContent = String(noteInput && noteInput.value ? noteInput.value : '').trim();
+      if (!noteContent) { if (noteInput) noteInput.focus(); return; }
+      finishEditorNote(noteModal, noteContent);
+      return;
+    }
     if (form.id === 'newBookForm') {
       ev.preventDefault();
       var titleInput = document.getElementById('newBookTitle');
       var title = String(titleInput && titleInput.value ? titleInput.value : '').trim();
       if (!title) { showToast('给新书起个名字吧'); if (titleInput) titleInput.focus(); return; }
-      createBook(title, '');
+      createBook(title);
+      return;
+    }
+    if (form.id === 'bookAuthorForm') {
+      ev.preventDefault();
+      var authorModal = state.modal;
+      if (!authorModal || authorModal.type !== 'bookAuthor') return;
+      var authorInput = document.getElementById('bookAuthorInput');
+      saveGlobalAuthor(authorInput ? authorInput.value : '');
+      state.modal = null;
+      renderOverlays();
       return;
     }
   });
@@ -5510,6 +7703,7 @@
     if (t.id === 'editorArea') onContentInput(t);
     else if (t.id === 'editorTitle') onTitleInput(t);
     else if (t.id === 'bookTitleInput') onBookTitleInput(t);
+    else if (t.id === 'noteInput') fitNoteInput(t);
     else if (t.id === 'bookFindInput' || t.id === 'bookReplaceInput') {
       var inputModal = state.modal;
       var previousQuery = inputModal && inputModal.type === 'organize' ? String(inputModal.query || '') : '';
@@ -5521,7 +7715,7 @@
       organizeInputTimer = setTimeout(function () {
         organizeInputTimer = null;
         var pendingModal = state.modal;
-        if (!pendingModal || pendingModal.type !== 'organize' || pendingModal.tab === 'order' || pendingModal.confirm) return;
+        if (!pendingModal || pendingModal.type !== 'organize' || pendingModal.confirm) return;
         updateOrganizeResults();
       }, 160);
     }
@@ -5540,6 +7734,13 @@
     if (ev.inputType === 'insertCompositionText' || ev.inputType === 'deleteCompositionText') return;
     if (ev.inputType === 'historyUndo' || ev.inputType === 'historyRedo') return;
     captureUndoSnapshot(t, state.chapterId, false);
+  });
+  document.addEventListener('beforeinput', function (ev) {
+    var t = ev.target;
+    if (!t || t.id !== 'editorArea' || composingEditor) return;
+    if (ev.isComposing || (ev.inputType !== 'insertLineBreak' && ev.inputType !== 'insertParagraph')) return;
+    ev.preventDefault();
+    insertEditorParagraphBreak(t);
   });
   document.addEventListener('compositionstart', function (ev) {
     if (!ev.target || ev.target.id !== 'editorArea') return;
@@ -5560,6 +7761,7 @@
   document.addEventListener('pointerdown', function (ev) {
     var t = ev.target;
     if (!t || t.id !== 'editorArea' || ev.isPrimary === false) return;
+    editorTopSettleUntil = 0;
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     var rect = t.getBoundingClientRect();
     caretTapY = ev.clientY - rect.top + t.scrollTop;
@@ -5569,15 +7771,24 @@
     if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
   });
   document.addEventListener('click', function (ev) {
-    if (ev.target && ev.target.id === 'editorArea') queueEditorCaret(true);
+    if (ev.target && ev.target.id === 'editorArea') { rememberEditorCaret(); queueEditorCaret(true); }
   });
   document.addEventListener('selectionchange', function () {
     var active = null;
     try { active = document.activeElement; } catch (e) { /* ignore */ }
-    if (active && active.id === 'editorArea') queueEditorCaret(true);
+    if (active && active.id === 'editorArea') { snapEditorNoteCaret(active); rememberEditorCaret(); queueEditorCaret(true); }
   });
   document.addEventListener('scroll', function (ev) {
-    if (ev.target && ev.target.id === 'editorArea') syncEditorCaretOnScroll();
+    if (ev.target && ev.target.id === 'editorArea') {
+      if (Date.now() < editorTopSettleUntil && state.view === 'editor') {
+        var pinned = document.getElementById('editorArea');
+        if (pinned && Number(pinned.scrollTop) > 0) pinned.scrollTop = 0;
+      }
+      syncEditorNotePaintScroll();
+      syncEditorColophonScroll();
+      syncEditorTopReturnUi();
+      syncEditorCaretOnScroll();
+    }
   }, true);
 
   document.addEventListener('keydown', function (ev) {
@@ -5587,9 +7798,14 @@
       if (!ev.isComposing && !ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'Home')) caretKeyAffinity = 'downstream';
       else caretKeyAffinity = '';
     }
+    if (ev.target && ev.target.id === 'editorArea' && ev.key === 'Enter' && !ev.isComposing && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.keyCode !== 229) {
+      ev.preventDefault();
+      insertEditorParagraphBreak(ev.target);
+      return;
+    }
     if (ev.key === 'Escape') {
       if (state.modal) { closeModal(); }
-      else if (state.sheetOpen) { state.sheetOpen = false; renderOverlays(); }
+      else if (state.sheetOpen) { closeSheet(); }
     }
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-action')) {
       var a = ev.target.getAttribute('data-action');
@@ -5635,6 +7851,7 @@
   document.addEventListener('visibilitychange', function () {
     if (!state.session) return;
     if (document.visibilityState === 'hidden') {
+      saveEditorMemoryNow();
       persistNow();
       flushAutoBackup();
       if (hasPendingChanges()) syncNow('hidden');
@@ -5644,6 +7861,7 @@
   });
 
   window.addEventListener('pagehide', function () {
+    saveEditorMemoryNow();
     persistNow();
     flushAutoBackup();
     if (state.session && hasPendingChanges()) syncNow('pagehide');
@@ -5685,6 +7903,7 @@
     // R341：只有当前版本亲自规范化并成功保存的快照才可跳过启动重写；旧版/新离线种子仍迁移一次。
     var skipBootPersist = !!(saved && saved.session && !autoBackupRestored && isLocallyCanonical(saved));
     var historyDepthToKeep = 0;
+    var restoredOverlaySteps = 0;
     if (saved) {
       state.session = saved.session;
       state.library = normalizeLibrary(saved.library);
@@ -5711,9 +7930,12 @@
       state.view = restoredView.view;
       state.bookId = restoredView.bookId;
       state.chapterId = restoredView.chapterId;
+      // R369：刷新或进程回收后重新落在编辑页，也按记忆恢复选区和滚动位置，不停在开头。
+      if (state.view === 'editor') editorFocusOnRender = true;
       if (previousHistory.layer === 'overlay' && previousHistory.depth > 0) {
-        // 刷新时正停在浮层记录上：浮层不恢复，退回它下面那层视图记录（不要复制一层）。
-        historyDepthToKeep = previousHistory.depth - 1;
+        // 刷新时正停在浮层记录上：浮层不恢复，按它的层数退回下面那层视图记录（不要复制一层）。
+        restoredOverlaySteps = Math.min(previousHistory.depth, Math.max(1, Number(previousHistory.overlayDepth) || 1));
+        historyDepthToKeep = previousHistory.depth - restoredOverlaySteps;
         dropRestoredOverlay = true;
       } else {
         historyDepthToKeep = previousHistory.depth > 0 ? previousHistory.depth : 0;
@@ -5734,7 +7956,7 @@
     if (dropRestoredOverlay) {
       historyDropPending = true;
       try {
-        window.history.back();
+        window.history.go(-restoredOverlaySteps);
       } catch (e3) {
         historyDropPending = false;
         try { window.history.replaceState(historyEntry('view', historyDepthToKeep), ''); } catch (e4) { /* ignore */ }
@@ -5807,9 +8029,12 @@
     editorFonts: EDITOR_FONTS,
     currentEditorFontFamily: currentEditorFontFamily,
     setEditorFontFamily: setEditorFontFamily,
+    setBookColophonToday: setBookColophonToday,
+    clearBookColophon: clearBookColophon,
+    formatColophonDate: formatColophonDate,
     flushAutoBackup: flushAutoBackup,
     autoBackupStatus: function () {
-      return { mode: autoBackupStatus.mode, ok: autoBackupStatus.ok, lastAt: autoBackupStatus.lastAt, error: autoBackupStatus.error, pending: !!autoBackupTimer };
+      return { enabled: autoBackupEnabled, mode: autoBackupStatus.mode, ok: autoBackupStatus.ok, lastAt: autoBackupStatus.lastAt, error: autoBackupStatus.error, pending: !!autoBackupTimer };
     },
     readAutoBackupRaw: readNativeAutoBackupRaw,
     exportSnapshot: exportSnapshot,
@@ -5819,12 +8044,17 @@
     findBookMatches: findBookMatches,
     organizeResultsView: organizeResultsView,
     replaceAllInBook: replaceAllInBook,
-    queueReorderChapters: queueReorderChapters,
-    moveChapterInOrder: moveChapterInOrder,
     zipStore: zipStore,
     bytesToBase64: bytesToBase64,
     saveExportedFile: saveExportedFile,
     exportBookFromUi: exportBookFromUi,
+    parseChapterNotes: parseChapterNotes,
+    canonicalChapterNotes: canonicalChapterNotes,
+    reconcileEditorNotes: reconcileEditorNotes,
+    formatExportChapterTxt: formatExportChapterTxt,
+    exportIndentParagraph: exportIndentParagraph,
+    buildDocxDocumentXml: buildDocxDocumentXml,
+    docxStylesXml: docxStylesXml,
     undoDepth: function (chapterId) { return undoStackFor(chapterId || state.chapterId).length; },
     undoTyping: undoTyping,
     captureUndoSnapshot: captureUndoSnapshot,

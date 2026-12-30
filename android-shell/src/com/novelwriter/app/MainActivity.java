@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private static final String START_URL = "file:///android_asset/offline.html";
     private static final int PAPER = Color.WHITE;
     private static final int INK = Color.rgb(0x0B, 0x0B, 0x0B);
+    private static final int NIGHT_PAPER = Color.rgb(0x1F, 0x1F, 0x1F);
+    private static final int NIGHT_INK = Color.rgb(0xD9, 0xD9, 0xD9);
     private static final int REQUEST_PICK_BACKUP = 4011;
 
     private WebView webView;
@@ -118,7 +120,7 @@ public class MainActivity extends Activity {
         // Draw the animated cover first, give its short intro time to play, then build the WebView
         // behind it so construction cannot stall the opening frames; hand off with one short fade.
         final FrameLayout launchRoot = new FrameLayout(this);
-        launchRoot.setBackgroundColor(launchDark ? INK : PAPER);
+        launchRoot.setBackgroundColor(launchDark ? NIGHT_PAPER : PAPER);
         bootCover = new BootCoverView(this, launchDark);
         launchRoot.addView(bootCover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(launchRoot, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -157,7 +159,7 @@ public class MainActivity extends Activity {
         // The system may have changed while the first frame was being drawn.
         boolean currentDark = sessionFollowsSystem ? isSystemNightMode() : launchDark;
         WebView view = new WebView(this);
-        view.setBackgroundColor(currentDark ? INK : PAPER);
+        view.setBackgroundColor(currentDark ? NIGHT_PAPER : PAPER);
         WebSettings settings = view.getSettings();
 
         // 页面本体是随包携带的可信本地 HTML；脚本和同步逻辑全部来自它。
@@ -338,11 +340,11 @@ public class MainActivity extends Activity {
 
     /**
      * R304：网页主题切换时，同步真实系统栏颜色与深浅图标。
-     * WebView 内网页的亮色是纯白 #FFFFFF、夜色是 #0B0B0B；Android 8.0 以下
+     * WebView 内网页的亮色是纯白 #FFFFFF、夜色是 #1F1F1F / #D9D9D9；Android 8.0 以下
      * 不支持浅色导航栏图标，底部保持墨黑，避免白底白图标看不清。
      */
     private void applySystemBars(boolean dark) {
-        int barColor = dark ? INK : PAPER;
+        int barColor = dark ? NIGHT_PAPER : PAPER;
         getWindow().setStatusBarColor(barColor);
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();

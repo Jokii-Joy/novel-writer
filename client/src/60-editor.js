@@ -504,19 +504,18 @@ const SEL_EMIT_MS = 120;
   --nw-texture:none;
 }
 .nw-surface[data-theme="night"]{
-  /* R88: same host-dark ground as the shell (neutral-950 paper, off-white ink,
-     white-alpha rules) so the page and the chrome agree. R116: the accent,
-     highlight and find colours are warm brass instead of the host's blue. */
-  --nw-bg:#151517;--nw-fg:#f9fafb;--nw-soft:#adb2b8;--nw-rule:#2c2c2e;
-  --nw-caret-color:#f9fafb;--nw-caret:#f9fafb;--nw-sel:rgba(249,250,251,.16);
-  --nw-accent:#e0a46a;
-  --nw-scroll-thumb:rgba(249,250,251,.18);--nw-scroll-thumb-hover:rgba(249,250,251,.32);
-  --nw-panel:#232324;--nw-panel-border:#ffffff1f;--nw-panel-shadow:0 8px 24px rgba(0,0,0,.5);
-  --nw-btn-bg:#2c2c2e;--nw-btn-fg:#f9fafb;--nw-btn-border:#ffffff1f;--nw-btn-hover:#353638;
-  --nw-hl-bg:rgba(224,164,106,.28);--nw-hl-active:rgba(224,164,106,.46);
+  /* R368: graphite manuscript — ground #1F1F1F, ink #D9D9D9, warm apricot
+     accent; raised paper layers and rules stay neutral gray. */
+  --nw-bg:#1f1f1f;--nw-fg:#d9d9d9;--nw-soft:#b0b0b0;--nw-rule:#353535;
+  --nw-caret-color:#d9d9d9;--nw-caret:#d9d9d9;--nw-sel:rgba(217,217,217,.22);
+  --nw-accent:#e3a397;
+  --nw-scroll-thumb:rgba(217,217,217,.18);--nw-scroll-thumb-hover:rgba(217,217,217,.32);
+  --nw-panel:#242424;--nw-panel-border:#4a4a4a;--nw-panel-shadow:0 8px 24px rgba(0,0,0,.5);
+  --nw-btn-bg:#292929;--nw-btn-fg:#d9d9d9;--nw-btn-border:#4a4a4a;--nw-btn-hover:#353535;
+  --nw-hl-bg:rgba(227,163,151,.28);--nw-hl-active:rgba(227,163,151,.46);
   --nw-mark-comment:#35c58a;
-  --nw-find-bg:rgba(224,164,106,.16);--nw-find-active:rgba(224,164,106,.30);--nw-find-ring:rgba(224,164,106,.86);
-  --nw-empty-glyph:rgba(249,250,251,.16);
+  --nw-find-bg:rgba(227,163,151,.16);--nw-find-active:rgba(227,163,151,.30);--nw-find-ring:rgba(227,163,151,.86);
+  --nw-empty-glyph:rgba(217,217,217,.16);
   --nw-texture:none;
 }
 /* newspaper — 报纸：新闻纸米黄底、全衬线、细墨线，标题用报头红。 */

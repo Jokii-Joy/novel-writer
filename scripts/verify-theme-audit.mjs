@@ -112,7 +112,8 @@ const defaultOnBrand = (rootCss.match(/--nw-on-brand:(#[0-9a-fA-F]{3,6})/) || []
 
 check('98 eye 次要文字加深到 #4d6048', /--dsw-alias-label-secondary:#4d6048/.test(themeBlock('eye')));
 check('98 eye 旧的次要文字色已不再生效', /--dsw-alias-label-secondary:#55684f/.test(shell) === false);
-check('98 night 的 on-brand 仍是深墨色', token(shell, '--nw-on-brand') === '#0f1115');
+check('98 night 的 on-brand 是石墨深底（R368）', token(shell, '--nw-on-brand') === '#1f1f1f');
+check('98 night 使用石墨灰底与暖杏强调色', themeBlock('night').includes('--dsw-alias-bg-base:#1f1f1f') && themeBlock('night').includes('--dsw-alias-label-primary:#d9d9d9') && themeBlock('night').includes('--dsw-alias-brand-primary:#e3a397'));
 check('05 提供默认 on-brand', defaultOnBrand === '#fff');
 
 const palettes = {};

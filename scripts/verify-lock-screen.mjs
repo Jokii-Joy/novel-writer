@@ -182,15 +182,15 @@ check('五套主题各有自己的书脊/书架/灯光变量', () => {
 });
 
 check('夜间改成暖铜：锁屏、按钮、焦点和正文高亮都不再借蓝色', () => {
-  assert.ok(shellSrc.includes('--dsw-alias-brand-primary:#e0a46a'), 'night accent is brass');
-  assert.ok(editorSrc.includes('--nw-accent:#e0a46a'), 'editor accent is brass');
+  assert.ok(shellSrc.includes('--dsw-alias-brand-primary:#e3a397'), 'night accent is apricot');
+  assert.ok(editorSrc.includes('--nw-accent:#e3a397'), 'editor accent is apricot');
   assert.ok(!shellSrc.includes('#7aaaff'), 'no blue left in the shell palette');
   assert.ok(!editorSrc.includes('rgba(122,170,255'), 'no blue left in editor highlights');
   assert.ok(!cssSrc.includes('rgba(122,170,255'), 'no blue left in dialog chrome');
   const start = cssSrc.indexOf('.nw-root[data-theme="night"] .nw-lock{');
   const end = cssSrc.indexOf('/* ---------------------------------------------------------------- head --- */');
   const night = cssSrc.slice(start, end);
-  for (const warm of ['--nw-lock-b2:#3d2b22', '--nw-lock-b7:#4f5a3d', '--nw-lock-b12:#6b3b2e']) {
+  for (const warm of ['--nw-lock-b2:#454f58', '--nw-lock-b7:#526457', '--nw-lock-b12:#6d574e']) {
     assert.ok(night.includes(warm), `night spine palette missing ${warm}`);
   }
   for (const blue of ['#24313d', '#1f3a37', '#556b62']) {

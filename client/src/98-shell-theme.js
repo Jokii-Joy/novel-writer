@@ -17,7 +17,7 @@
   // Values (docs/CONTRACT-R5.md section 2):
   //   claude     paper #faf4e9 ink #1b1813 terracotta #c4532f rule #e6dccb
   //   eye        paper #cce8cf ink #1f2a20 accent #2f6b3c
-  //   night      paper #151517 ink #f9fafb accent #e0a46a (warm brass, R116)
+  //   night      paper #1f1f1f ink #d9d9d9 accent #e3a397 (graphite, R368)
   //   newspaper  paper #ecdfbe ink #1a1913 accent #8c2b22 serif, r2
   //   magazine   paper #ffffff ink #14171a accent #d0021b sans, r14
   // ===========================================================================
@@ -65,28 +65,24 @@
 
 /* ============================================================= night ====== */
 .nw-root[data-theme="night"]{
-  /* R88: the dark palette follows the host's dark theme so the plugin reads as
-     a panel of the host: base neutral-950, raised layers 875/850/800,
-     white-alpha borders and off-white text. R116 replaced the host's blue
-     accent with a warm brass one — the blue fought the lock-screen lamp and
-     the paper tones, and the brass sits between them without going sepia. */
-  --dsw-alias-bg-base:#151517;
-  --dsw-alias-bg-layer-1:#232324;
-  --dsw-alias-bg-layer-2:#2c2c2e;
-  --dsw-alias-bg-overlay:#232324;
-  --dsw-alias-border-l1:#ffffff0f;
-  --dsw-alias-border-l2:#ffffff1f;
-  --dsw-alias-brand-primary:#e0a46a;
-  --dsw-alias-label-primary:#f9fafb;
-  --dsw-alias-label-secondary:#cfd3d6;
-  --dsw-alias-state-error-primary:#f25a5a;
-  --dsw-alias-state-idle-primary:#81858c;
-  --dsw-alias-state-success-primary:#22c55e;
-  --dsw-alias-state-warn-primary:#f59e0b;
-  --dsw-specific-sidebar-fill:#1b1b1c;
-  /* The brass accent is light enough that it keeps the dark label the host
-     pairs with its own blue: #fff would drop to ~2:1. */
-  --nw-on-brand:#0f1115;
+  /* R368: graphite dark mode — paper #1F1F1F, ink #D9D9D9, with the warm
+     apricot accent shared with mobile notes. Raised layers stay neutral gray. */
+  --dsw-alias-bg-base:#1f1f1f;
+  --dsw-alias-bg-layer-1:#242424;
+  --dsw-alias-bg-layer-2:#292929;
+  --dsw-alias-bg-overlay:#232323;
+  --dsw-alias-border-l1:rgba(217,217,217,.14);
+  --dsw-alias-border-l2:rgba(217,217,217,.24);
+  --dsw-alias-brand-primary:#e3a397;
+  --dsw-alias-label-primary:#d9d9d9;
+  --dsw-alias-label-secondary:#b0b0b0;
+  --dsw-alias-state-error-primary:#f08a84;
+  --dsw-alias-state-idle-primary:#94948f;
+  --dsw-alias-state-success-primary:#7dc89a;
+  --dsw-alias-state-warn-primary:#e3b36c;
+  --dsw-specific-sidebar-fill:#202020;
+  /* The apricot accent stays light, so its label uses the graphite ground. */
+  --nw-on-brand:#1f1f1f;
   /* On a dark ground the paper-on-paper shadows vanish unless they deepen. */
   --nw-shadow-1:0 1px 2px rgba(0,0,0,.42);
   --nw-shadow-2:0 8px 26px rgba(0,0,0,.48);
@@ -95,8 +91,8 @@
 }
 /* The modal is "paper": at night that means slightly *lighter* than the page,
    otherwise the sheet would read as a hole rather than a page. */
-.nw-root[data-theme="night"] .nw-modal{background:#232324;}
-.nw-root[data-theme="night"] .nw-toast{background:#2c2c2e;}
+.nw-root[data-theme="night"] .nw-modal{background:var(--dsw-alias-bg-layer-1);}
+.nw-root[data-theme="night"] .nw-toast{background:var(--dsw-alias-bg-layer-2);}
 /* R21/R63/R64/R65: the rows are transparent boxes and each one paints its own
    paper chip through ::before, so at night the chip has to be *lighter* than the
    page to look raised — hence the 7% override instead of the daylight 4%.
@@ -206,7 +202,7 @@
 }
 .nw-root[data-theme="night"] .nw-toolbar{
   background:
-    linear-gradient(180deg, rgba(255,255,255,.03), transparent 84%),
+    linear-gradient(180deg, rgba(217,217,217,.035), transparent 84%),
     var(--nw-bg);
 }
 

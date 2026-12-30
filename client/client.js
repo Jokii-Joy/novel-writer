@@ -4351,12 +4351,21 @@ window.__ModuleLoader__.load({
       const novelRow = {
         id: id,
         title: String(incoming.title || '') || (existing && existing.title) || '未命名小说',
-        author: String(incoming.author || '') || (existing && existing.author) || '',
+        // R393：归一化后的同步书始终带 author；显式空串代表手机清掉了署名，
+        // 不能再用桌面旧值把它补回来。缺少该键的旧数据才沿用本机作者。
+        author: Object.prototype.hasOwnProperty.call(incoming, 'author')
+          ? String(incoming.author || '')
+          : ((existing && existing.author) || ''),
         description: (existing && existing.description) || '',
         cover: (existing && existing.cover) || null,
         createdAt: Number(existing && existing.createdAt) || stamp,
         updatedAt: stamp,
       };
+      // R393：文末日期是可选书籍元数据，清除后整库回传里不再带这个键，
+      // 这里也不把本机旧值留下，否则下一次整库推送会把已经清除的日期带回来。
+      if (incoming.colophon && typeof incoming.colophon === 'object' && typeof incoming.colophon.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(incoming.colophon.date)) {
+        novelRow.colophon = { date: incoming.colophon.date };
+      }
       ops.push({ store: 'novels', type: 'put', value: novelRow });
 
       const incomingChapters = Array.isArray(incoming.chapters) ? incoming.chapters : [];
@@ -8896,12 +8905,12 @@ window.__ModuleLoader__.load({
   --nw-lock-lamp-filter:drop-shadow(0 10px 16px rgba(20,23,26,.16));
 }
 .nw-root[data-theme="night"] .nw-lock{
-  --nw-lock-warm:rgba(255,176,96,.14);--nw-lock-shelfglow:rgba(255,176,96,.12);
-  --nw-lock-board:#4a3826;--nw-lock-board-edge:#2b1d12;--nw-lock-shadow:rgba(0,0,0,.55);
-  --nw-lock-b1:#5e1b17;--nw-lock-b2:#3d2b22;--nw-lock-b3:#3b3a25;--nw-lock-b4:#8a6a45;
-  --nw-lock-b5:#d9c9ad;--nw-lock-b6:#4a1a22;--nw-lock-b7:#4f5a3d;--nw-lock-b8:#6f2420;
-  --nw-lock-b9:#2a2622;--nw-lock-b10:#8f7a4e;--nw-lock-b11:#3d2a1f;--nw-lock-b12:#6b3b2e;
-  --nw-lock-lamp-filter:drop-shadow(0 0 26px rgba(255,192,112,.26)) drop-shadow(0 12px 18px rgba(0,0,0,.50));
+  --nw-lock-warm:rgba(227,163,151,.10);--nw-lock-shelfglow:rgba(227,163,151,.075);
+  --nw-lock-board:#464644;--nw-lock-board-edge:#2f2f2f;--nw-lock-shadow:rgba(0,0,0,.55);
+  --nw-lock-b1:#7b4c47;--nw-lock-b2:#454f58;--nw-lock-b3:#595e52;--nw-lock-b4:#877860;
+  --nw-lock-b5:#b7b3aa;--nw-lock-b6:#69454b;--nw-lock-b7:#526457;--nw-lock-b8:#774f46;
+  --nw-lock-b9:#363837;--nw-lock-b10:#92836a;--nw-lock-b11:#5a4941;--nw-lock-b12:#6d574e;
+  --nw-lock-lamp-filter:drop-shadow(0 0 26px rgba(227,163,151,.24)) drop-shadow(0 12px 18px rgba(0,0,0,.50));
 }
 
 /* ---------------------------------------------------------------- head --- */
@@ -9281,15 +9290,15 @@ window.__ModuleLoader__.load({
 .nw-theme-swatch[data-theme-id="night"]::before,
 .nw-theme-swatch[data-value="night"]::before{
   background:
-    radial-gradient(120% 140% at 18% 0%, rgba(255,255,255,.10), transparent 62%),
-    linear-gradient(160deg,#2c2c2e,#151517);
-  box-shadow:inset 0 -12px 20px -14px rgba(224,164,106,.7);
+    radial-gradient(120% 140% at 18% 0%, rgba(217,217,217,.10), transparent 62%),
+    linear-gradient(160deg,#292929,#1f1f1f);
+  box-shadow:inset 0 -12px 20px -14px rgba(227,163,151,.7);
 }
 /* on a dark chip the default black hairline disappears, so the frame of the
    swatch itself lightens for that palette */
 .nw-theme-swatch[data-theme="night"],
 .nw-theme-swatch[data-theme-id="night"],
-.nw-theme-swatch[data-value="night"]{border-color:rgba(255,255,255,.16);}
+.nw-theme-swatch[data-value="night"]{border-color:rgba(217,217,217,.20);}
 .nw-theme-swatch[data-theme="newspaper"]::before,
 .nw-theme-swatch[data-theme-id="newspaper"]::before,
 .nw-theme-swatch[data-value="newspaper"]::before{
@@ -15754,19 +15763,18 @@ const SEL_EMIT_MS = 120;
   --nw-texture:none;
 }
 .nw-surface[data-theme="night"]{
-  /* R88: same host-dark ground as the shell (neutral-950 paper, off-white ink,
-     white-alpha rules) so the page and the chrome agree. R116: the accent,
-     highlight and find colours are warm brass instead of the host's blue. */
-  --nw-bg:#151517;--nw-fg:#f9fafb;--nw-soft:#adb2b8;--nw-rule:#2c2c2e;
-  --nw-caret-color:#f9fafb;--nw-caret:#f9fafb;--nw-sel:rgba(249,250,251,.16);
-  --nw-accent:#e0a46a;
-  --nw-scroll-thumb:rgba(249,250,251,.18);--nw-scroll-thumb-hover:rgba(249,250,251,.32);
-  --nw-panel:#232324;--nw-panel-border:#ffffff1f;--nw-panel-shadow:0 8px 24px rgba(0,0,0,.5);
-  --nw-btn-bg:#2c2c2e;--nw-btn-fg:#f9fafb;--nw-btn-border:#ffffff1f;--nw-btn-hover:#353638;
-  --nw-hl-bg:rgba(224,164,106,.28);--nw-hl-active:rgba(224,164,106,.46);
+  /* R368: graphite manuscript — ground #1F1F1F, ink #D9D9D9, warm apricot
+     accent; raised paper layers and rules stay neutral gray. */
+  --nw-bg:#1f1f1f;--nw-fg:#d9d9d9;--nw-soft:#b0b0b0;--nw-rule:#353535;
+  --nw-caret-color:#d9d9d9;--nw-caret:#d9d9d9;--nw-sel:rgba(217,217,217,.22);
+  --nw-accent:#e3a397;
+  --nw-scroll-thumb:rgba(217,217,217,.18);--nw-scroll-thumb-hover:rgba(217,217,217,.32);
+  --nw-panel:#242424;--nw-panel-border:#4a4a4a;--nw-panel-shadow:0 8px 24px rgba(0,0,0,.5);
+  --nw-btn-bg:#292929;--nw-btn-fg:#d9d9d9;--nw-btn-border:#4a4a4a;--nw-btn-hover:#353535;
+  --nw-hl-bg:rgba(227,163,151,.28);--nw-hl-active:rgba(227,163,151,.46);
   --nw-mark-comment:#35c58a;
-  --nw-find-bg:rgba(224,164,106,.16);--nw-find-active:rgba(224,164,106,.30);--nw-find-ring:rgba(224,164,106,.86);
-  --nw-empty-glyph:rgba(249,250,251,.16);
+  --nw-find-bg:rgba(227,163,151,.16);--nw-find-active:rgba(227,163,151,.30);--nw-find-ring:rgba(227,163,151,.86);
+  --nw-empty-glyph:rgba(217,217,217,.16);
   --nw-texture:none;
 }
 /* newspaper — 报纸：新闻纸米黄底、全衬线、细墨线，标题用报头红。 */
@@ -53360,7 +53368,7 @@ html[data-nw-theme-vt="1"]::view-transition-new(root){
   // Values (docs/CONTRACT-R5.md section 2):
   //   claude     paper #faf4e9 ink #1b1813 terracotta #c4532f rule #e6dccb
   //   eye        paper #cce8cf ink #1f2a20 accent #2f6b3c
-  //   night      paper #151517 ink #f9fafb accent #e0a46a (warm brass, R116)
+  //   night      paper #1f1f1f ink #d9d9d9 accent #e3a397 (graphite, R368)
   //   newspaper  paper #ecdfbe ink #1a1913 accent #8c2b22 serif, r2
   //   magazine   paper #ffffff ink #14171a accent #d0021b sans, r14
   // ===========================================================================
@@ -53408,28 +53416,24 @@ html[data-nw-theme-vt="1"]::view-transition-new(root){
 
 /* ============================================================= night ====== */
 .nw-root[data-theme="night"]{
-  /* R88: the dark palette follows the host's dark theme so the plugin reads as
-     a panel of the host: base neutral-950, raised layers 875/850/800,
-     white-alpha borders and off-white text. R116 replaced the host's blue
-     accent with a warm brass one — the blue fought the lock-screen lamp and
-     the paper tones, and the brass sits between them without going sepia. */
-  --dsw-alias-bg-base:#151517;
-  --dsw-alias-bg-layer-1:#232324;
-  --dsw-alias-bg-layer-2:#2c2c2e;
-  --dsw-alias-bg-overlay:#232324;
-  --dsw-alias-border-l1:#ffffff0f;
-  --dsw-alias-border-l2:#ffffff1f;
-  --dsw-alias-brand-primary:#e0a46a;
-  --dsw-alias-label-primary:#f9fafb;
-  --dsw-alias-label-secondary:#cfd3d6;
-  --dsw-alias-state-error-primary:#f25a5a;
-  --dsw-alias-state-idle-primary:#81858c;
-  --dsw-alias-state-success-primary:#22c55e;
-  --dsw-alias-state-warn-primary:#f59e0b;
-  --dsw-specific-sidebar-fill:#1b1b1c;
-  /* The brass accent is light enough that it keeps the dark label the host
-     pairs with its own blue: #fff would drop to ~2:1. */
-  --nw-on-brand:#0f1115;
+  /* R368: graphite dark mode — paper #1F1F1F, ink #D9D9D9, with the warm
+     apricot accent shared with mobile notes. Raised layers stay neutral gray. */
+  --dsw-alias-bg-base:#1f1f1f;
+  --dsw-alias-bg-layer-1:#242424;
+  --dsw-alias-bg-layer-2:#292929;
+  --dsw-alias-bg-overlay:#232323;
+  --dsw-alias-border-l1:rgba(217,217,217,.14);
+  --dsw-alias-border-l2:rgba(217,217,217,.24);
+  --dsw-alias-brand-primary:#e3a397;
+  --dsw-alias-label-primary:#d9d9d9;
+  --dsw-alias-label-secondary:#b0b0b0;
+  --dsw-alias-state-error-primary:#f08a84;
+  --dsw-alias-state-idle-primary:#94948f;
+  --dsw-alias-state-success-primary:#7dc89a;
+  --dsw-alias-state-warn-primary:#e3b36c;
+  --dsw-specific-sidebar-fill:#202020;
+  /* The apricot accent stays light, so its label uses the graphite ground. */
+  --nw-on-brand:#1f1f1f;
   /* On a dark ground the paper-on-paper shadows vanish unless they deepen. */
   --nw-shadow-1:0 1px 2px rgba(0,0,0,.42);
   --nw-shadow-2:0 8px 26px rgba(0,0,0,.48);
@@ -53438,8 +53442,8 @@ html[data-nw-theme-vt="1"]::view-transition-new(root){
 }
 /* The modal is "paper": at night that means slightly *lighter* than the page,
    otherwise the sheet would read as a hole rather than a page. */
-.nw-root[data-theme="night"] .nw-modal{background:#232324;}
-.nw-root[data-theme="night"] .nw-toast{background:#2c2c2e;}
+.nw-root[data-theme="night"] .nw-modal{background:var(--dsw-alias-bg-layer-1);}
+.nw-root[data-theme="night"] .nw-toast{background:var(--dsw-alias-bg-layer-2);}
 /* R21/R63/R64/R65: the rows are transparent boxes and each one paints its own
    paper chip through ::before, so at night the chip has to be *lighter* than the
    page to look raised — hence the 7% override instead of the daylight 4%.
@@ -53549,7 +53553,7 @@ html[data-nw-theme-vt="1"]::view-transition-new(root){
 }
 .nw-root[data-theme="night"] .nw-toolbar{
   background:
-    linear-gradient(180deg, rgba(255,255,255,.03), transparent 84%),
+    linear-gradient(180deg, rgba(217,217,217,.035), transparent 84%),
     var(--nw-bg);
 }
 
@@ -54113,7 +54117,9 @@ html[data-nw-theme-vt="1"]::view-transition-new(root){
 /* On a dark palette the desk must sit *below* the sheet, not above it: mixing
    toward the ink would make the desk lighter than the page it holds. */
 .nw-root[data-theme="night"] .nw-surface:not(.nw-read){
-  background-color:color-mix(in srgb, var(--nw-bg) 78%, #000);
+  /* R368: the manuscript pane uses the selected #1F1F1F ground directly;
+     raised panels still carry the graphite ladder, without darkening the page. */
+  background-color:var(--nw-bg);
 }
 
 /* The sheet itself: a lit top edge, a hairline all round, and a drop that says

@@ -3762,12 +3762,21 @@
       const novelRow = {
         id: id,
         title: String(incoming.title || '') || (existing && existing.title) || '未命名小说',
-        author: String(incoming.author || '') || (existing && existing.author) || '',
+        // R393：归一化后的同步书始终带 author；显式空串代表手机清掉了署名，
+        // 不能再用桌面旧值把它补回来。缺少该键的旧数据才沿用本机作者。
+        author: Object.prototype.hasOwnProperty.call(incoming, 'author')
+          ? String(incoming.author || '')
+          : ((existing && existing.author) || ''),
         description: (existing && existing.description) || '',
         cover: (existing && existing.cover) || null,
         createdAt: Number(existing && existing.createdAt) || stamp,
         updatedAt: stamp,
       };
+      // R393：文末日期是可选书籍元数据，清除后整库回传里不再带这个键，
+      // 这里也不把本机旧值留下，否则下一次整库推送会把已经清除的日期带回来。
+      if (incoming.colophon && typeof incoming.colophon === 'object' && typeof incoming.colophon.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(incoming.colophon.date)) {
+        novelRow.colophon = { date: incoming.colophon.date };
+      }
       ops.push({ store: 'novels', type: 'put', value: novelRow });
 
       const incomingChapters = Array.isArray(incoming.chapters) ? incoming.chapters : [];

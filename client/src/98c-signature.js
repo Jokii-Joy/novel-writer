@@ -430,7 +430,9 @@
 /* On a dark palette the desk must sit *below* the sheet, not above it: mixing
    toward the ink would make the desk lighter than the page it holds. */
 .nw-root[data-theme="night"] .nw-surface:not(.nw-read){
-  background-color:color-mix(in srgb, var(--nw-bg) 78%, #000);
+  /* R368: the manuscript pane uses the selected #1F1F1F ground directly;
+     raised panels still carry the graphite ladder, without darkening the page. */
+  background-color:var(--nw-bg);
 }
 
 /* The sheet itself: a lit top edge, a hairline all round, and a drop that says

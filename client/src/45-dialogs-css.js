@@ -207,12 +207,12 @@
   --nw-lock-lamp-filter:drop-shadow(0 10px 16px rgba(20,23,26,.16));
 }
 .nw-root[data-theme="night"] .nw-lock{
-  --nw-lock-warm:rgba(255,176,96,.14);--nw-lock-shelfglow:rgba(255,176,96,.12);
-  --nw-lock-board:#4a3826;--nw-lock-board-edge:#2b1d12;--nw-lock-shadow:rgba(0,0,0,.55);
-  --nw-lock-b1:#5e1b17;--nw-lock-b2:#3d2b22;--nw-lock-b3:#3b3a25;--nw-lock-b4:#8a6a45;
-  --nw-lock-b5:#d9c9ad;--nw-lock-b6:#4a1a22;--nw-lock-b7:#4f5a3d;--nw-lock-b8:#6f2420;
-  --nw-lock-b9:#2a2622;--nw-lock-b10:#8f7a4e;--nw-lock-b11:#3d2a1f;--nw-lock-b12:#6b3b2e;
-  --nw-lock-lamp-filter:drop-shadow(0 0 26px rgba(255,192,112,.26)) drop-shadow(0 12px 18px rgba(0,0,0,.50));
+  --nw-lock-warm:rgba(227,163,151,.10);--nw-lock-shelfglow:rgba(227,163,151,.075);
+  --nw-lock-board:#464644;--nw-lock-board-edge:#2f2f2f;--nw-lock-shadow:rgba(0,0,0,.55);
+  --nw-lock-b1:#7b4c47;--nw-lock-b2:#454f58;--nw-lock-b3:#595e52;--nw-lock-b4:#877860;
+  --nw-lock-b5:#b7b3aa;--nw-lock-b6:#69454b;--nw-lock-b7:#526457;--nw-lock-b8:#774f46;
+  --nw-lock-b9:#363837;--nw-lock-b10:#92836a;--nw-lock-b11:#5a4941;--nw-lock-b12:#6d574e;
+  --nw-lock-lamp-filter:drop-shadow(0 0 26px rgba(227,163,151,.24)) drop-shadow(0 12px 18px rgba(0,0,0,.50));
 }
 
 /* ---------------------------------------------------------------- head --- */
@@ -592,15 +592,15 @@
 .nw-theme-swatch[data-theme-id="night"]::before,
 .nw-theme-swatch[data-value="night"]::before{
   background:
-    radial-gradient(120% 140% at 18% 0%, rgba(255,255,255,.10), transparent 62%),
-    linear-gradient(160deg,#2c2c2e,#151517);
-  box-shadow:inset 0 -12px 20px -14px rgba(224,164,106,.7);
+    radial-gradient(120% 140% at 18% 0%, rgba(217,217,217,.10), transparent 62%),
+    linear-gradient(160deg,#292929,#1f1f1f);
+  box-shadow:inset 0 -12px 20px -14px rgba(227,163,151,.7);
 }
 /* on a dark chip the default black hairline disappears, so the frame of the
    swatch itself lightens for that palette */
 .nw-theme-swatch[data-theme="night"],
 .nw-theme-swatch[data-theme-id="night"],
-.nw-theme-swatch[data-value="night"]{border-color:rgba(255,255,255,.16);}
+.nw-theme-swatch[data-value="night"]{border-color:rgba(217,217,217,.20);}
 .nw-theme-swatch[data-theme="newspaper"]::before,
 .nw-theme-swatch[data-theme-id="newspaper"]::before,
 .nw-theme-swatch[data-value="newspaper"]::before{
