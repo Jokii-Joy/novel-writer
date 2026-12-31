@@ -634,7 +634,7 @@ ok(styleText.includes('.book-hero-title.book-title-input {') && styleText.includ
 const mainActivityText = fs.readFileSync(path.join(root, 'android-shell', 'src', 'com', 'novelwriter', 'app', 'MainActivity.java'), 'utf8');
 ok(appJs.includes('function syncEditorCaret(') && appJs.includes("class=\"editor-caret\"") && appJs.includes('function clearAutoBackupStorage()')
   && appJs.includes('function writeAutoBackupNow(raw)') && appJs.includes("var AUTO_BACKUP_DELAY = 1800;") && appJs.includes("var AUTO_BACKUP_INTERVAL = 12000;")
-  && styleText.includes('.editor-caret {') && styleText.includes('@keyframes nwCaretBlink') && styleText.includes('html.is-composing .editor-area { caret-color: var(--editor-ink); }')
+  && styleText.includes('.editor-caret {') && styleText.includes('@keyframes nwCaretBreathe') && styleText.includes('html.is-composing .editor-area { caret-color: var(--editor-ink); }')
   && mainActivityText.includes('saveAutoBackup(String rawJson)') && mainActivityText.includes('loadAutoBackup()') && mainActivityText.includes('clearAutoBackup()')
   && mainActivityText.includes('getAutoBackupAddress()'),
   'R314 the native-sized caret follows font and line height, and silent backups use both IndexedDB and the Android bridge');
@@ -826,12 +826,12 @@ ok(appJs.includes('function readPickedBackupText(') && appJs.includes('function 
     && backupStateCss.includes('color: var(--ink);') && backupStateCss.includes('font-weight: 600;')
     && backupStateCss.includes('cursor: pointer; touch-action: manipulation;')
     && backupStateCss.includes('transition: background-color 0.12s ease;') && !backupStateCss.includes('opacity')
-    && backupStateActiveCss.trim() === '.sheet-backup-state:active { background: var(--paper-deep); }'
+    && backupStateActiveCss.trim() === '.sheet-backup-state:active { background: transparent; }'
     && backupStateFocusCss.includes('outline: 2px solid var(--ink); outline-offset: -2px;')
     && !styleText.includes('.sheet-backup-head:active') && !styleText.includes('.sheet-backup-head:focus-visible')
     && !styleText.includes('.sheet-backup-head[aria-checked') && !styleText.includes('.sheet-backup-head .sheet-backup-state')
     && !styleText.includes('.sheet-backup-state { color: var(--ink-soft)'),
-    'R353 only the ink-coloured right-hand 已开启/已关闭 button responds to taps or keyboard focus; its 56x44 target tints softly on press while the muted non-interactive name never reacts, and reduced-motion shortens the transition');
+    'R353/R400 only the ink-coloured right-hand 已开启/已关闭 button responds to taps or keyboard focus; its 56x44 target stays transparent on press while the muted non-interactive name never reacts, and keyboard focus keeps its outline');
 }
 {
   const pointerBlock = appJs.slice(appJs.indexOf("document.addEventListener('pointerdown', function (ev) {"), appJs.indexOf("document.addEventListener('mousedown', function (ev) {"));
@@ -1297,7 +1297,7 @@ ok(appJs.includes('function openDeleteEditorNoteConfirm(hit, parsed)') && appJs.
     && appJs.includes("paint.style.transform = 'translate3d(' + (-area.scrollLeft) + 'px,' + (-area.scrollTop) + 'px,0)';")
     && appJs.includes("mark.className = 'editor-note-mark';") && appJs.includes('paint.appendChild(document.createTextNode(')
     && appJs.includes('syncEditorColophon();\n      syncEditorNotePaint();\n      syncEditorTopReturnUi();\n      syncEditorCaret(reset);')
-    && appJs.includes('syncEditorNotePaintScroll();\n      syncEditorColophonScroll();\n      syncEditorTopReturnUi();\n      syncEditorCaretOnScroll();')
+    && appJs.includes('syncEditorNotePaintScroll();\n      syncEditorColophonScroll();\n      syncEditorFocusShadeScroll();\n      syncEditorTopReturnUi();\n      syncEditorCaretOnScroll();')
     && !appJs.includes('contenteditable')
     && styleText.includes('--note-mark: #9f4a3a;') && styleText.includes('--note-mark: #e3a397;')
     && styleText.includes('.editor-note-layer {') && styleText.includes('pointer-events: none; user-select: none; -webkit-user-select: none;')
@@ -1314,7 +1314,7 @@ ok(appJs.includes('function openDeleteEditorNoteConfirm(hit, parsed)') && appJs.
 ok(loaderJs.includes('nwOfflineFonts') && loaderJs.includes('data:font/woff2;base64,') && loaderJs.includes("OFFLINE_FONT_FAMILIES = ['NW FangSong', 'NW Kai', 'NW ShuSong']") && loaderJs.includes('return { family: family, data: font.data, node: null };') && loaderJs.includes("document.querySelectorAll('script[data-nw-offline-font]')") && loaderJs.includes('ensureFont: ensureFont') && loaderJs.includes('ensureFonts: ensureFonts') && appJs.includes("window.__NW_OFFLINE__.ensureFont(face.family)") && appJs.includes("if (face.id !== EDITOR_FONT_DEFAULT") && appJs.includes('seed.fonts = fontMeta;') && loaderJs.includes("if (font.node) font.node.textContent = '';") && appJs.includes("fontNode.type = 'application/octet-stream';") && appJs.includes('offlineFontAssets()') && appJs.includes('function offlineFontAssets()'),
   'R340 offline HTML keeps all three fonts in inert raw blocks with metadata only in seed; the default system face parses none, a chosen bundled face injects its one @font-face, and legacy inline seed.fonts data stays readable');
 
-ok(appJs.includes('if (persistTimer) clearTimeout(persistTimer);') && appJs.includes('var pending = hasPendingChanges();') && appJs.includes('var s = computeStatus(pending);') && appJs.includes('updateEditorIndicators(pending);') && appJs.includes('var caretScrollCache = null;') && appJs.includes('function syncEditorCaretOnScroll()') && appJs.includes("if (ev.target && ev.target.id === 'editorArea') {\n      if (Date.now() < editorTopSettleUntil && state.view === 'editor') {\n        var pinned = document.getElementById('editorArea');\n        if (pinned && Number(pinned.scrollTop) > 0) pinned.scrollTop = 0;\n      }\n      syncEditorNotePaintScroll();\n      syncEditorColophonScroll();\n      syncEditorTopReturnUi();\n      syncEditorCaretOnScroll();\n    }") && appJs.includes('cache.x -= dx;') && appJs.includes('cache.y -= dy;') && appJs.includes('caretScrollCache = null;\n    queueEditorCaret(false);'),
+ok(appJs.includes('if (persistTimer) clearTimeout(persistTimer);') && appJs.includes('var pending = hasPendingChanges();') && appJs.includes('var s = computeStatus(pending);') && appJs.includes('updateEditorIndicators(pending);') && appJs.includes('var caretScrollCache = null;') && appJs.includes('function syncEditorCaretOnScroll()') && appJs.includes("if (ev.target && ev.target.id === 'editorArea') {\n      if (Date.now() < editorTopSettleUntil && state.view === 'editor') {\n        var pinned = document.getElementById('editorArea');\n        if (pinned && Number(pinned.scrollTop) > 0) pinned.scrollTop = 0;\n      }\n      syncEditorNotePaintScroll();\n      syncEditorColophonScroll();\n      syncEditorFocusShadeScroll();\n      syncEditorTopReturnUi();\n      syncEditorCaretOnScroll();\n    }") && appJs.includes('cache.x -= dx;') && appJs.includes('cache.y -= dy;') && appJs.includes('caretScrollCache = null;\n    queueEditorCaret(false);'),
   'R340 continuous typing trails one 350ms local save, top status scans drafts once and only writes changed DOM text, and scrolling translates a cached caret point (still invalidated by typing, selection, font and viewport changes)');
 
 // --- R341: million-character books keep startup, totals, and local saves proportional to one pass
@@ -1641,11 +1641,51 @@ ok(appJs.includes('M5 12.5l4.2 4.2L19 7') && r396SvgMarkup.every((s) => appJs.in
 
 // --- R397: reject stale desktop metadata writes without discarding phone edits
 // --- R399: extend the find/replace underlines to the close control outer edge
-const r399Css = styleText.slice(styleText.indexOf('/* R399：查找替换的两行输入向右伸至关闭叉触控区外缘；左侧仍与标题同轴，底线随栏延伸。 */'));
+const r399Css = styleText.slice(styleText.indexOf('/* R399：查找替换的两行输入向右伸至关闭叉触控区外缘；左侧仍与标题同轴，底线随栏延伸。 */'), styleText.indexOf('/* R401：'));
 const r399Flat = r399Css.replace(/\s+/g, ' ');
 const r399CssRule = '.modal-card .organize-fields { width: calc(100% + 4px); max-width: none; }';
 ok(r399Css.length > 80 && r399Css.length < 260 && r399Flat.includes(r399CssRule) && !styleText.includes('.modal-card .organize-fields { width: 240px'),
   'R399 extends only the find/replace fields container from the card content inset to the close control outer edge, keeping the shared flat inputs and labels inside it' + (!r399Css.includes(r399CssRule) ? ' — missing extended rule' : ''));
+
+// --- R401: focus paragraph shading, breathing caret and compact right-hand controls
+const styleFlat = styleText.replace(/\s+/g, ' ');
+const r401CssNeed = [
+  '.editor-caret.is-visible.is-blink { animation: nwCaretBreathe 1.7s ease-in-out infinite; }',
+  '@keyframes nwCaretBreathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.22; } }',
+  '@media (prefers-reduced-motion: reduce) { .editor-caret.is-visible.is-blink { animation: none; opacity: 1; } }',
+  '.editor-focus-shade { position: absolute; left: 0; top: 0; display: none; z-index: 1; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }',
+  '.editor-focus-mask { position: absolute; left: 0; right: 0; background: var(--editor-bg); opacity: 0.56; pointer-events: none; }',
+  'html.is-composing .editor-focus-shade { display: none !important; }',
+  '.sheet.menu-page .sheet-secondary-link { padding-right: 22px; }',
+  '.sheet.menu-page .addr-item { margin-right: 0; }',
+  '.sheet.menu-page .addr-pick { font-size: 13px; }',
+  '.sheet.menu-page .sheet-addr-row .input { font-size: 13px; letter-spacing: 0.01em; }',
+  '.sheet.menu-page .sheet-addr-row .sheet-addr-submit { margin-right: 0; }',
+  '.sheet.menu-page.backup-page .sheet-backup-restore .menu-action { font-size: 14px; }',
+  '.modal-card .book-menu-list { margin-top: 4px; gap: 0; }',
+  '.modal-card .book-menu-item { min-height: 44px; font-size: 15px; }'
+];
+const r401CssMissing = r401CssNeed.filter((s) => !styleFlat.includes(s));
+ok(styleText.includes('will-change: transform, opacity;') && !styleText.includes('nwCaretBlink') && r401CssMissing.length === 0,
+  'R401 breathes the caret 1.7s to 22% and rests it under reduced motion; masks above and below the active paragraph use paper colour at 56% and hide during composition; right-hand sync controls inset and menu rows compact to 44px/15px' + (r401CssMissing.length ? ' — missing: ' + r401CssMissing[0] : ''));
+
+const r401SheetAt = appJs.indexOf("'<div class=\"editor-sheet\">' +");
+const r401Sheet = r401SheetAt >= 0 ? appJs.slice(r401SheetAt, appJs.indexOf('renderPunctBar()', r401SheetAt)) : '';
+const r401Layers = ['id="editorArea"', 'id="editorNoteLayer"', 'id="editorFocusShade"', 'id="editorFocusShadeBefore"', 'id="editorFocusShadeAfter"', 'id="editorColophon"', 'id="editorCaret"'].map((s) => r401Sheet.indexOf(s));
+const r401ReturnAt = appJs.indexOf('function returnToEditorTop()');
+const r401ReturnEnd = r401ReturnAt >= 0 ? appJs.indexOf('\n  function ', r401ReturnAt + 1) : -1;
+const r401Return = r401ReturnAt >= 0 && r401ReturnEnd > r401ReturnAt ? appJs.slice(r401ReturnAt, r401ReturnEnd) : '';
+const r401ScrollWiring = 'syncEditorNotePaintScroll();\n      syncEditorColophonScroll();\n      syncEditorFocusShadeScroll();\n      syncEditorTopReturnUi();\n      syncEditorCaretOnScroll();';
+ok(appJs.includes('var editorFocusShadeCache = { top: null, height: 0 };')
+  && appJs.includes('function hideEditorFocusShade()') && appJs.includes('function paintEditorFocusShade(area, top, height)') && appJs.includes('function syncEditorFocusShadeScroll()')
+  && appJs.includes('var topInView = top - (Number(area.scrollTop) || 0);')
+  && appJs.includes('paintEditorFocusShade(area, topBase + padTop, activeHeight);')
+  && appJs.includes('paintEditorFocusShade(area, editorFocusShadeCache.top, editorFocusShadeCache.height);')
+  && appJs.includes('hideEditorCaret();\n      hideEditorFocusShade();\n      return;')
+  && r401Return.includes('syncEditorFocusShadeScroll();') && appJs.includes(r401ScrollWiring)
+  && r401Layers.every((at, i) => at >= 0 && (i === 0 || at > r401Layers[i - 1])),
+  'R401 paints the shade from the caret paragraph bounds inside its own clipped layer above the notes/clipped area and below colophon/caret; non-collapsed selections hide it, and top return plus scroll keep it aligned with the text viewport');
+
 const r397BadAt = appJs.indexOf("if ((op.type === 'setBookAuthor' || op.type === 'setBookColophon') && res.status === 'error' && res.code === 'bad-op') {");
 const r397GenericAt = appJs.indexOf("if (res.status === 'error') {", r397BadAt + 1);
 const r397Guard = r397BadAt >= 0 && r397GenericAt > r397BadAt ? appJs.slice(r397BadAt, r397GenericAt) : '';

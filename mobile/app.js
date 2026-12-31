@@ -681,6 +681,42 @@
     caret.classList.remove('is-blink');
   }
 
+  var editorFocusShadeCache = { top: null, height: 0 };
+
+  // R401：当前段保持原墨色，前后段落覆上与纸面同色的遮罩，只在阅读视口内淡化。
+  function hideEditorFocusShade() {
+    var shade = document.getElementById('editorFocusShade');
+    if (shade) shade.style.display = 'none';
+    editorFocusShadeCache.top = null;
+  }
+
+  function paintEditorFocusShade(area, top, height) {
+    var shade = document.getElementById('editorFocusShade');
+    var before = document.getElementById('editorFocusShadeBefore');
+    var after = document.getElementById('editorFocusShadeAfter');
+    var viewH = area ? Number(area.clientHeight) || 0 : 0;
+    if (!area || !shade || !before || !after || !viewH || !isFinite(top) || !(height > 0)) {
+      hideEditorFocusShade();
+      return;
+    }
+    var topInView = top - (Number(area.scrollTop) || 0);
+    var beforeH = Math.max(0, Math.min(viewH, topInView));
+    var afterTop = Math.max(0, Math.min(viewH, topInView + height));
+    before.style.height = beforeH.toFixed(2) + 'px';
+    after.style.top = afterTop.toFixed(2) + 'px';
+    after.style.height = (viewH - afterTop).toFixed(2) + 'px';
+    shade.style.display = 'block';
+    editorFocusShadeCache.top = top;
+    editorFocusShadeCache.height = height;
+  }
+
+  function syncEditorFocusShadeScroll() {
+    if (editorFocusShadeCache.top == null) return;
+    var area = document.getElementById('editorArea');
+    if (!area) return;
+    paintEditorFocusShade(area, editorFocusShadeCache.top, editorFocusShadeCache.height);
+  }
+
   function editorCaretFontMetrics(cs) {
     var key = [cs.fontStyle, cs.fontWeight, cs.fontSize, cs.fontFamily].join('|');
     if (caretMetricCache.key === key) return caretMetricCache;
@@ -708,22 +744,23 @@
     caretScrollCache = null;
     var area = document.getElementById('editorArea');
     var caret = document.getElementById('editorCaret');
-    if (!area || !caret) return;
+    if (!area || !caret) { hideEditorFocusShade(); return; }
     var active = false;
     try { active = document.activeElement === area; } catch (e) { /* ignore */ }
     var start = 0, end = 0;
-    try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { hideEditorCaret(); return; }
+    try { start = area.selectionStart; end = area.selectionEnd; } catch (e2) { hideEditorCaret(); hideEditorFocusShade(); return; }
     if ((!active && !editorCaretResting) || composingEditor || start !== end || start == null ||
         document.documentElement.classList.contains('is-composing')) {
       hideEditorCaret();
+      hideEditorFocusShade();
       return;
     }
     var cs;
-    try { cs = window.getComputedStyle(area); } catch (e3) { hideEditorCaret(); return; }
+    try { cs = window.getComputedStyle(area); } catch (e3) { hideEditorCaret(); hideEditorFocusShade(); return; }
     var sheet = caret.parentNode;
     var sheetRect = sheet.getBoundingClientRect();
     var areaRect = area.getBoundingClientRect();
-    if (!area.clientWidth || sheetRect.height <= 0) { hideEditorCaret(); return; }
+    if (!area.clientWidth || sheetRect.height <= 0) { hideEditorCaret(); hideEditorFocusShade(); return; }
     if (!caretMirror || !caretMirror.parentNode) {
       caretMirror = document.createElement('div');
       caretMirror.setAttribute('aria-hidden', 'true');
@@ -796,7 +833,6 @@
     var currentPara = value.slice(paraStart, paraEnd);
     var paraOffset = start - paraStart;
     m.textContent = currentPara;
-    var mirrorRect = m.getBoundingClientRect();
     var glyphRect = null;
     var nextRect = null;
     if (currentPara.length) {
@@ -827,6 +863,18 @@
       m.appendChild(marker);
       glyphRect = marker.getBoundingClientRect();
     }
+    var mirrorRect = m.getBoundingClientRect();
+    var padTop = parseFloat(cs.paddingTop) || 0;
+    var padBottom = parseFloat(cs.paddingBottom) || 0;
+    var activeHeight = Math.max(linePx, mirrorRect.height - padTop - padBottom);
+    var focusShade = document.getElementById('editorFocusShade');
+    if (focusShade) {
+      focusShade.style.left = (areaRect.left - sheetRect.left) + 'px';
+      focusShade.style.top = (areaRect.top - sheetRect.top) + 'px';
+      focusShade.style.width = area.clientWidth + 'px';
+      focusShade.style.height = area.clientHeight + 'px';
+    }
+    paintEditorFocusShade(area, topBase + padTop, activeHeight);
     if (nextRect && glyphRect && nextRect.top - glyphRect.top > linePx * 0.5) {
       var preferDownstream = caretKeyAffinity !== 'upstream';
       if (!preferDownstream && caretTapY != null) {
@@ -1005,6 +1053,7 @@
     area.scrollTop = 0;
     syncEditorColophonScroll();
     syncEditorNotePaintScroll();
+    syncEditorFocusShadeScroll();
     syncEditorTopReturnUi();
     syncEditorCaretOnScroll();
     queueEditorCaret(false);
@@ -5198,6 +5247,7 @@
       '<div class="editor-sheet">' +
         '<textarea id="editorArea" class="editor-area" aria-label="正文" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
         '<div id="editorNoteLayer" class="editor-note-layer" aria-hidden="true"><div id="editorNotePaint" class="editor-note-paint"></div></div>' +
+        '<div id="editorFocusShade" class="editor-focus-shade" aria-hidden="true"><span id="editorFocusShadeBefore" class="editor-focus-mask editor-focus-mask-before"></span><span id="editorFocusShadeAfter" class="editor-focus-mask editor-focus-mask-after"></span></div>' +
         '<div id="editorColophon" class="editor-colophon" hidden></div>' +
         '<span id="editorCaret" class="editor-caret" aria-hidden="true"></span>' +
       '</div>' +
@@ -7786,6 +7836,7 @@
       }
       syncEditorNotePaintScroll();
       syncEditorColophonScroll();
+      syncEditorFocusShadeScroll();
       syncEditorTopReturnUi();
       syncEditorCaretOnScroll();
     }

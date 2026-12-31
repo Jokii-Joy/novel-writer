@@ -600,7 +600,7 @@ html.is-typing .punct-bar {
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   transition: background-color 0.12s ease;
 }
-.sheet-backup-state:active { background: var(--paper-deep); }
+.sheet-backup-state:active { background: transparent; }
 .sheet-backup-state:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .sheet-backup-file { border: none; border-bottom: none; }
 .sheet-backup-file-row {
@@ -1133,12 +1133,12 @@ html.is-composing .editor-area { caret-color: var(--editor-ink); }
   position: absolute; left: 0; top: 0; display: none; z-index: 2;
   width: 2px; height: 36px; border: 0; border-radius: 0; padding: 0; margin: 0;
   background: var(--editor-ink); pointer-events: none;
-  transform: translate3d(-40px, -40px, 0); will-change: transform;
+  transform: translate3d(-40px, -40px, 0); will-change: transform, opacity;
 }
 .editor-caret.is-visible { display: block; opacity: 1; }
-.editor-caret.is-visible.is-blink { animation: nwCaretBlink 1.05s steps(1, end) infinite; }
+.editor-caret.is-visible.is-blink { animation: nwCaretBreathe 1.7s ease-in-out infinite; }
 html.is-composing .editor-caret { display: none !important; }
-@keyframes nwCaretBlink { 0%, 58% { opacity: 1; } 59%, 100% { opacity: 0; } }
+@keyframes nwCaretBreathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.22; } }
 
 /* R366：有注释标记时由同排版度量层着色，原生 textarea 继续负责编辑与选区。 */
 .editor-note-layer {
@@ -1673,3 +1673,26 @@ button { font-family: var(--sans); }
 
 /* R399：查找替换的两行输入向右伸至关闭叉触控区外缘；左侧仍与标题同轴，底线随栏延伸。 */
 .modal-card .organize-fields { width: calc(100% + 4px); max-width: none; }
+
+/* R401：当前段落保持墨色，其余段落用同纸色的遮罩淡化；光标改为柔和呼吸。 */
+.editor-focus-shade {
+  position: absolute; left: 0; top: 0; display: none; z-index: 1; overflow: hidden;
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+}
+.editor-focus-mask { position: absolute; left: 0; right: 0; background: var(--editor-bg); opacity: 0.56; pointer-events: none; }
+.editor-focus-mask-before { top: 0; height: 0; }
+.editor-focus-mask-after { top: 0; height: 0; }
+html.is-composing .editor-focus-shade { display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .editor-caret.is-visible.is-blink { animation: none; opacity: 1; }
+}
+
+/* R401：同步页右侧控件从关闭叉轴线内收一档；地址数字收小，备份恢复与书内菜单降一档字阶和行距。 */
+.sheet.menu-page .sheet-secondary-link { padding-right: 22px; }
+.sheet.menu-page .addr-item { margin-right: 0; }
+.sheet.menu-page .addr-pick { font-size: 13px; }
+.sheet.menu-page .sheet-addr-row .input { font-size: 13px; letter-spacing: 0.01em; }
+.sheet.menu-page .sheet-addr-row .sheet-addr-submit { margin-right: 0; }
+.sheet.menu-page.backup-page .sheet-backup-restore .menu-action { font-size: 14px; }
+.modal-card .book-menu-list { margin-top: 4px; gap: 0; }
+.modal-card .book-menu-item { min-height: 44px; font-size: 15px; }
